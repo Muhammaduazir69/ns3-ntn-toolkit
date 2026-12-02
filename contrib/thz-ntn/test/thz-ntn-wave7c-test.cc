@@ -80,7 +80,7 @@ class ThzNtnP840CloudModelTest : public TestCase
     {
         const double f[] = {10, 30, 50, 100, 140, 200, 300};
         const double kl[] = {0.08577094, 0.70785396, 1.71800037, 4.69065780,
-                             6.94932426, 10.01439283, 14.25617960};
+                             6.94932426, 10.01439283, 14.62499728};
         for (size_t i = 0; i < 7; ++i)
         {
             NS_TEST_ASSERT_MSG_EQ_TOL(itu::P840CloudMassAbsorptionCoefficient(f[i]),

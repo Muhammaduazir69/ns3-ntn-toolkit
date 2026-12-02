@@ -47,23 +47,24 @@ namespace ns3
 struct A1NtnPolicy : public A1Policy
 {
     // Spatial scope
-    uint32_t orbitalPlaneId;       //!< 0 = all planes
-    uint32_t satelliteId;          //!< 0 = all satellites in plane
-    uint32_t beamGroupId;          //!< 0 = all beams
+    uint32_t orbitalPlaneId{0};    //!< 0 = all planes
+    uint32_t satelliteId{0};       //!< 0 = all satellites in plane
+    uint32_t beamGroupId{0};       //!< 0 = all beams
 
     // Temporal scope
-    Time validFrom;                //!< Policy activation time
-    Time validUntil;               //!< Policy expiry time
-    bool orbitAware;               //!< Tie validity to satellite pass
+    Time validFrom;                //!< Policy activation time (carried, NOT enforced: a
+                                   //!< policy is applied from the moment it is delivered)
+    Time validUntil;               //!< Policy expiry time (0 = no expiry)
+    bool orbitAware{false};        //!< Tie validity to satellite pass
 
     // Federated learning policy
-    double federatedAggregationWeight;  //!< Weight for model aggregation
-    uint32_t minParticipants;           //!< Minimum satellites for FL round
-    Time flRoundInterval;               //!< Federated learning round period
+    double federatedAggregationWeight{0.0}; //!< Weight for model aggregation
+    uint32_t minParticipants{0};            //!< Minimum satellites for FL round
+    Time flRoundInterval;                   //!< Federated learning round period
 
     // QoS enforcement
-    double maxHandoverRate;        //!< Max HO/min for this scope
-    double minCoverageOverlap;     //!< Min beam overlap fraction for HO
+    double maxHandoverRate{0.0};   //!< Max HO/min per UE in this scope (0 = no cap)
+    double minCoverageOverlap{0.0}; //!< Min beam overlap fraction for HO
 };
 
 // ============================================================================

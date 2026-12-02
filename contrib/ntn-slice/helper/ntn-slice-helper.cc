@@ -6,6 +6,8 @@
 
 #include "ns3/ntn-real-stack-helper.h"
 
+#include <cmath>
+
 namespace ns3
 {
 namespace ntnslice
@@ -45,7 +47,11 @@ NtnSliceHelper::ThreeSliceDefault()
 bool
 NtnSliceHelper::ConfigureCellLinkBudget(NtnRealStackHelper& rs, double satPowerDbm, bool mmwave)
 {
-    if (satPowerDbm >= 0.0)
+    // "Not set" is NaN or the legacy sentinel -1 (the examples' default). Any other value,
+    // negative ones included, is a conducted power: a value below 0 dBm used to be read as
+    // "not set" and silently replaced by the Set-1 payload.
+    const bool unset = std::isnan(satPowerDbm) || satPowerDbm == -1.0;
+    if (!unset)
     {
         rs.SetSatConductedPowerDbm(satPowerDbm);
         return false;

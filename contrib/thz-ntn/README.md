@@ -23,7 +23,7 @@
   <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
   <img src="https://img.shields.io/badge/band-100%20GHz%20to%201%20THz-success.svg" alt="100 GHz to 1 THz"/>
   <img src="https://img.shields.io/badge/ITU--R-P.676--13%20%C2%B7%20P.835--6%20%C2%B7%20P.838%20%C2%B7%20P.840%20%C2%B7%20P.618-orange.svg" alt="ITU-R P.676-13, P.835-6, P.838, P.840, P.618"/>
-  <img src="https://img.shields.io/badge/examples-18%20built-informational.svg" alt="18 built examples"/>
+  <img src="https://img.shields.io/badge/examples-19%20built-informational.svg" alt="19 built examples"/>
 </p>
 
 <p align="center">
@@ -94,18 +94,19 @@ What the data say: the geometric and numerical simplifications inside the engine
 | Class (header under `model/`) | Role |
 |---|---|
 | `ThzNtnMolecularAbsorption` (`thz-ntn-molecular-absorption.h`) | P.676-13 Annex 1 line-by-line absorption over the P.835-6 atmospheres; `WaterVapourScale`, `HumidityProfile` and `IntegrationSteps` attributes |
-| `HitranLut` (`thz-ntn-hitran-lut.h`, namespace `ns3::thzntn`) | Tabulated P.676-13 specific attenuation, 100 to 1000 GHz in 1 GHz steps; used only in the atmosphere it declares (legacy file name) |
-| `Itu838RainModel`, `Itu618LossModel`, `Itu676AbsorptionModel`, `Itu681LmsModel` (`thz-ntn-itu-recommendations.h`) | Reference implementations, unit-tested against ITU-R values |
-| `ThzNtnWeatherAttenuation`, `ThzNtnScintillation` | Rain, cloud, fog, snow; P.618 amplitude and phase scintillation |
+| `HitranLut` (`thz-ntn-hitran-lut.h`, namespace `ns3::thzntn`) | Tabulated P.676-13 specific attenuation, 100 to 1000 GHz in 1 GHz steps; used only in the atmosphere it declares (legacy file name), and not within 4 GHz of a catalogue line, where the 1 GHz grid cannot resolve the line (the kernel is evaluated there; elsewhere the table is within 2.2 % of the kernel from the ground and 4 % from 15 km) |
+| `Itu838RainModel`, `Itu618LossModel`, `Itu676AbsorptionModel` (`thz-ntn-itu-recommendations.h`) | P.838-3, P.618-13 Sec. 2.2.1.1 and P.676-13 implementations, unit-tested against ITU-R values |
+| `Itu681LmsModel` (same header) | Simplified two-state (Lutz) land mobile satellite fading in the style of P.681; representative parameters, NOT the P.681-11 statistical model and not validated against it |
+| `ThzNtnWeatherAttenuation`, `ThzNtnScintillation` | Rain (P.838-3 specific attenuation over the P.618-13 effective path, from the lower end of the path up to the rain height), cloud, fog, snow; P.618-13 amplitude scintillation (validated to about 20 GHz, extrapolated above and counted) and phase scintillation |
 | `ThzNtnFreeSpaceLoss`, `ThzNtnChannelModel` | FSPL and the composite cascade |
 | `ThzNtnPropagationLossModel`, `ThzNtnPointingLossModel` | Atmospheric and pointing excess as `PropagationLossModel`s for a live spectrum channel |
 | `ThzNtnLinkErrorModel` | Per-packet decode against the current received power, for packet traffic above 100 GHz |
 | `ThzNtnAntennaArray`, `ThzNtnBeamforming` | UPA, UCA and Cassegrain arrays, DFT codebook, `ComputeBeamSquintLoss_dB()` |
 | `ThzNtnBeamTracking`, `ThzNtnPointingError` | EKF or ephemeris-based tracking; vibration, refraction and latency pointing terms |
-| `ThzNtnRis`, `ThzNtnRisController`, `ThzNtnRisServiceModel`, `ThzNtnRisXapp` | RIS gain 20 log10(N) with perfect CSI, phase quantization loss; O-RAN service model and xApp |
-| `ThzNtnIsac`, `ThzNtnIsacScheduler`, `ThzNtnIsacProcessor` | Debris ranging, comm and sensing split of sub-bands |
+| `ThzNtnRis`, `ThzNtnRisController`, `ThzNtnRisServiceModel`, `ThzNtnRisXapp` | RIS gain 20 log10(N) with perfect CSI, phase quantization loss; array factor with both angle pairs pointing away from the panel (zero phases reflect specularly); O-RAN service model and xApp |
+| `ThzNtnIsac`, `ThzNtnIsacScheduler`, `ThzNtnIsacProcessor` | Debris ranging (Swerling-I Pd), range and velocity CRB for a flat-spectrum waveform, comm and sensing split of sub-bands |
 | `ThzNtnIslChannel`, `ThzNtnIslLink` | Inter-satellite link budget and lifecycle |
-| `ThzNtnAlphaMuFading`, `ThzNtnHardwareImpairments` | alpha-mu small-scale fading; PA, phase noise, ADC, I/Q impairments |
+| `ThzNtnAlphaMuFading`, `ThzNtnHardwareImpairments` | alpha-mu small-scale fading; PA, phase noise, ADC, I/Q impairments (signal-proportional distortion, SNDR ceiling 1/kappa^2) |
 | `ThzNtnPhy`, `ThzNtnPhySat`, `ThzNtnPhyGround`, `ThzNtnMac`, `ThzNtnMacScheduler`, `ThzNtnLinkBudget`, `ThzNtnWaveform`, `ThzNtnSpectrum` | PHY and MAC abstractions, link budget, waveform candidates, transmission windows |
 | `ThzNtnNyusimReference`, `ThzNtnNyusimCalibrator` | NYUSIM 140 GHz calibration reference (`data/nyusim-140-reference.csv`) |
 | `ThzNtnHelper` (`helper/thz-ntn-helper.h`) | Builds channels and ISL channels and attaches mobility |
@@ -160,7 +161,7 @@ Packet examples (measured SINR, TBLER and goodput; mmwave NR cell unless noted, 
 | `thz-ntn-weather-traffic` | Fog, rain and snow phases on the live cell | `./ns3 run "thz-ntn-weather-traffic --rainMmH=25"` |
 | `thz-ntn-ric-controlled-traffic` | KPM to `oran-ntn`; an xApp engages the RIS when SINR drops | `./ns3 run "thz-ntn-ric-controlled-traffic --xapp=1"` |
 
-`thz-ntn-isac.cc` is kept out of the build (`if(FALSE)` in `examples/CMakeLists.txt`) until the ISAC scheduler redesign.
+All 19 example sources are built, `thz-ntn-isac` included. The analytic examples (`thz-ntn-leo-ground`, `thz-ntn-isl`, `thz-ntn-dband-constellation`, `thz-ntn-full-stack` and others) print link budgets; their packet companions use `ThzNtnPacketLink`.
 
 ## Tests
 
@@ -168,7 +169,7 @@ Packet examples (measured SINR, TBLER and goodput; mmwave NR cell unless noted, 
 ./test.py -s thz-ntn
 ```
 
-The `thz-ntn` suite (`Type::UNIT`, 49 test cases) covers FSPL, P.676-13 zenith absorption against reference values, the bundled lookup table (coverage, agreement with the in-process kernel, bypass in a foreign atmosphere), the P.835-6 profiles and `WaterVapourScale`, P.838-3 coefficients, P.618 rain and scintillation scaling, P.681 LMS, pointing and hardware terms, array gain and codebooks, RIS gain, ISAC range resolution and scheduler modes, NYUSIM calibration, alpha-mu fading, the RIS service model and xApp, and a link budget and error model above 100 GHz. Several cases run under `Simulator::Run()` (HAPS ascent, rain event, alpha-mu trace).
+The `thz-ntn` suite (`Type::UNIT`, 60 test cases: 51 in `thz-ntn-test-suite.cc`, 4 Wave 7C cases and 5 absolute-reference physics regression cases in `thz-ntn-physics-regression-test.cc`) covers FSPL, P.676-13 zenith absorption against reference values, the bundled lookup table (coverage, agreement with the in-process kernel, bypass in a foreign atmosphere), the P.835-6 profiles and `WaterVapourScale`, P.838-3 coefficients, P.618 rain and scintillation scaling, the two-state LMS model (internal consistency only), pointing and hardware terms, array gain and codebooks, RIS gain, ISAC range resolution and scheduler modes, NYUSIM calibration, alpha-mu fading, the RIS service model and xApp, and a link budget and error model above 100 GHz. Several cases run under `Simulator::Run()` (HAPS ascent, rain event, alpha-mu trace).
 
 ## Dependencies
 
@@ -176,14 +177,15 @@ ns-3.49 core, network, mobility, propagation and spectrum; `ntn-constellation` a
 
 ## Scope and limitations
 
-- The engine integrates a straight ray; the refracted reference differs by at most 0.27 dB at the windows (Results). Spectroscopy is P.676-13, not HITRAN; the lookup table keeps a legacy file name.
+- The engine integrates along the refracted ray of P.676-13 Annex 1 Sec. 2.2.1 by default (`SlantPathMethod=Annex1RayTrace`); the straight-ray slabs (`GeometricSlabs`) differ from it by at most 0.27 dB at the windows (Results) and are kept to reproduce old datasets. Spectroscopy is P.676-13, not HITRAN; the lookup table keeps a legacy file name.
+- The P.840-9 eq. (13) cloud correction is fitted for 1 to 200 GHz; above 200 GHz it is held at its 200 GHz value and the double-Debye K_l carries the frequency dependence (the fitted bracket turns negative near 725 GHz). The rain path method of P.618-13 is validated to 55 GHz and scintillation to about 20 GHz; above those the terms are extrapolations and are counted.
 - The NR packet examples are capped at 100 GHz by the in-tree 3GPP spectrum model. Above that, packets run only in `thz-ntn-native-300ghz-traffic`, which has no NR PHY, MAC or HARQ; read its throughput as link-limited transport.
 - `ThzNtnIsacProcessor`, `ThzNtnIslLink` and `ThzNtnWaveform` have neither an example nor a test. `ThzNtnAlphaMuFading`, the RIS controller, service model and xApp, the NYUSIM classes and the `Itu*` reference models are unit-tested but not used by an example.
 - Tesseral orbit terms and terrain are outside this module; geometry comes from `ntn-constellation`.
 
 ## Standards
 
-ITU-R P.676-13 (gaseous attenuation), P.835-6 (reference atmospheres), P.838-3 (rain), P.840 (clouds and fog), P.618-13 (Earth-space propagation, scintillation), P.681-11 (land mobile satellite). 3GPP TR 38.811 and TR 38.821 for NTN geometry, TR 38.901 for the terrestrial baseline.
+ITU-R P.676-13 (gaseous attenuation), P.835-6 (reference atmospheres), P.838-3 (rain), P.840 (clouds and fog), P.618-13 (Earth-space propagation, rain path, scintillation), P.834-9 (refraction). The two-state land mobile satellite model only borrows the structure of P.681-11. 3GPP TR 38.811 and TR 38.821 for NTN geometry, TR 38.901 for the terrestrial baseline.
 
 ## Animations
 

@@ -102,8 +102,11 @@ SstName(SliceSst sst)
 /**
  * @brief Service-class profile attached to a slice.
  *
- * Defaults derived from 3GPP TS 22.261 Table 7.1-1 (the IMT-2020 KPI baseline)
- * and TR 38.913 §6.1. These are starting points — applications can override
+ * Defaults: the eMBB rate after 3GPP TS 22.261 Table 7.1-1 (high data rate
+ * and traffic density scenarios), the URLLC latency and reliability after
+ * the Rel-15 Table 7.2.2-1 (low latency and high reliability scenarios) and
+ * TR 38.913 section 6.1; the mMTC values are a toolkit choice. None of them is
+ * a satellite-access requirement (those are in TS 22.261 Table 7.4.2-1). These are starting points; applications can override
  * any field via `SliceProfile{...}`.
  */
 struct SliceProfile

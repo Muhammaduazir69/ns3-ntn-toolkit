@@ -117,9 +117,14 @@ Itu838RainModel::GetKAlpha(double freqHz, Polarization pol)
         return {k_v, a_v};
     case Polarization::circular:
     default:
-        // P.838-3 eq. for tau=45 deg (circular): the cos(2 tau) term
-        // vanishes, leaving the mean of the H and V coefficients.
-        return {0.5 * (k_h + k_v), 0.5 * (a_h + a_v)};
+    {
+        // P.838-3 eqs. (4) and (5) at tau = 45 deg (circular): the cos(2 tau)
+        // terms vanish, leaving k = (k_H + k_V) / 2 and the k-WEIGHTED
+        // alpha = (k_H alpha_H + k_V alpha_V) / (2 k), not the plain mean of
+        // alpha_H and alpha_V.
+        const double k = 0.5 * (k_h + k_v);
+        return {k, (k_h * a_h + k_v * a_v) / (2.0 * k)};
+    }
     }
 }
 
@@ -343,7 +348,7 @@ Itu676AbsorptionModel::SlantPathAttenuationDb(double freqHz,
 }
 
 // ---------------------------------------------------------------------------
-//  P.681-11 Land Mobile Satellite Lutz 2-state model
+//  Land mobile satellite Lutz 2-state model (P.681-style, simplified)
 // ---------------------------------------------------------------------------
 
 TypeId
@@ -375,7 +380,8 @@ Itu681LmsModel::SetEnvironment(Environment env)
 void
 Itu681LmsModel::ApplyEnvironment()
 {
-    // Per-environment parameters approximating P.681-11 Table 1 trends.
+    // Per-environment parameters: representative values that follow the
+    // trends of P.681-11, NOT the tabulated parameters of the Recommendation.
     // Urban -> high P_bad, large multipath fade; open -> P_bad ~ 0, only
     // residual Rice. The Lutz state durations are characteristic DISTANCES
     // (metres): the good/bad run-lengths set the steady-state occupancy

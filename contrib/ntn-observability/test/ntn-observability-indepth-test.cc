@@ -20,6 +20,8 @@
 #include "ns3/internet-module.h"
 #include "ns3/ipv4-flow-classifier.h"
 #include "ns3/node-container.h"
+#include "ns3/ntn-dataset-writer.h"
+#include "ns3/ntn-flow-kpi-series.h"
 #include "ns3/ntn-influx-sink.h"
 #include "ns3/ntn-netsimulyzer-exporter.h"
 #include "ns3/ntn-observability-helper.h"
@@ -932,6 +934,91 @@ class ObsSceneDeterminismTest : public TestCase
     }
 };
 
+// ---------------------------------------------------------------------------
+/// The flow KPI series covers the whole run. Simulator::Stop(T) runs before the
+/// sample scheduled for T, so without the sample at destroy a 5 s run had rows
+/// for t = 1..4 only and its packet total fell short of FlowMonitor's. The
+/// satellite here is node 0, which used to be read as "no satellite".
+class ObsFlowKpiSeriesFinalPeriodTest : public TestCase
+{
+  public:
+    ObsFlowKpiSeriesFinalPeriodTest()
+        : TestCase("flow KPI series writes the final period and accepts satellite node 0")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const std::string dir = CreateTempDirFilename("kpi-series");
+        NodeContainer n;
+        n.Create(2);
+        // node 0: a satellite 550 km above node 1, both Earth-fixed
+        Ptr<ConstantPositionMobilityModel> sat = CreateObject<ConstantPositionMobilityModel>();
+        sat->SetPosition(Vector(6378137.0 + 550e3, 0.0, 0.0));
+        n.Get(0)->AggregateObject(sat);
+        Ptr<ConstantPositionMobilityModel> ue = CreateObject<ConstantPositionMobilityModel>();
+        ue->SetPosition(Vector(6378137.0, 0.0, 0.0));
+        n.Get(1)->AggregateObject(ue);
+        InternetStackHelper inet;
+        inet.Install(n);
+        PointToPointHelper p2p;
+        p2p.SetDeviceAttribute("DataRate", StringValue("10Mbps"));
+        p2p.SetChannelAttribute("Delay", StringValue("5ms"));
+        NetDeviceContainer d = p2p.Install(n);
+        Ipv4AddressHelper ip;
+        ip.SetBase("10.9.1.0", "255.255.255.0");
+        Ipv4InterfaceContainer ifs = ip.Assign(d);
+        OnOffHelper onoff("ns3::UdpSocketFactory", InetSocketAddress(ifs.GetAddress(1), 5000));
+        onoff.SetConstantRate(DataRate("1Mbps"), 1000);
+        ApplicationContainer src = onoff.Install(n.Get(0));
+        src.Start(Seconds(0.0));
+        src.Stop(Seconds(5.0));
+        PacketSinkHelper ps("ns3::UdpSocketFactory", InetSocketAddress(Ipv4Address::GetAny(), 5000));
+        ps.Install(n.Get(1));
+
+        FlowMonitorHelper fmh;
+        Ptr<FlowMonitor> fm = fmh.InstallAll();
+        StartFlowKpiSeries(dir, fmh, Seconds(1));
+        Simulator::Stop(Seconds(5));
+        Simulator::Run();
+        uint64_t rxPackets = 0;
+        for (const auto& [id, st] : fm->GetFlowStats())
+        {
+            rxPackets += st.rxPackets;
+        }
+        Simulator::Destroy();
+
+        const auto lines = Lines(dir + "/ue_kpi.csv");
+        NS_TEST_ASSERT_MSG_EQ(lines.size(), 6u, "header plus one row for each of the 5 seconds");
+        uint64_t rowPackets = 0;
+        std::string lastTime;
+        for (size_t i = 1; i < lines.size(); ++i)
+        {
+            std::vector<std::string> col;
+            std::stringstream ss(lines[i]);
+            std::string f;
+            while (std::getline(ss, f, ','))
+            {
+                col.push_back(f);
+            }
+            NS_TEST_ASSERT_MSG_EQ(col.size(), 13u, "13 columns in row " << lines[i]);
+            lastTime = col[0];
+            rowPackets += std::stoull(col[4]);
+            NS_TEST_ASSERT_MSG_EQ(col[9], "0", "the serving satellite is node 0: " << lines[i]);
+            NS_TEST_ASSERT_MSG_EQ_TOL(std::stod(col[10]), 90.0, 0.01, "satellite at zenith");
+        }
+        NS_TEST_ASSERT_MSG_EQ(lastTime, "5.000", "the last row is the final period");
+        NS_TEST_ASSERT_MSG_GT(rxPackets, 0u, "the flow delivered packets");
+        NS_TEST_ASSERT_MSG_EQ(rowPackets, rxPackets,
+                              "the rows add up to the FlowMonitor total of the run");
+
+        NS_TEST_ASSERT_MSG_EQ(CsvField("plain"), "plain", "a plain value is written unchanged");
+        NS_TEST_ASSERT_MSG_EQ(CsvField("a,b \"c\""), "\"a,b \"\"c\"\"\"",
+                              "a value with a comma or a quote is quoted (RFC 4180)");
+    }
+};
+
 class NtnObservabilityInDepthTestSuite : public TestSuite
 {
   public:
@@ -942,6 +1029,7 @@ class NtnObservabilityInDepthTestSuite : public TestSuite
         AddTestCase(new ObsFlushCadenceTest, Duration::QUICK);
         AddTestCase(new ObsUnwritablePathTest, Duration::QUICK);
         AddTestCase(new ObsFlowMonitorToInfluxTest, Duration::QUICK);
+        AddTestCase(new ObsFlowKpiSeriesFinalPeriodTest, Duration::QUICK);
         AddTestCase(new ObsNetSimulyzerJsonTest, Duration::QUICK);
         AddTestCase(new ObsUnopenableExportTest, Duration::QUICK);
         AddTestCase(new ObsSceneSgp4CzmlTest, Duration::QUICK);

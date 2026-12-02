@@ -181,14 +181,31 @@ NtnOranApplication::ResolveProfile()
     }
     if (m_qfi == 0)
     {
-        m_qfi = m_fiveQi & 0x3F;
+        m_qfi = NtnOranPayloadHeader::QfiOfFiveQi(m_fiveQi);
     }
     m_resolvedPeriod = (m_period.IsZero()) ? presetPeriod : m_period;
     if (m_profile == POISSON_BACKGROUND)
     {
         m_expVar = CreateObject<ExponentialRandomVariable>();
         m_expVar->SetAttribute("Mean", DoubleValue(m_resolvedPeriod.GetSeconds()));
+        if (m_expStream >= 0)
+        {
+            m_expVar->SetStream(m_expStream);
+        }
     }
+}
+
+int64_t
+NtnOranApplication::AssignStreams(int64_t stream)
+{
+    // The Poisson variable is created when the profile is resolved at start, so keep the
+    // stream number for it; one stream is consumed whatever the profile.
+    m_expStream = stream;
+    if (m_expVar)
+    {
+        m_expVar->SetStream(stream);
+    }
+    return 1;
 }
 
 void

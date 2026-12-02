@@ -14,6 +14,7 @@
 
 #include "thz-ntn-free-space-loss.h"
 #include "thz-ntn-hardware-impairments.h"
+#include "thz-ntn-link-geometry.h"
 #include "thz-ntn-molecular-absorption.h"
 #include "thz-ntn-pointing-error.h"
 #include "thz-ntn-scintillation.h"
@@ -22,6 +23,7 @@
 #include <ns3/double.h>
 #include <ns3/log.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -132,7 +134,28 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
                                      double bandwidthHz,
                                      double noiseFigureDb) const
 {
-    NS_LOG_FUNCTION(this << txPowerDbm << txGainDbi << rxGainDbi << bandwidthHz << noiseFigureDb);
+    return ComputeLinkBudget(tx,
+                             rx,
+                             txPowerDbm,
+                             txGainDbi,
+                             rxGainDbi,
+                             bandwidthHz,
+                             noiseFigureDb,
+                             m_defaultFreqHz);
+}
+
+ThzNtnLinkBudget::LinkBudgetResult
+ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
+                                     Ptr<MobilityModel> rx,
+                                     double txPowerDbm,
+                                     double txGainDbi,
+                                     double rxGainDbi,
+                                     double bandwidthHz,
+                                     double noiseFigureDb,
+                                     double freqHz) const
+{
+    NS_LOG_FUNCTION(this << txPowerDbm << txGainDbi << rxGainDbi << bandwidthHz << noiseFigureDb
+                         << freqHz);
 
     LinkBudgetResult result;
 
@@ -153,7 +176,7 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
     {
         // Use integrated ThzNtnFreeSpaceLoss which calls all sub-models
         // and caches individual component losses
-        double totalFslLinear = m_fslModel->GetFsl(tx, rx, m_defaultFreqHz);
+        double totalFslLinear = m_fslModel->GetFsl(tx, rx, freqHz);
         double totalFslDb = 10.0 * std::log10(totalFslLinear);
 
         // Retrieve individual components from cached values
@@ -167,7 +190,7 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
     else
     {
         // Fallback: analytical FSPL + individual sub-models
-        result.fspl_dB = ComputeFspl(result.distanceM, m_defaultFreqHz);
+        result.fspl_dB = ComputeFspl(result.distanceM, freqHz);
 
         double altTx_km = ComputeAltitudeKm(tx);
         double altRx_km = ComputeAltitudeKm(rx);
@@ -183,7 +206,7 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
         {
             result.molecularAbsorption_dB = m_molecularModel
                 ? m_molecularModel->ComputeAbsorptionLoss_dB(
-                      m_defaultFreqHz, result.distanceM,
+                      freqHz, result.distanceM,
                       std::min(altTx_km, altRx_km),
                       std::max(altTx_km, altRx_km),
                       result.elevationDeg)
@@ -191,12 +214,13 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
 
             result.weatherLoss_dB = m_weatherModel
                 ? m_weatherModel->ComputeTotalWeatherLoss_dB(
-                      m_defaultFreqHz, result.elevationDeg)
+                      freqHz, result.elevationDeg,
+                      std::max(0.0, std::min(altTx_km, altRx_km)))
                 : 0.0;
 
             result.scintillationLoss_dB = m_scintillationModel
                 ? m_scintillationModel->ComputeAmplitudeScintillation_dB(
-                      m_defaultFreqHz, result.elevationDeg)
+                      freqHz, result.elevationDeg)
                 : 0.0;
         }
 
@@ -377,8 +401,10 @@ ThzNtnLinkBudget::LinkBudgetResult
 ThzNtnLinkBudget::ComputeDbandLeoBudget(Ptr<MobilityModel> sat,
                                           Ptr<MobilityModel> ground) const
 {
-    // D-band: 140 GHz, 10W TX (40 dBm), 38/42 dBi, 20 GHz BW, NF 8 dB
-    return ComputeLinkBudget(sat, ground, 40.0, 38.0, 42.0, 20e9, 8.0);
+    // D-band: 140 GHz, 10W TX (40 dBm), 38/42 dBi, 20 GHz BW, NF 8 dB.
+    // The preset carries its own carrier; it used to run at DefaultFrequency
+    // (225 GHz unless changed), 4.1 dB more FSPL than the documented 140 GHz.
+    return ComputeLinkBudget(sat, ground, 40.0, 38.0, 42.0, 20e9, 8.0, 140e9);
 }
 
 // ---- Legacy presets ----
@@ -408,9 +434,9 @@ ThzNtnLinkBudget::ComputeIslBudget(Ptr<MobilityModel> sat1,
                                      Ptr<MobilityModel> sat2,
                                      double freqHz) const
 {
-    // ISL: configurable freq, 1W TX (30 dBm), 40/40 dBi, 20 GHz BW, NF 8 dB
-    // Temporarily set frequency for this computation
-    return ComputeLinkBudget(sat1, sat2, 30.0, 40.0, 40.0, 20e9, 8.0);
+    // ISL: caller's carrier, 1W TX (30 dBm), 40/40 dBi, 20 GHz BW, NF 8 dB.
+    // freqHz used to be dropped and DefaultFrequency used instead.
+    return ComputeLinkBudget(sat1, sat2, 30.0, 40.0, 40.0, 20e9, 8.0, freqHz);
 }
 
 ThzNtnLinkBudget::LinkBudgetResult
@@ -507,69 +533,31 @@ double
 ThzNtnLinkBudget::ComputeElevationAngle(Ptr<MobilityModel> nodeA,
                                           Ptr<MobilityModel> nodeB) const
 {
-    Vector posA = nodeA->GetPosition();
-    Vector posB = nodeB->GetPosition();
-
-    // Determine ground and space nodes by altitude (Z-component or distance from origin)
-    double altA = std::sqrt(posA.x * posA.x + posA.y * posA.y + posA.z * posA.z)
-                  - EARTH_RADIUS_M;
-    double altB = std::sqrt(posB.x * posB.x + posB.y * posB.y + posB.z * posB.z)
-                  - EARTH_RADIUS_M;
-
-    // If using local coordinates (small altitudes from Z), use Z directly
-    if (altA < -EARTH_RADIUS_M * 0.5 && altB < -EARTH_RADIUS_M * 0.5)
-    {
-        // Local coordinate system: Z = altitude
-        [[maybe_unused]] double groundZ = std::min(posA.z, posB.z);
-        [[maybe_unused]] double satZ = std::max(posA.z, posB.z);
-        Vector groundPos = (posA.z <= posB.z) ? posA : posB;
-        Vector satPos = (posA.z > posB.z) ? posA : posB;
-
-        double dz = satPos.z - groundPos.z;
-        double dh = std::sqrt(std::pow(satPos.x - groundPos.x, 2) +
-                              std::pow(satPos.y - groundPos.y, 2));
-
-        if (dh < 1.0)
-        {
-            return 90.0; // directly overhead
-        }
-        return std::atan2(dz, dh) * 180.0 / M_PI;
-    }
-
-    // Geocentric coordinates: use law of cosines
-    double rA = std::sqrt(posA.x * posA.x + posA.y * posA.y + posA.z * posA.z);
-    double rB = std::sqrt(posB.x * posB.x + posB.y * posB.y + posB.z * posB.z);
-
-    double rGround = std::min(rA, rB);
-    double rSat = std::max(rA, rB);
-    double distance = nodeA->GetDistanceFrom(nodeB);
-
-    if (distance < 1.0)
+    // Elevation of the upper end seen from the lower end, from the shared
+    // geometry (WGS-84 normal for ECEF ends, atan2(dz, horizontal) for flat
+    // local frames). This method used to return 90 deg minus the nadir angle
+    // at the satellite for ECEF inputs, which is the elevation PLUS the Earth
+    // central angle: 24.97 deg for a true 10 deg at 550 km, 37.14 for 30.
+    const ThzNtnLinkGeometry g =
+        ThzNtnLinkGeometry::Compute(PeekPointer(nodeA), PeekPointer(nodeB));
+    if (g.slantM < 1.0)
     {
         return 90.0;
     }
-
-    // Law of cosines: cos(nadir_angle) = (rSat^2 + d^2 - rGround^2) / (2*rSat*d)
-    double cosNadir = (rSat * rSat + distance * distance - rGround * rGround) /
-                      (2.0 * rSat * distance);
-    cosNadir = std::max(-1.0, std::min(1.0, cosNadir));
-    double nadirAngle = std::acos(cosNadir);
-
-    // Elevation = 90 - nadir angle (from ground perspective)
-    double elevation = 90.0 - nadirAngle * 180.0 / M_PI;
-    return std::max(0.0, std::min(90.0, elevation));
+    return std::max(0.0, std::min(90.0, g.elevationDeg));
 }
 
 double
 ThzNtnLinkBudget::ComputeAltitudeKm(Ptr<MobilityModel> node) const
 {
-    Vector pos = node->GetPosition();
+    const Vector pos = ThzNtnLinkGeometry::PositionOf(PeekPointer(node));
     double r = std::sqrt(pos.x * pos.x + pos.y * pos.y + pos.z * pos.z);
 
-    // If using geocentric coordinates
+    // ECEF: WGS-84 geodetic altitude (a spherical |r| - 6371 km is +7.14 km
+    // at sea level on the equator and negative above about 35 deg latitude).
     if (r > EARTH_RADIUS_M * 0.5)
     {
-        return (r - EARTH_RADIUS_M) / 1000.0;
+        return ThzNtnLinkGeometry::EcefToGeodetic(pos).z / 1000.0;
     }
 
     // Local coordinate system: Z = altitude

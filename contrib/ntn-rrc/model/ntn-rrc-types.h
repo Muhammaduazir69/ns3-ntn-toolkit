@@ -33,6 +33,13 @@ enum class TaReferenceFrame : uint8_t
 {
     BeamCenter = 0,        //!< common TA referenced to beam centre on Earth surface
     SatelliteSubpoint = 1, //!< referenced to nadir
+    /// ta-Common is the satellite to UL time synchronization reference point
+    /// leg only (TS 38.213 4.2; zero with the reference at the satellite), and
+    /// the UE adds its own service-link round trip to it. Set by
+    /// NtnSib19Broadcaster in the Gateway and Satellite reference modes. With
+    /// BeamCenter / SatelliteSubpoint the common TA already contains the
+    /// service round trip to referencePosEcefM.
+    UlSyncReferencePoint = 2,
 };
 
 } // namespace ntnrrc

@@ -684,7 +684,10 @@ main(int argc, char* argv[])
                  "(alias of priority: the lower-priority action is rejected)",
                  params.conflictStrategy);
     cmd.AddValue("enableSpaceRic", "Enable Space RICs", params.enableSpaceRic);
-    cmd.AddValue("enableFL", "Enable federated learning", params.enableFederatedLearning);
+    cmd.AddValue("enableFL",
+                 "Ignored: this example runs no federated learning (kept so existing "
+                 "command lines parse)",
+                 params.enableFederatedLearning);
     cmd.Parse(argc, argv);
 
     // nr's Friis LEO link needs ~70 dBm for a healthy SINR; mmwave keeps 55.
@@ -717,8 +720,8 @@ main(int argc, char* argv[])
               << " scale-out [geometry-budget])\n"
               << "  Duration: " << params.duration << " s\n"
               << "  Space RIC: " << (params.enableSpaceRic ? "ON" : "OFF") << "\n"
-              << "  Federated Learning: "
-              << (params.enableFederatedLearning ? "ON" : "OFF") << "\n"
+              << "  Federated Learning: not run in this example"
+              << (params.enableFederatedLearning ? " (--enableFL is ignored)" : "") << "\n"
               << "  Conflict Strategy: " << params.conflictStrategy << "\n"
               << "  Output: " << params.outputDir << "\n"
               << "============================================================\n\n";
@@ -918,7 +921,7 @@ main(int argc, char* argv[])
                                            params.altitudeKm);
 
     // ---- Create and start xApps ----
-    std::cout << "[6/7] Creating and starting 5 xApps..." << std::endl;
+    std::cout << "[6/7] Creating and starting the 13 catalogue xApps..." << std::endl;
     auto xapps = helper->CreateAllXapps(nearRtRic);
     helper->StartAllXapps(nearRtRic);
 

@@ -151,7 +151,8 @@ OranNtnHelper::CreateSatelliteE2Nodes(NodeContainer satNodes,
         e2node->RegisterRanFunction(2, "E2SM-KPM-NTN");
         e2node->RegisterRanFunction(3, "E2SM-RC-NTN");
 
-        // Default RC action handler: accept all actions (simulation stub)
+        // Default RC action handler: dispatches to the registered actuator for
+        // the action type and reports failure when none is wired.
         e2node->SetRcActionCallback(
             MakeCallback(&OranNtnHelper::DefaultRcActionHandler, this));
 
@@ -202,6 +203,7 @@ OranNtnHelper::CreateSpaceRics(NodeContainer satNodes,
 {
     NS_LOG_FUNCTION(this << satNodes.GetN() << numPlanes << satsPerPlane);
     std::vector<Ptr<OranNtnSpaceRic>> spaceRics;
+    NS_ABORT_MSG_IF(satsPerPlane == 0, "CreateSpaceRics: satsPerPlane must be at least 1");
 
     for (uint32_t i = 0; i < satNodes.GetN(); i++)
     {
@@ -343,7 +345,7 @@ OranNtnHelper::CreateAllXapps(Ptr<OranNtnNearRtRic> ric)
     ric->RegisterXapp(tnNtnSteering);
     xapps["tn-ntn-steering"] = tnNtnSteering;
 
-    // 6..14. Previously-dead xApps: instantiate and register them so they
+    // 6..13. Previously-dead xApps: instantiate and register them so they
     // receive ProcessKpmReport from the SAME measured KPM feed (audit
     // section 2 utilisation; Global invariant 4 — real classes exercised
     // end-to-end). Each derives from OranNtnXappBase and is RIC-managed.
@@ -642,7 +644,7 @@ OranNtnHelper::InjectKpmReport(uint32_t gnbId, uint32_t ueId,
         return;
     }
 
-    E2KpmReport report;
+    E2KpmReport report{};
     report.timestamp = Simulator::Now().GetSeconds();
     report.gnbId = gnbId;
     report.isNtn = it->second->IsNtn();
@@ -910,6 +912,20 @@ OranNtnHelper::DefaultRcActionHandler(E2RcAction action)
         break;
     }
 
+    if (actuated && action.actionType == E2RcActionType::HANDOVER_TRIGGER && action.targetUeId != 0)
+    {
+        // The UE now belongs to the target cell: every other E2 node drops its
+        // stored measurement of it, so with periodic reporting on the old cell
+        // does not keep republishing a UE it no longer serves.
+        for (const auto& [id, node] : m_e2Nodes)
+        {
+            if (id != action.targetGnbId)
+            {
+                node->ForgetUe(action.targetUeId);
+            }
+        }
+    }
+
     // Log the action -- entry.success is EXACTLY the returned value (truthful:
     // action_log.csv success can no longer contradict xapp_metrics.csv).
     ActionLogEntry entry;
@@ -1164,8 +1180,8 @@ OranNtnHelper::WriteKpmDatasetCanonical(const std::string& filename) const
 
     std::ofstream ofs(filename);
     oranntn::WriteCanonicalKpmCsv(m_kpmDataset, baseLabels, ofs);
-    NS_LOG_INFO("OranNtnHelper: Wrote " << (m_kpmDataset.size() * 10)
-                << " canonical KPM rows to " << filename);
+    NS_LOG_INFO("OranNtnHelper: Wrote the canonical KPM rows of " << m_kpmDataset.size()
+                << " reports to " << filename);
 }
 
 } // namespace ns3

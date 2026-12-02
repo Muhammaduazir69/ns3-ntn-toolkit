@@ -2,6 +2,32 @@
 
 All notable changes to **ntn-constellation** are recorded here.
 
+## Correctness fixes (29 Nov 2026)
+
+- `Sgp4MobilityModel`: the propagator runs at both ends of a cache grain and
+  the state inside it is a cubic Hermite interpolation.
+  The position was frozen in the inertial frame for up to one
+  grain and then stepped by about 760 m (100 ms at LEO); it is now continuous
+  and consistent with the reported velocity (error of order 1e-6 m).
+- `Sgp4MobilityModel`: `SetElements()` after `SetTle()` drops the old TLE (it
+  kept flying it); a rejected `SetElementsSgp4()` falls back to Kepler + J2;
+  `Copy()` owns its SGP4 record; `SetElementsSgp4()` keeps catalog numbers
+  above 99999; `SetTle()` verifies the line checksums and counts mismatches
+  (`GetTleChecksumMismatchCount()`), without rejecting the set.
+- `ContactGraphScheduler`: elevation clamped at zenith (was NaN for about one
+  station in eight); with `SetIslRefreshEvery(k > 1)` the first look-ahead is
+  an ISL refresh tick.
+- `NtnXnHandover`: a received HANDOVER CANCEL no longer erases the local
+  source-role table; `GetCancelsReceived()`.
+- `NtnSatLinkErrorModel::ConfigureTr38821Set1KaGsl`: 10 dBW/MHz (LEO-1200)
+  for altitudes from 900 km, 4 dBW/MHz (LEO-600) below. Budgets sized for a
+  1200 km shell gain 6 dB of EIRP density.
+- route-lifetime: `--tle` aborts with a message when the element-set count
+  does not match `--planes` x `--perPlane` (without `--edges`) or when combined
+  with `--predSigmaKm`. isl-routed-traffic: throughput is divided by the time
+  the source is active.
+- Tests: 5 new cases in `ntn-constellation-exact-link` (10 in total).
+
 ## Wave 7B (Nov 2026)
 
 - `NtnRangeDelayChannel`: point-to-point channel with a per-packet light-time
@@ -29,14 +55,16 @@ First public release as part of the [ns3-ntn-toolkit](https://github.com/Muhamma
 
 ### C++ ns-3 module (`ns3::ntncon`)
 
-- `WalkerConstellation` — Walker-Delta / Walker-Star constellation generation
+- `WalkerConstellation`: Walker-Delta / Walker-Star constellation generation
   (planes, satellites per plane, altitude, inclination).
-- `Sgp4MobilityModel` — ns-3 `MobilityModel` using an analytic Kepler propagator
+- `Sgp4MobilityModel`: ns-3 `MobilityModel` using an analytic Kepler propagator
   with secular J2 corrections and an SGP4-compatible TLE interface. The TLE drag
   (B*) field is parsed but not yet used. Full Vallado SGP4 is a planned follow-on.
-- `ContactGraphScheduler` — GSL/ISL visibility evaluation with link up/down events.
-- `ContactGraphRouter` — routing over the time-varying contact graph.
-- `Tr38821CorpusReader` and `CalibrationHarness` — TR 38.821 reference scenarios /
+  (State of v0.1.0 only. Since then `SetTle()` runs Vallado SGP4 with B* by
+  default; see the README.)
+- `ContactGraphScheduler`: GSL/ISL visibility evaluation with link up/down events.
+- `ContactGraphRouter`: routing over the time-varying contact graph.
+- `Tr38821CorpusReader` and `CalibrationHarness`: TR 38.821 reference scenarios /
   link budgets plus a Starlink-EU latency/station corpus.
 - 20 C++ unit test cases (`test/ntn-constellation-test-suite.cc`).
 

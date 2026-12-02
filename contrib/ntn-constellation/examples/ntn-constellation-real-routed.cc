@@ -9,7 +9,7 @@
  * A live ContactGraphScheduler samples the Vallado SGP4 geometry (Walker
  * elements loaded as a synthesized TLE) and feeds GSL
  * contact-up / contact-down events into a ContactGraphRouter; the router's
- * ShortestPath(GS1, GS2) decision actually INSTALLS the Ipv4 routes, so real
+ * ShortestPathWeighted(GS1, GS2) decision actually INSTALLS the Ipv4 routes, so real
  * UDP packets are forwarded THROUGH the satellite nodes and adaptively REROUTE
  * as the constellation moves: gs1 -> satA -> gs2 while satA is in contact, then
  * gs1 -> satB -> gs2 once satA sets and satB rises. Per-link delay is the real
@@ -131,9 +131,13 @@ InstallRouteVia(uint32_t via)
             }
         }
     };
+    // Make before break: only the ingress route at GS1 and the route of the
+    // NEW transit satellite are replaced. The old satellite keeps its route to
+    // GS2, so packets already in flight to it are still delivered. Clearing
+    // all three nodes at once dropped them on arrival (no route), which made
+    // part of the reroute loss a simulation artifact.
     clearTo(g_gs1Routing);
-    clearTo(g_satARouting);
-    clearTo(g_satBRouting);
+    clearTo(via == SATA ? g_satARouting : g_satBRouting);
 
     if (via == SATA)
     {
@@ -166,14 +170,19 @@ Tick()
     double elB = std::min(ElevDeg(g_g1, g_satB), ElevDeg(g_g2, g_satB));
 
     // Route decision is now driven by the live ContactGraphRouter: query the
-    // hop-count shortest path GS1 -> GS2 over the contact graph the scheduler
+    // range-weighted shortest path GS1 -> GS2 over the contact graph the scheduler
     // is maintaining from the SGP4 geometry, and pick the transit satellite it
     // returns. The path includes both endpoints, so a 3-hop {GS1, SAT, GS2}
     // result names the satellite as the middle element.
     uint32_t chosen = 0;
     if (g_router)
     {
-        const std::vector<uint32_t> path = g_router->ShortestPath(GS1, GS2);
+        // Range-weighted Dijkstra (edge weight = contact range). The hop-count
+        // BFS used before saw two equal 2-hop paths whenever both satellites
+        // were in contact and always returned the lower node ID (satA), so
+        // the flow stayed on satA until its contact dropped. The weighted path
+        // picks the shorter, lower-delay transit.
+        const std::vector<uint32_t> path = g_router->ShortestPathWeighted(GS1, GS2).path;
         if (path.size() == 3)
         {
             chosen = path[1]; // the transit satellite (SATA or SATB)

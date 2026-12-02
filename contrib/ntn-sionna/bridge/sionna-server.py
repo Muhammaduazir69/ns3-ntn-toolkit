@@ -6,9 +6,31 @@
 
 Wire protocol (JSON lines, one per UDP datagram):
 
-  Request : {"tx":[x,y,z], "rx":[x,y,z], "freq_hz":2.0e9, "id":<int>}
+  Request : {"tx":[x,y,z], "rx":[x,y,z], "freq_hz":2.0e9, "id":<int>,
+             "los_only":<bool>, "tx_array":{...}, "rx_array":{...}, "ris":{...}}
   Response: {"id":<int>, "path_loss_db":<float>, "n_paths":<int>,
-             "compute_ms":<float>}
+             "compute_ms":<float>, "tx_ports":<int>, "rx_ports":<int>,
+             "fspl_fallback":<bool>}
+  Error   : {"id":<int>, "error":<str>} plus "ris_applied":false when the
+            request carried a "ris" field this Sionna build cannot model.
+            The id of the request is echoed whenever it could be parsed.
+
+Meaning of path_loss_db: minus 10 log10 of the sum of |a|^2 over all traced
+paths and over all transmit and receive antenna elements (and both
+polarizations for a "VH" array). For 1x1 arrays this is the path loss with
+the paths added in power. For an Ntx x Nrx array and one path it equals the
+single-element path loss minus 10 log10(Ntx Nrx), the ideal matched
+beamforming gain; with several paths it is the sum of that ideal gain over
+every path, an upper bound that no single precoder reaches. It is not the
+output of a codebook or of an SVD precoder.
+
+"fspl_fallback": true means the tracer found NO path (for example a blocked
+line of sight with los_only) and path_loss_db is closed-form free space, not a
+traced value. Clients must count such a reply as a fallback.
+
+With los_only false the solver runs with max_depth 3, specular reflection,
+refraction, first-order diffraction and edge diffraction. Diffuse reflection
+(scattering) is not enabled.
 
 A single Mitsuba/Sionna scene (defaults to ``simple_reflector``) is loaded
 once at startup and reused for every query. Each query removes the previous
@@ -43,10 +65,11 @@ try:
 except ImportError as exc:
     sys.stderr.write(
         "ntn-sionna server: Sionna RT is not installed ({}).\n"
-        "Install with:  pip install 'sionna>=2.0,<3'  (tested: 2.0.1; needs\n"
-        "TensorFlow + a CUDA GPU for ray tracing). Without a GPU, use the\n"
-        "C++ side's replay/caching transports or its FSPL fallback instead\n"
-        "of this live server.\n".format(exc)
+        "Install with:  pip install 'sionna>=2.0,<3'  (tested: 2.0.1; the RT\n"
+        "package runs on Mitsuba 3 / Dr.Jit, on a CUDA GPU or on the LLVM\n"
+        "CPU backend, and needs neither TensorFlow nor PyTorch). Without\n"
+        "Sionna, use the C++ side's replay/caching transports or its FSPL\n"
+        "fallback instead of this live server.\n".format(exc)
     )
     sys.exit(1)
 
@@ -68,6 +91,10 @@ def _setup_logger(level: str) -> None:
         level=getattr(logging, level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+
+class RisUnsupportedError(RuntimeError):
+    """The request carries a RIS that this Sionna build cannot model."""
 
 
 class SionnaPathLossEngine:
@@ -141,10 +168,12 @@ class SionnaPathLossEngine:
     def _apply_ris(self, ris: dict | None) -> None:
         """Install/refresh an rt.RIS (Roadmap §4.2.3) on the scene.
 
-        Sionna RT 2.0 exposed rt.RIS as the canonical reconfigurable-surface
-        API. If the installed Sionna build does not have it (e.g. ≤ 1.x),
-        skip silently — clients still see a finite path-loss response and
-        can downgrade their RIS gain assumption.
+        rt.RIS exists in Sionna RT 0.x only. Sionna RT 1.x and 2.x (including
+        the pinned 2.0.1) have no RIS class, so a request with a "ris" field
+        cannot be honored there. It is refused with RisUnsupportedError and
+        the client gets an error reply with "ris_applied": false. It used to
+        be ignored with a server-side warning, and the client received an
+        ordinary no-RIS path loss that it then reported as a RIS result.
         """
         # Always remove previous instance for deterministic per-query state.
         try:
@@ -154,8 +183,9 @@ class SionnaPathLossEngine:
         if ris is None:
             return
         if not hasattr(rt, "RIS"):
-            LOG.warning("Sionna RT version lacks rt.RIS — ignoring ris field")
-            return
+            raise RisUnsupportedError(
+                "ris_unsupported: this Sionna RT build has no rt.RIS; the "
+                "ris field cannot be applied")
         try:
             self._scene.add(rt.RIS(
                 name="ris",
@@ -176,7 +206,7 @@ class SionnaPathLossEngine:
                 except Exception as ph_exc:  # pragma: no cover
                     LOG.warning("RIS phase_profile=focus install failed: %s", ph_exc)
         except Exception as exc:  # pragma: no cover
-            LOG.warning("RIS install failed: %s", exc)
+            raise RisUnsupportedError("ris_install_failed: {}".format(exc)) from exc
 
     def query(self, tx_xyz: list[float], rx_xyz: list[float],
               freq_hz: float, los_only: bool = True,
@@ -201,16 +231,25 @@ class SionnaPathLossEngine:
             los_only = False
         # `los_only=True` is the matched-scenario reference for TR 38.811's
         # closed-form FSPL — no reflections / refractions / diffractions.
-        # Set False to get the full multipath superposition (Sionna's edge).
+        # Set False to trace multipath. The PathSolver defaults (2.0.1) leave
+        # diffraction, edge diffraction and diffuse reflection OFF, so they are
+        # named here: a street-level receiver whose only path bends over a
+        # rooftop needs diffraction. Diffuse reflection stays off.
         if los_only:
             paths = self._solver(self._scene, max_depth=0,
                                  specular_reflection=False,
                                  refraction=False,
                                  diffraction=False)
         else:
-            paths = self._solver(self._scene)
+            paths = self._solver(self._scene, max_depth=3,
+                                 specular_reflection=True,
+                                 refraction=True,
+                                 diffraction=True,
+                                 edge_diffraction=True,
+                                 diffuse_reflection=False)
         a, _tau = paths.cir(out_type="numpy")
-        # |a|^2 summed across all paths = total received power for unit Tx power.
+        # Sum of |a|^2 over paths AND antenna elements (see the module
+        # docstring for what that means with arrays).
         a = np.asarray(a)
         gain = float(np.sum(np.abs(a) ** 2))
         fallback = False
@@ -226,17 +265,19 @@ class SionnaPathLossEngine:
             n_paths = 0
         else:
             pl_db = -10.0 * math.log10(gain)
-            n_paths = int(np.prod(a.shape[:-1])) if a.ndim > 1 else int(a.size)
-        tx_ports = (self._cur_tx_array["rows"] *
-                    self._cur_tx_array["cols"])
-        rx_ports = (self._cur_rx_array["rows"] *
-                    self._cur_rx_array["cols"])
+            n_paths = self._count_paths(a)
+        # .get() with the same defaults the array builder uses: a descriptor
+        # without "rows" is valid there and must not raise here.
+        tx_ports = (int(self._cur_tx_array.get("rows", 1)) *
+                    int(self._cur_tx_array.get("cols", 1)))
+        rx_ports = (int(self._cur_rx_array.get("rows", 1)) *
+                    int(self._cur_rx_array.get("cols", 1)))
         # Cross-pol doubles the port count per Sionna's V+H convention.
-        if str(self._cur_tx_array["polarization"]).upper() in ("VH", "X"):
+        if str(self._cur_tx_array.get("polarization", "V")).upper() in ("VH", "X"):
             tx_ports *= 2
-        if str(self._cur_rx_array["polarization"]).upper() in ("VH", "X"):
+        if str(self._cur_rx_array.get("polarization", "V")).upper() in ("VH", "X"):
             rx_ports *= 2
-        return {
+        rsp = {
             "path_loss_db": pl_db,
             "n_paths": n_paths,
             "compute_ms": (time.perf_counter() - t0) * 1e3,
@@ -244,6 +285,22 @@ class SionnaPathLossEngine:
             "rx_ports": rx_ports,
             "fspl_fallback": fallback,
         }
+        if ris is not None:
+            rsp["ris_applied"] = True
+        return rsp
+
+    @staticmethod
+    def _count_paths(a: "np.ndarray") -> int:
+        """Number of propagation paths that carry power.
+
+        paths.cir() returns [num_rx, num_rx_ant, num_tx, num_tx_ant,
+        num_paths, num_time_steps]. The count used to be the product of all
+        leading dimensions, that is antennas times paths.
+        """
+        if a.ndim < 2:
+            return int(np.count_nonzero(np.abs(a) > 0.0))
+        per_path = np.sum(np.abs(a) ** 2, axis=tuple(i for i in range(a.ndim) if i != a.ndim - 2))
+        return int(np.count_nonzero(per_path > 0.0))
 
 
 class UdpServer:
@@ -269,8 +326,10 @@ class UdpServer:
                 data, peer = self._sock.recvfrom(65536)
             except OSError:
                 return
+            req_id = -1
             try:
                 req = json.loads(data.decode("utf-8"))
+                req_id = req.get("id", 0)
                 rsp = self._engine.query(
                     tx_xyz=req["tx"], rx_xyz=req["rx"],
                     freq_hz=float(req.get("freq_hz", 2.0e9)),
@@ -279,10 +338,15 @@ class UdpServer:
                     rx_array=req.get("rx_array"),
                     ris=req.get("ris"),
                 )
-                rsp["id"] = req.get("id", 0)
+                rsp["id"] = req_id
+            except RisUnsupportedError as exc:
+                LOG.warning("query refused: %s", exc)
+                rsp = {"id": req_id, "error": str(exc), "ris_applied": False}
             except Exception as exc:
+                # Echo the request id when it was parsed, so that the client
+                # can match the error to its request.
                 LOG.warning("query failed: %s", exc)
-                rsp = {"id": -1, "error": str(exc)}
+                rsp = {"id": req_id, "error": str(exc)}
             self._sock.sendto(json.dumps(rsp).encode("utf-8"), peer)
 
 

@@ -5,6 +5,7 @@
 #include "ntn-fapi-sap-bridge.h"
 
 #include "ns3/log.h"
+#include "ns3/mmwave-mac-pdu-tag.h"
 #include "ns3/simulator.h"
 
 #include <algorithm>
@@ -128,7 +129,8 @@ NtnFapiSapBridge::GetTypeId()
                             MakeTraceSourceAccessor(&NtnFapiSapBridge::m_dlTtiTrace),
                             "ns3::fapi::NtnFapiSapBridge::DlTtiTracedCallback")
             .AddTraceSource("CrcIndication",
-                            "FAPI CRC.indication emitted from the real PHY per-TB decode",
+                            "CRC.indication-shaped record of each UE-side PDSCH transport "
+                            "block decode (downlink; not a gNB PUSCH CRC)",
                             MakeTraceSourceAccessor(&NtnFapiSapBridge::m_crcTrace),
                             "ns3::fapi::NtnFapiSapBridge::CrcIndTracedCallback")
             .AddTraceSource("UlTtiRequest",
@@ -175,7 +177,7 @@ NtnFapiSapBridge::Configure(const CarrierConfig& carrier, const CellConfig& cell
     m_carrier = carrier;
     m_cell = cell;
     m_configured = true;
-    NS_LOG_INFO("FAPI CONFIG.request consumed: cellId=" << m_cell.phyCellId << " dlFreq="
+    NS_LOG_INFO("FAPI carrier/cell config recorded: cellId=" << m_cell.phyCellId << " dlFreq="
                                                         << m_carrier.dlFrequency << " kHz dlBW="
                                                         << m_carrier.dlBandwidth << " MHz");
 }
@@ -191,7 +193,9 @@ NtnFapiSapBridge::InstallEnb(Ptr<mmwave::MmWaveEnbNetDevice> enb)
     Ptr<mmwave::MmWaveEnbMac> mac = enb->GetMac();
     NS_ABORT_MSG_IF(!phy || !mac, "NtnFapiSapBridge::InstallEnb: enb missing PHY/MAC");
 
-    // ---- P5 CONFIG.request: populate from the REAL PHY configuration --------
+    // ---- Carrier/cell configuration: READ from the real PHY configuration ---
+    // No P5 message exists in this module (no CONFIG.request or START.request
+    // struct or id); the bridge mirrors what the PHY already runs with.
     Ptr<mmwave::MmWavePhyMacCommon> cfg = phy->GetConfigurationParameters();
     NS_ABORT_MSG_IF(!cfg, "NtnFapiSapBridge::InstallEnb: PHY has no config");
     m_slotsPerSubframe = std::max<uint32_t>(1, cfg->GetSlotsPerSubframe());
@@ -220,7 +224,7 @@ NtnFapiSapBridge::InstallEnb(Ptr<mmwave::MmWaveEnbNetDevice> enb)
         carrier.dlK0[i] = 0;
         carrier.ulK0[i] = 0;
     }
-    carrier.frequencyShift7p5khz = Numerology::kMu0_15kHz;
+    carrier.frequencyShift7p5khz = 0; // flag: no 7.5 kHz shift
 
     ProbeAirPropagation();
 
@@ -328,7 +332,7 @@ NtnFapiSapBridge::OnSetSlotAllocInfo(const mmwave::SlotAllocInfo& info)
         PdcchPdu pdcch{};
         PdcchPdu::Dci dci{};
         dci.rnti = tti.m_dci.m_rnti;
-        dci.aggregationLevel = 4;
+        dci.aggregationLevel = 4; // not modeled by mmwave: fixed placeholder
         pdcch.dciList.push_back(dci);
         pdcchPdu.pdu = pdcch;
         req.pduList.push_back(pdcchPdu);
@@ -339,13 +343,41 @@ NtnFapiSapBridge::OnSetSlotAllocInfo(const mmwave::SlotAllocInfo& info)
         pdschPdu.type = DlTtiPdu::Type::kPdsch;
         PdschPdu pdsch{};
         pdsch.rnti = tti.m_dci.m_rnti;
+        // PDU index: unique within the slot and reproducible on the TX_DATA
+        // side. mmwave is TDMA, so the first symbol of the allocation
+        // identifies the TB in its slot, and the MAC PDU carries the same
+        // value in its MmWaveMacPduTag (see OnSendMacPdu).
+        pdsch.pduIndex = tti.m_dci.m_symStart;
         pdsch.numCodewords = 1;
         pdsch.codewords[0].mcsIndex = tti.m_dci.m_mcs;
+        pdsch.codewords[0].rvIndex = tti.m_dci.m_rv; // mmwave (re)transmission number; 0 = new data
         pdsch.codewords[0].tbSize = tti.m_dci.m_tbSize; // real scheduled TB size (bytes)
         pdsch.harqProcessId = tti.m_dci.m_harqProcess;  // REAL HARQ pid (0..31 Rel-17)
         pdsch.nrOfLayers = 1;
         pdsch.startSymbolIndex = tti.m_dci.m_symStart;
         pdsch.nrOfSymbols = tti.m_dci.m_numSym;
+        // Frequency allocation. The mmwave scheduler is TDMA: a TB occupies
+        // every PRB of the carrier in its symbols, so the allocation is the
+        // contiguous type 1 range [0, grid) inside a BWP equal to the carrier.
+        // These fields used to be left at 0 (an empty allocation).
+        {
+            uint8_t mu = 0;
+            uint16_t grid = 0;
+            for (uint8_t i = 0; i < 5; ++i)
+            {
+                if (m_carrier.dlGridSize[i] != 0)
+                {
+                    mu = i;
+                    grid = m_carrier.dlGridSize[i];
+                }
+            }
+            pdsch.bwp.bwpStart = 0;
+            pdsch.bwp.bwpSize = grid;
+            pdsch.bwp.subcarrierSpacing = mu;
+            pdsch.resourceAlloc = 1;
+            pdsch.rbStart = 0;
+            pdsch.rbSize = grid;
+        }
         pdschPdu.pdu = pdsch;
         req.pduList.push_back(pdschPdu);
         ++nPdsch;
@@ -386,7 +418,16 @@ NtnFapiSapBridge::OnSetSlotAllocInfo(const mmwave::SlotAllocInfo& info)
 void
 NtnFapiSapBridge::OnPhyRx(const mmwave::RxPacketTraceParams& p)
 {
-    // Reverse path: real per-TB decode outcome -> FAPI RX_DATA + CRC.indication.
+    // Reverse path: real per-TB decode outcome, recorded in the RX_DATA /
+    // CRC.indication structs.
+    //
+    // Scope: the trace this is fed from is the UE-side DOWNLINK decode
+    // (RxPacketTraceUe), matched against the DL DCIs of OnSetSlotAllocInfo. In
+    // SCF FAPI 222.10.02, CRC.indication and RX_DATA.indication report PUSCH
+    // reception at the gNB, and a PDSCH decode outcome reaches L2 as HARQ-ACK
+    // in UCI.indication, which this module does not emit. The counters below
+    // are therefore UE-side PDSCH decode outcomes carried in CRC-shaped
+    // structs, and the "ul_cqi" field holds the downlink SINR.
     if (p.m_tbSize == 0)
     {
         return; // control TB, not a data TB
@@ -428,7 +469,7 @@ NtnFapiSapBridge::OnPhyRx(const mmwave::RxPacketTraceParams& p)
         prx.handle = static_cast<uint32_t>(key);
         prx.rnti = p.m_rnti;
         prx.harqId = harqId;
-        prx.pduLength = static_cast<uint16_t>(p.m_tbSize);
+        prx.pduLength = static_cast<uint16_t>(std::min<uint32_t>(p.m_tbSize, 0xFFFFu)); // saturates
         rx.pdus.push_back(prx);
         ++m_rxDataCount;
         m_rxDataBytes += p.m_tbSize;
@@ -445,15 +486,29 @@ NtnFapiSapBridge::OnPhyRx(const mmwave::RxPacketTraceParams& p)
     rep.rnti = p.m_rnti;
     rep.harqId = harqId;
     rep.tbCrcStatusOk = crcOk;
+    // Integer dB of the decode SINR, floored at -10 dB. NOT the SCF encoding
+    // (222.10.02 UL_CQI is a uint8 in 0.5 dB steps from -64 dB, 255 = invalid).
     rep.ul_cqi = static_cast<int16_t>(std::lround(std::max(-10.0, sinrDb)));
+    rep.timingAdvance = 0xFFFF; // not measured: SCF "invalid" value, not a valid 0
+    rep.rssi = 0xFFFF;          // not measured
     crc.crcList.push_back(rep);
     ++m_crcCount;
     m_perRnti[p.m_rnti].crc += 1;
     m_perRnti[p.m_rnti].crcFail += crcOk ? 0 : 1;
     m_crcTrace(crc);
 
-    // ---- SAP latency (CI gate 15): DL_TTI.request -> CRC.indication --------
+    // ---- SAP latency (CI gate 15): DL_TTI.request -> UE PDSCH decode --------
     // Aligned by SFN/slot: the DL_TTI.request that scheduled this exact slot.
+    // This is the scheduling-to-decode time of the downlink TB, not a FAPI
+    // request/response pair (see the scope note at the top of this function).
+    // One sample per slot: the first TB decoded in the slot consumes the entry.
+    if (hit != m_dlHarqId.end())
+    {
+        // This UE's HARQ entry is consumed whether or not the slot timing entry
+        // is still there; it used to be erased only inside the branch below, so
+        // every UE after the first in a slot leaked its entry until PruneStale.
+        m_dlHarqId.erase(hit);
+    }
     auto it = m_dlTtiTimeSec.find(key);
     if (it != m_dlTtiTimeSec.end())
     {
@@ -468,9 +523,6 @@ NtnFapiSapBridge::OnPhyRx(const mmwave::RxPacketTraceParams& p)
         }
         // One-shot: this slot's alloc has been consumed end-to-end.
         m_dlTtiTimeSec.erase(it);
-        // FAPI-4: erase only THIS UE's entry, so another UE's transport block
-        // in the same slot still finds its own.
-        m_dlHarqId.erase(ueKey);
         m_slotIndTimeSec.erase(key);
     }
 
@@ -578,15 +630,33 @@ NtnFapiSapBridge::OnSendMacPdu(Ptr<Packet> p)
         return;
     }
 
+    // SCF FAPI 222.10.02: the TX_DATA.request SFN/slot is the slot of the
+    // DL_TTI.request whose PDSCH PDU it serves, and PDU Index equals that
+    // PDSCH PDU's index. The MAC builds ahead of the slot the PHY last
+    // indicated, so the slot is read from the MmWaveMacPduTag the MAC put on
+    // the PDU (its SfnSf carries the allocation's first symbol, which is the
+    // pduIndex OnSetSlotAllocInfo assigns). The last indicated slot is only a
+    // fallback for a PDU without the tag.
     TxDataRequest req{};
-    if (m_haveCurrentSfn)
+    mmwave::SfnSf pduSfn = m_currentSfn;
+    bool haveSfn = m_haveCurrentSfn;
+    bool fromTag = false;
+    mmwave::MmWaveMacPduTag macTag;
+    if (p->PeekPacketTag(macTag))
     {
-        req.sfn = static_cast<uint16_t>(m_currentSfn.m_frameNum & 0x3FF);
-        req.slot = FapiSlot(m_currentSfn.m_sfNum, m_currentSfn.m_slotNum);
+        pduSfn = macTag.GetSfn();
+        haveSfn = true;
+        fromTag = true;
+    }
+    if (haveSfn)
+    {
+        req.sfn = static_cast<uint16_t>(pduSfn.m_frameNum & 0x3FF);
+        req.slot = FapiSlot(pduSfn.m_sfNum, pduSfn.m_slotNum);
     }
 
     TxDataRequest::PduPayload pdu{};
-    pdu.pduIndex = static_cast<uint16_t>(m_txDataCount & 0xFFFF);
+    pdu.pduIndex = fromTag ? static_cast<uint16_t>(pduSfn.m_symStart)
+                           : static_cast<uint16_t>(m_txDataCount & 0xFFFF);
     pdu.cwIndex = 0;
     pdu.tbBytes.resize(p->GetSize());
     p->CopyData(pdu.tbBytes.data(), pdu.tbBytes.size());
@@ -632,14 +702,23 @@ NtnFapiSapBridge::OnRachPreamble(uint32_t raId)
     // RACH.indication, value 0..3846) is the TA COMMAND index T_A of TS 38.213
     // section 4.2, i.e. units of 16 * 64 * T_c / 2^mu (TS 38.211 section 4.3.1),
     // not raw T_c. Writing T_c into it and clamping at 0xFFFF reported at most
-    // 33 us and mislabelled the unit by a factor 1024 / 2^mu. The residual is
-    // converted and saturates at 3846, which is exactly the point the module
-    // makes: an un-compensated NTN round trip cannot be expressed by the
-    // terrestrial 12-bit RAR TA command.
+    // 33 us and mislabelled the unit by a factor 1024 / 2^mu. A residual beyond
+    // the 12-bit RAR TA command range (an un-compensated NTN round trip, the
+    // point the module makes) cannot be expressed. It used to be clamped to
+    // 3846, a VALID value that reads as about 2 ms at 15 kHz; it is now reported
+    // as invalid (0xFFFF, the SCF "not valid" value) and counted.
     const uint32_t taTc = GetResidualTaInTc();
     const uint64_t taUnitTc = 16ull * 64ull / std::max<uint32_t>(1u, m_slotsPerSubframe);
     const uint64_t taIdx = (static_cast<uint64_t>(taTc) + taUnitTc / 2) / taUnitTc;
-    pre.timingAdvance = static_cast<uint16_t>(std::min<uint64_t>(taIdx, 3846u));
+    if (taIdx > 3846u)
+    {
+        pre.timingAdvance = 0xFFFF;
+        ++m_rachTaOutOfRange;
+    }
+    else
+    {
+        pre.timingAdvance = static_cast<uint16_t>(taIdx);
+    }
     pre.preamblePower = 0;
     ind.preambles.push_back(pre);
 

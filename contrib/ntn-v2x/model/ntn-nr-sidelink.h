@@ -25,9 +25,11 @@ namespace ns3
  * \ingroup ntn-v2x
  *
  * A faithful-but-tractable abstraction of NR V2X PC5 sidelink Mode 2
- * (autonomous, sensing-based resource selection), per 3GPP TS 38.321 §5.22 and
- * the SL-ResourcePool of TS 38.331, evaluated with the TS 38.885 V2X sidelink
- * methodology (PRR vs distance). This replaces the earlier Uu/P2P "V2X relay":
+ * (autonomous, sensing-based resource selection), per 3GPP TS 38.214 clause
+ * 8.1.4 (candidate exclusion), TS 38.321 clause 5.22.1.1 (random pick,
+ * reselection counter) and the SL-ResourcePool of TS 38.331, evaluated with the
+ * TR 37.885 V2X methodology (PRR vs distance; TR 38.885 is the NR V2X study
+ * that refers to it). This replaces the earlier Uu/P2P "V2X relay":
  * vehicles now exchange BSMs directly over PC5 with no gNB in the loop.
  *
  * Modelled: a time-slotted (slot x subchannel) resource grid; per-UE Mode-2
@@ -36,8 +38,25 @@ namespace ns3
  * rule with the +3 dB threshold step, random pick, periodic reservation with a
  * reselection counter); the half-duplex constraint (a UE cannot receive in a
  * slot it transmits in); and co-channel collisions. NOT modelled: PSCCH/PSSCH
- * bit-level decoding, HARQ combining, 2nd-stage SCI formats — this is a MAC/
- * resource-pool abstraction, not a PHY.
+ * bit-level decoding, HARQ combining, 2nd-stage SCI formats, a sensing window
+ * (only each peer's next reservation is remembered), sl-ProbResourceKeep
+ * (a UE always reselects when its counter reaches 0), priority-dependent
+ * thresholds, fast fading and congestion control. This is a MAC/resource-pool
+ * abstraction, not a PHY.
+ *
+ * Numerology: the default pool is 15 kHz subcarrier spacing (1 ms slots,
+ * 10 RB subchannels of 1.8 MHz). NR V2X evaluations at 5.9 GHz more often use
+ * 30 kHz; set slotDuration and SetSubchannelBandwidthHz() together for that.
+ *
+ * Known inconsistency (decode threshold versus payload): the default decode
+ * threshold of -2 dB SINR is that of the lowest MCS (QPSK, R = 120/1024),
+ * whose transport block in one 10 RB subchannel and one slot is under 30
+ * bytes. The default 190-byte message in the same resource needs about 1.3
+ * bit per resource element, which is 16QAM near rate 1/3 and roughly 5 to 6
+ * dB at 10 % BLER. With the default threshold a co-channel collision is
+ * survived with 7 to 8 dB less SIR than the payload allows, so PRR in dense
+ * scenarios is biased HIGH. Call SetDecodeSinrDb() with the threshold of the
+ * MCS the payload needs to remove the bias.
  */
 
 /**
@@ -107,11 +126,17 @@ class NtnSlUeMac : public Object
     /// V2X-3: supply the packet each transmission carries. See SlTxPacketCallback.
     void SetTxPacketCallback(SlTxPacketCallback cb) { m_txPacket = cb; }
 
-    /// TS 38.321 §5.22.1.1 config.
+    /// TS 38.214 clause 8.1.4 / TS 38.321 clause 5.22.1.1 config.
     void SetSelectionWindow(uint32_t t1Slots, uint32_t t2Slots);
     void SetReservationPeriod(uint32_t prsvpSlots) { m_prsvpSlots = prsvpSlots; }
+    /// Exclusion threshold. In the default TR 37.885 mode it is an SL-RSRP per
+    /// resource element (TS 38.215), configurable in the standard from -128 to
+    /// 0 dBm; in the legacy log-distance mode it is compared with the power of
+    /// the whole subchannel, as before.
     void SetRsrpThresholdDbm(double dbm) { m_rsrpThreshDbm = dbm; }
     /// P8: message arrivals on a fixed period with a random phase, so reselection does not fire a message early.
+    /// Off by default: a reselection then picks a slot 1..T2 after the current one, so the gap between two
+    /// transmissions around a reselection is not one period.
     void SetAlignReselection(bool on) { m_align = on; }
     void SetPacketBytes(uint32_t bytes) { m_pktBytes = bytes; }
 
@@ -164,7 +189,7 @@ class NtnSlUeMac : public Object
 /**
  * \ingroup ntn-nr-sidelink
  * \brief The shared PC5 medium: steps SL slots, resolves half-duplex + collisions,
- *        computes PRR (TS 38.885 methodology).
+ *        computes PRR (TR 37.885 methodology).
  */
 class NtnSlChannel : public Object
 {
@@ -214,10 +239,22 @@ class NtnSlChannel : public Object
 
     /// Log-normal shadowing standard deviation (dB). TR 37.885: 3 dB LOS.
     /// Reconfigures the draw, so calling this after construction takes effect.
+    /// The shadowing is one correlated process per link (25 m decorrelation
+    /// distance on the highway, TR 37.885 Table 6.2.3-1): two evaluations of a
+    /// link whose ends have not moved return the same value.
     void SetShadowingSigmaDb(double db);
 
+    /// Fix the random streams of the channel (shadowing, NLOSv loss, urban
+    /// condition, urban shadowing). Returns the number of streams used (4).
+    int64_t AssignStreams(int64_t stream);
+
+    /// SL-RSRP per resource element (TS 38.215) from the power received over
+    /// one subchannel, which is what SlRsrpDbm() returns.
+    double SlRsrpPerReDbm(double subchannelPowerDbm) const;
+
     /// Mean and standard deviation of the NLOSv additional blockage loss (dB).
-    /// Applied when a third vehicle lies within m_blockerLateralM of the
+    /// The distance term max(0, 15 log10(d) - 41) dB of TR 37.885 is added to
+    /// the mean (zero below about 540 m). Applied when a third vehicle lies within m_blockerLateralM of the
     /// tx-rx line and between the two, which is the geometry TR 37.885 calls
     /// NLOSv.
     void SetNlosvBlockage(double meanDb, double sigmaDb);
@@ -249,11 +286,12 @@ class NtnSlChannel : public Object
     /// Begin stepping slots; each UE transmits its periodic BSM on its grant.
     void Start(Time firstTx, Time stop);
 
-    // ---- KPIs (TS 38.885) ----
+    // ---- KPIs (TR 37.885) ----
     uint64_t GetTxTotal() const { return m_txTotal; }
     uint64_t GetRxSuccessTotal() const { return m_rxSuccess; }
     uint64_t GetRxAttemptTotal() const { return m_rxAttempt; }
-    /// Packet Reception Ratio over all (tx, in-range rx) pairs.
+    /// Packet Reception Ratio over all (tx, rx) pairs at ANY distance; use
+    /// GetPrrWithinRange() or GetPrrType1Curve() for a range-limited value.
     double GetPrr() const { return m_rxAttempt ? double(m_rxSuccess) / m_rxAttempt : 0.0; }
     /// PRR restricted to receivers within \p rangeM of the transmitter.
     double GetPrrWithinRange(double rangeM) const;
@@ -293,6 +331,7 @@ class NtnSlChannel : public Object
     /// V2X-5: number of receptions the delay statistics cover.
     uint64_t GetDelaySampleCount() const { return m_delayCount; }
 
+    /// Received power over one subchannel (dBm): tx power minus path loss.
     double SlRsrpDbm(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx) const;
     /// TR 37.885 Highway path loss including shadowing and NLOSv blockage.
     double Tr37885PathLossDb(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx) const;
@@ -301,6 +340,22 @@ class NtnSlChannel : public Object
 
   private:
     void SlotTick();
+    /// SL_RESOURCE_RESELECTION_COUNTER draw, scaled for periods under 100 ms.
+    int32_t DrawReselectionCounter(Ptr<NtnSlUeMac> ue) const;
+
+    /// Per-link (unordered pair) shadowing state of the highway model.
+    struct LinkState
+    {
+        double shadowDb{0.0};   //!< current shadowing value
+        double nlosvDevDb{0.0}; //!< NLOSv loss deviation about its mean
+        Vector p0;              //!< positions of the two ends at the last update
+        Vector p1;
+    };
+    LinkState& LinkStateOf(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx, double dcorrM) const;
+    mutable std::map<std::pair<const void*, const void*>, LinkState> m_link;
+    static constexpr double kHighwayDecorrM = 25.0;   //!< TR 37.885 Table 6.2.3-1, highway LOS
+    static constexpr double kShadowUpdateStepM = 1.0; //!< displacement that triggers an update
+    int64_t m_streamBase{-1};                         //!< AssignStreams base, -1 = automatic
 
     NtnSlResourcePool m_pool;
     std::vector<Ptr<NtnSlUeMac>> m_ues;
@@ -326,14 +381,17 @@ class NtnSlChannel : public Object
     double m_decodeSinrDb{-2.0};    //!< TS 38.214 lowest MCS at 10% BLER
     Ptr<NormalRandomVariable> m_shadowRv;
     Ptr<NormalRandomVariable> m_nlosvRv;
-    // P8: urban channel; per pair of mobility models, the condition and the distance at which it was drawn. It is
-    // kept until the pair's distance has changed by a shadowing correlation distance (TR 37.885: 10 to 13 m).
+    // P8: urban channel; per pair of mobility models, the condition, the distance at which it was drawn and the
+    // shadowing and blockage draws. All are kept until the pair's distance has changed by a shadowing correlation
+    // distance (TR 37.885: 10 to 13 m), then redrawn together. Two vehicles that keep their spacing keep their state.
     bool m_urban{false};
     double m_nlosP{0.0};
     struct PairState
     {
         int cond;
         double d0;
+        double shadowZ; //!< standard normal draw of the shadowing
+        double blockZ;  //!< standard normal draw of the NLOSv blockage loss
     };
     mutable std::map<std::pair<const void*, const void*>, PairState> m_pair;
     Ptr<UniformRandomVariable> m_condRv;
@@ -343,7 +401,7 @@ class NtnSlChannel : public Object
 
     // pending grants per UE for the current period
     std::map<uint32_t, NtnSlGrant> m_grants;
-    // reselection counter per UE (TS 38.321 SL_RESOURCE_RESELECTION_COUNTER)
+    // reselection counter per UE (TS 38.321 clause 5.22.1.1 SL_RESOURCE_RESELECTION_COUNTER)
     std::map<uint32_t, int32_t> m_reselCounter;
 
     // KPI accumulators

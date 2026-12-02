@@ -126,6 +126,13 @@ class NtnTimingAdvance : public Object
                                              Time offset = Seconds(0),
                                              Time h = Seconds(0.5)) const;
 
+    /// Derivatives of the delay ComputeCommonTa() returns, on its own path:
+    /// satellite to the reference position, plus the feeder leg when the
+    /// payload is transparent and a gateway is set. The SIB19 legacy reference
+    /// mode broadcasts these, so ta-Common, its drift and its drift variation
+    /// describe one delay and not three different ones.
+    DelayDerivatives ComputeCommonDelayDerivatives() const;
+
     double GetSlantRangeMetres() const;
     /// Same, but to the reference position (used for TA_common).
     double GetReferenceRangeMetres() const;

@@ -39,7 +39,6 @@ class OranNtnA1PolicyManager;
 class OranNtnSpaceRic;
 class OranNtnE2Node;
 class OranNtnXappBase;
-class OranNtnSatBridge;
 class NtnStaticExtraLossModel;
 
 /**
@@ -103,9 +102,13 @@ class OranNtnHelper : public Object
     // ---- xApp instantiation ----
 
     /**
-     * \brief Create and register all 5 standard xApps
+     * \brief Create, register and start all 13 catalogue xApps
      *
-     * Creates: HO-Predict, Beam-Hop, Slice-Manager, Doppler-Comp, TN-NTN-Steering
+     * Creates: ho-predict, beam-hop, slice-manager, doppler-comp,
+     * tn-ntn-steering, energy-harvest, interference-mgmt, isac, multi-conn,
+     * predictive-alloc, thz-beam-mgmt, thz-ris, thz-spectrum. Every xApp is
+     * started whether or not an actuator exists for its action type; use
+     * CreateAdmittedXapps to start only those whose actions can be actuated.
      * \return map of xApp name -> xApp pointer
      */
     std::map<std::string, Ptr<OranNtnXappBase>> CreateAllXapps(
@@ -205,73 +208,6 @@ class OranNtnHelper : public Object
     /// altitude; it used to assume 600 km for every scenario. Also set by
     /// GenerateConstellationPolicies().
     void SetShellAltitudeKm(double km) { m_shellAltitudeKm = km; }
-
-    // ---- Phase 2: mmWave NTN stack setup ----
-    //
-    // \warning The Phase 2-5 methods below are DECLARED ONLY: no definition
-    //          exists in this release, so calling any of them fails at link
-    //          time (audit 2026-06-12 orphan pass). Real-stack scenarios use
-    //          NtnRealStackHelper (ntn-traffic) instead. Kept as the planned
-    //          API surface; implementations are roadmapped.
-
-    /**
-     * \brief Setup mmWave NTN PHY stack on satellite gNBs
-     *
-     * Installs NTN beamforming model, NTN channel model, and NTN scheduler.
-     * \warning Declared but not implemented (link error if called).
-     */
-    void SetupMmWaveNtnStack(NodeContainer satNodes, NodeContainer ueNodes,
-                              double carrierFreqHz = 20e9);
-
-    /**
-     * \brief Setup dual connectivity between TN and NTN
-     * \warning Declared but not implemented (link error if called).
-     */
-    void SetupDualConnectivity(NodeContainer tnGnbs, NodeContainer ueNodes);
-
-    // ---- Phase 3: AI integration ----
-
-    /**
-     * \brief Setup ns3-ai Gymnasium environments for all xApps
-     * \warning Declared but not implemented (link error if called).
-     */
-    void SetupAiIntegration(Ptr<OranNtnNearRtRic> ric, bool useGym = true);
-
-    /**
-     * \brief Enable real PHY KPM extraction (vs synthetic)
-     * \warning Declared but not implemented (link error if called).
-     */
-    void EnablePhyKpmExtraction();
-
-    // ---- Phase 4: Advanced xApps ----
-
-    /**
-     * \brief Create and register all 9 xApps (5 original + 4 new)
-     * \warning Declared but not implemented (link error if called).
-     */
-    std::map<std::string, Ptr<OranNtnXappBase>> CreateAllAdvancedXapps(
-        Ptr<OranNtnNearRtRic> ric);
-
-    // ---- Phase 5: ISL and Federated Learning ----
-
-    /**
-     * \brief Setup ISL network topology between satellites
-     * \warning Declared but not implemented (link error if called).
-     */
-    void SetupIslNetwork(NodeContainer satNodes, uint32_t numPlanes,
-                          uint32_t satsPerPlane, double islDataRate_Mbps = 1000.0);
-
-    /**
-     * \brief Setup federated learning coordination
-     * \warning Declared but not implemented (link error if called).
-     */
-    void SetupFederatedLearning(const std::string& modelName, Time roundInterval);
-
-    /**
-     * \brief Get the satellite bridge (for external access)
-     * \warning Declared but not implemented (link error if called).
-     */
-    Ptr<OranNtnSatBridge> GetSatBridge() const;
 
     // ---- RC action actuation (default handler dispatch targets) ----
 
@@ -475,11 +411,7 @@ class OranNtnHelper : public Object
     // KPM dataset accumulation
     mutable std::vector<E2KpmReport> m_kpmDataset;
 
-    // Phase 2-5 components
-    Ptr<OranNtnSatBridge> m_satBridge;
     std::map<std::string, Ptr<OranNtnXappBase>> m_allXapps;
-    bool m_phyKpmEnabled;
-    bool m_aiEnabled;
 };
 
 } // namespace ns3

@@ -14,7 +14,8 @@
  *   - Feeder-link-aware E2 message scheduling (batch during visibility)
  *   - Propagation-delay-tolerant subscription management
  *   - On-board buffering for store-and-forward E2 reports
- *   - ISL relay for multi-hop E2 connectivity
+ *   - Multi-hop (ISL) E2 delay only through OranNtnE2Path or the packet
+ *     transport; the E2 node itself has no ISL relay logic
  *
  * Transport abstraction (read before citing this model):
  *   E2AP-over-SCTP is NOT simulated. Indications and RC actions are
@@ -61,12 +62,14 @@ class OranNtnE2Transport;
  */
 struct E2Subscription
 {
-    uint32_t subscriptionId;
-    uint32_t ricRequestorId;
-    uint32_t ranFunctionId;        //!< 2 = KPM, 3 = RC
+    // Every scalar has a default initializer so `E2Subscription sub;` followed by
+    // a partial fill never hands an indeterminate value to the E2 node.
+    uint32_t subscriptionId{0};
+    uint32_t ricRequestorId{0};
+    uint32_t ranFunctionId{0};     //!< 2 = KPM, 3 = RC
     Time reportingPeriod;          //!< KPM reporting interval
-    bool eventTrigger;             //!< true = event-driven, false = periodic
-    double eventThreshold;         //!< Threshold for event trigger
+    bool eventTrigger{false};      //!< true = event-driven, false = periodic
+    double eventThreshold{0.0};    //!< Threshold for event trigger
 
     // NTN extensions
     /// ORAN-05: buffer indications on board while the feeder link is down and
@@ -80,7 +83,11 @@ struct E2Subscription
     /// size limit and its drop counters exist for.
     bool batchOnVisibility = true;
     Time maxBufferAge;             //!< Max age before discarding buffered reports
-    bool useIslRelay;              //!< Route E2 via ISL if feeder link unavailable
+    /// Requested by several xApps but NOT consumed by OranNtnE2Node: the node has
+    /// no ISL relay path of its own. A multi-hop E2 path is modeled only when the
+    /// scenario installs OranNtnE2Path (which sets the feeder delay from the ISL
+    /// route) or the packet transport.
+    bool useIslRelay{false};
 };
 
 /**
@@ -88,12 +95,12 @@ struct E2Subscription
  */
 struct E2Indication
 {
-    uint32_t subscriptionId;
-    uint32_t ranFunctionId;
-    double timestamp;
+    uint32_t subscriptionId{0};
+    uint32_t ranFunctionId{0};
+    double timestamp{0.0};
     E2KpmReport kpmReport;          //!< Populated if ranFunctionId == 2
-    bool isBuffered;                //!< Was this report buffered (NTN delay)
-    Time originalTimestamp;         //!< When measurement was actually taken
+    bool isBuffered{false};         //!< Was this report buffered (NTN delay)
+    Time originalTimestamp;         //!< When the indication was produced (measurement time: kpmReport.timestamp)
     Time deliveryDelay;             //!< Feeder link + processing delay
 };
 
@@ -194,8 +201,25 @@ class OranNtnE2Node : public Object
      * The action executes after FeederLinkDelay, mirroring the uplink
      * indication delay — so a full control loop costs one feeder delay in
      * each direction (E2AP-over-SCTP is not simulated; see class doc).
+     *
+     * \return false when the feeder link is down: the action is not delivered
+     *         (RIC Control is not stored and forwarded), the RcActionExecuted
+     *         trace fires with success = false, and nothing is scheduled.
      */
-    void ReceiveRcAction(const E2RcAction& action);
+    bool ReceiveRcAction(const E2RcAction& action);
+    /// RC actions that could not be delivered because the feeder link was down.
+    uint64_t GetRcActionsLostToOutage() const
+    {
+        return m_rcActionsLostToOutage;
+    }
+    /**
+     * \brief Drop the stored latest measurement of a UE (it left this cell).
+     *
+     * With periodic reporting on, the node republishes each UE's latest
+     * measurement every period; call this on handover or detach so the old
+     * cell stops reporting the UE.
+     */
+    void ForgetUe(uint32_t ueId);
 
     // ---- NTN-specific ----
     /**
@@ -293,6 +317,8 @@ class OranNtnE2Node : public Object
      */
     void ExecuteRcActionEvent(E2RcAction action, Time routedAt);
     void CheckBufferAge();
+    /// Remember a delivery event scheduled on `this` so DoDispose can cancel it.
+    void TrackEvent(EventId ev);
 
     uint32_t m_gnbId;
     bool m_isNtn;
@@ -301,6 +327,10 @@ class OranNtnE2Node : public Object
     /// ORAN-14: the most recent measurement this node holds, for the periodic
     /// report timer to publish at the subscription's cadence.
     std::map<uint32_t, E2KpmReport> m_latestReport; //!< keyed by ueId
+    std::map<uint32_t, Time> m_latestReportAt;      //!< when each entry was last refreshed
+    Time m_periodicReportMaxAge{Seconds(10)};       //!< see attribute PeriodicReportMaxAge
+    std::deque<EventId> m_pendingEvents;            //!< feeder-delayed deliveries in flight
+    uint64_t m_rcActionsLostToOutage{0};
     bool m_haveLatestReport{false};
     /// ORAN-14: whether the periodic timer actually emits.
     ///
@@ -388,7 +418,11 @@ class OranNtnE2Termination : public Object
      *
      * Delivery goes over the RETURN feeder path (OranNtnE2Node::ReceiveRcAction),
      * so the action actuates one FeederLinkDelay after this call, not inline.
-     * A cell-wide action (targetGnbId == 0) fans out to every registered node.
+     * A handover action with a known servingGnbId is delivered to that
+     * (serving) node, as E2SM-RC Style 3 requires; any other action goes to
+     * targetGnbId. A cell-wide action (target 0) fans out to every registered node.
+     * A node whose feeder link is down does not receive the action; if that
+     * leaves no recipient the call returns false.
      *
      * \return true if the action was ACCEPTED/SCHEDULED for delivery -- NOT that
      *         it executed successfully, which cannot be known before the feeder
@@ -401,6 +435,16 @@ class OranNtnE2Termination : public Object
 
     // ---- Metrics ----
     uint32_t GetTotalIndicationsReceived() const;
+    /// Whether a subscription id is still routed (not deleted or released).
+    bool HasSubscription(uint32_t subscriptionId) const
+    {
+        return m_subscriptionRoutes.count(subscriptionId) > 0;
+    }
+    /// Number of active subscriptions held by this termination.
+    uint32_t GetSubscriptionCount() const
+    {
+        return static_cast<uint32_t>(m_subscriptionRoutes.size());
+    }
 
     /**
      * \brief Number of RC actions accepted for delivery to E2 nodes.
@@ -409,6 +453,8 @@ class OranNtnE2Termination : public Object
     uint32_t GetTotalActionsRouted() const;
 
     TracedCallback<uint32_t, E2Indication> m_indicationReceived;
+    //! Fired by RegisterE2Node with the node's gNB id.
+    TracedCallback<uint32_t> m_nodeRegistered;
     //! Fired when an RC action is accepted for delivery. bool = accepted/
     //! scheduled, NOT executed (see RouteRcAction).
     TracedCallback<E2RcAction, bool> m_actionRouted;

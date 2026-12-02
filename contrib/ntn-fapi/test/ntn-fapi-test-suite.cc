@@ -22,6 +22,8 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <set>
+#include <tuple>
 #include <variant>
 
 using namespace ns3;
@@ -115,6 +117,19 @@ class FapiHarqIdIsPerUeTest : public TestCase
         NS_TEST_ASSERT_MSG_EQ(per.at(11).crc, 1u, "UE 11: one CRC.indication");
         NS_TEST_ASSERT_MSG_EQ(per.at(22).rxBytes, 100u, "UE 22: its TB bytes in RX_DATA");
         NS_TEST_ASSERT_MSG_EQ(bridge->GetRxDataBytes(), 200u, "cell RX_DATA bytes = sum of TBs");
+
+        // Regression: each UE's HARQ entry is consumed by its own decode. The
+        // erase used to sit inside the slot-timing branch, which only the first
+        // TB of a slot enters, so the entry of every later UE (11 here) stayed
+        // in the map until the 64-frame sweep and a repeated decode report for
+        // the same slot found the old process id again.
+        seen.clear();
+        rx(11);
+        NS_TEST_ASSERT_MSG_EQ(seen.size(), 1u, "the repeated decode is still reported");
+        NS_TEST_ASSERT_MSG_EQ(seen.empty() ? 0xffff : seen.front().second, 0,
+                              "UE 11's HARQ entry was consumed by its first decode");
+        // Fields the bridge does not measure carry the SCF invalid value.
+        NS_TEST_ASSERT_MSG_EQ(m_lastTa, 0xFFFF, "timingAdvance is not measured: invalid, not 0");
     }
 
     void OnCrc(fapi::CrcIndication ind)
@@ -124,11 +139,13 @@ class FapiHarqIdIsPerUeTest : public TestCase
             for (const auto& c : ind.crcList)
             {
                 m_seen->emplace_back(c.rnti, c.harqId);
+                m_lastTa = c.timingAdvance;
             }
         }
     }
 
     std::vector<std::pair<uint16_t, uint16_t>>* m_seen{nullptr};
+    uint16_t m_lastTa{0};
 };
 
 class FapiMessageIdsStableTest : public TestCase
@@ -1128,18 +1145,22 @@ class FapiMultiCellIsolationTest : public TestCase
 /// units (TS 38.213 section 4.2: N_TA = T_A * 16 * 64 / 2^mu T_c; the RAR TA
 /// command is 12 bits, 0..3846, TS 38.321 section 6.2.3). Three runs:
 /// a 10 us residual maps to round(10 us / (1024 / 2^mu T_c)); the
-/// uncompensated 600 km round trip (4.0036 ms) saturates at 3846; full
+/// uncompensated 600 km round trip (4.0036 ms) is out of range and reported
+/// as invalid (0xFFFF); full
 /// pre-compensation reports 0.
 class FapiRachTaCommandOnAttachTest : public TestCase
 {
   public:
     FapiRachTaCommandOnAttachTest()
-        : TestCase("TS 38.213 4.2: RACH.indication TA command on live attach (residual, saturation, 0)")
+        : TestCase("TS 38.213 4.2: RACH.indication TA command on live attach (residual, out of range, 0)")
     {
     }
 
   private:
-    static std::pair<uint64_t, uint16_t> Attach(Time rtt, Time preComp, uint32_t& spsf)
+    static std::pair<uint64_t, uint16_t> Attach(Time rtt,
+                                                Time preComp,
+                                                uint32_t& spsf,
+                                                uint64_t* outOfRange = nullptr)
     {
         FapiRig rig;
         rig.Build(1, 1, 0.4);
@@ -1152,6 +1173,10 @@ class FapiRachTaCommandOnAttachTest : public TestCase
         const auto n = bridge->GetRachIndicationCount();
         const auto& r = bridge->LastRachIndication();
         const uint16_t ta = r.preambles.empty() ? 0xFFFF : r.preambles.front().timingAdvance;
+        if (outOfRange)
+        {
+            *outOfRange = bridge->GetRachTaOutOfRangeCount();
+        }
         Simulator::Destroy();
         return {n, ta};
     }
@@ -1167,9 +1192,12 @@ class FapiRachTaCommandOnAttachTest : public TestCase
         const auto expect = static_cast<uint16_t>(std::llround(10e-6 / unit));
         NS_TEST_ASSERT_MSG_EQ(partial.second, expect,
                               "10 us residual in TA-command units at mu=log2(" << spsf << ")");
-        const auto none = Attach(rtt, Time(), spsf);
-        NS_TEST_ASSERT_MSG_EQ(none.second, 3846u,
-                              "the uncompensated NTN round trip saturates the 12-bit command");
+        uint64_t outOfRange = 0;
+        const auto none = Attach(rtt, Time(), spsf, &outOfRange);
+        NS_TEST_ASSERT_MSG_GT(none.first, 0u, "the uncompensated UE's preamble reached the gNB");
+        NS_TEST_ASSERT_MSG_EQ(none.second, 0xFFFFu,
+                              "the uncompensated NTN round trip exceeds the 12-bit command: invalid");
+        NS_TEST_ASSERT_MSG_EQ(outOfRange, none.first, "every such RACH.indication is counted");
         const auto full = Attach(rtt, rtt, spsf);
         NS_TEST_ASSERT_MSG_EQ(full.second, 0u, "full pre-compensation leaves nothing to report");
     }
@@ -1243,6 +1271,71 @@ class FapiLinkOutageTest : public TestCase
         NS_TEST_ASSERT_MSG_LT(okDuring, 5u, "nothing decodes 80 dB below the budget");
         NS_TEST_ASSERT_MSG_GT(okAfter, 100u, "the stream recovers after the outage");
         Simulator::Destroy();
+    }
+};
+
+/// SCF FAPI 222.10.02 section 3.4.6: every TX_DATA.request names the SFN/slot
+/// of the DL_TTI.request whose PDSCH PDU it serves, and its PDU index equals
+/// that PDSCH PDU's index. The bridge used to stamp TX_DATA with the slot the
+/// PHY last indicated (the MAC builds ahead of it) and a running counter as
+/// PDU index, so no TX_DATA matched its PDSCH. Live mmwave cell, real traffic.
+class FapiTxDataMatchesPdschTest : public TestCase
+{
+  public:
+    FapiTxDataMatchesPdschTest()
+        : TestCase("SCF 222.10.02 3.4.6: TX_DATA.request SFN, slot and PDU index match a PDSCH PDU")
+    {
+    }
+
+  private:
+    static void OnDlTti(std::set<std::tuple<uint16_t, uint16_t, uint16_t>>* pdsch,
+                        fapi::DlTtiRequest req)
+    {
+        for (const auto& p : req.pduList)
+        {
+            if (p.type == DlTtiPdu::Type::kPdsch)
+            {
+                const auto& d = std::get<PdschPdu>(p.pdu);
+                pdsch->insert({req.sfn, req.slot, d.pduIndex});
+            }
+        }
+    }
+
+    static void OnTxData(std::vector<std::tuple<uint16_t, uint16_t, uint16_t>>* tx,
+                         fapi::TxDataRequest req)
+    {
+        for (const auto& p : req.pdus)
+        {
+            tx->push_back({req.sfn, req.slot, p.pduIndex});
+        }
+    }
+
+    void DoRun() override
+    {
+        FapiRig rig;
+        rig.Build(1, 1, 1.0);
+        rig.rs.InstallTraffic(NtnRealStackHelper::TrafficProfile::EmbbStreaming,
+                              Seconds(0.3),
+                              Seconds(0.95));
+        auto bridge = CreateObject<NtnFapiSapBridge>();
+        bridge->InstallEnb(rig.Enb(0));
+        std::set<std::tuple<uint16_t, uint16_t, uint16_t>> pdsch;
+        std::vector<std::tuple<uint16_t, uint16_t, uint16_t>> tx;
+        bridge->TraceConnectWithoutContext("DlTtiRequest", MakeBoundCallback(&OnDlTti, &pdsch));
+        bridge->TraceConnectWithoutContext("TxDataRequest", MakeBoundCallback(&OnTxData, &tx));
+        Simulator::Stop(Seconds(1.0));
+        Simulator::Run();
+        Simulator::Destroy();
+
+        NS_TEST_ASSERT_MSG_GT(tx.size(), 100u, "the live cell carried MAC PDUs");
+        uint32_t matched = 0;
+        for (const auto& k : tx)
+        {
+            matched += pdsch.count(k) > 0 ? 1 : 0;
+        }
+        NS_TEST_ASSERT_MSG_EQ(matched,
+                              static_cast<uint32_t>(tx.size()),
+                              "every TX_DATA.request PDU matches a PDSCH PDU of its DL_TTI.request");
     }
 };
 
@@ -1338,6 +1431,7 @@ class NtnFapiTestSuite : public TestSuite
         AddTestCase(new FapiRachTaCommandOnAttachTest, TestCase::Duration::QUICK);
         AddTestCase(new FapiLinkOutageTest, TestCase::Duration::QUICK);
         AddTestCase(new FapiDeterminismTest, TestCase::Duration::QUICK);
+        AddTestCase(new FapiTxDataMatchesPdschTest, TestCase::Duration::QUICK);
     }
 };
 

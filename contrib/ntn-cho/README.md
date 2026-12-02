@@ -40,9 +40,16 @@
 
 A LEO satellite is a cell that leaves. Terrestrial handover logic asks which neighbor looks best right now, and in orbit that question often answers itself wrongly: the best-looking neighbor is frequently the one about to set. This module estimates **time to exit**, how long a candidate will still be serviceable, from propagated orbits, and conditions the handover decision on it.
 
-The standardized trigger set is implemented rather than approximated: TS 38.331 CondEvent A3, D1 on a fixed reference location, T1 on its absolute broadcast window, and Rel-18 D2 on a moving ephemeris reference, plus the elevation and timing-advance mechanisms that TR 38.821 studies. Each evaluates its own condition against live geometry, so they fire at different times. On the shipped two-cell pass, D2 and TA fired at 8 s, D1 at 69 s, A3 at 81 s, T1 at 125 s and elevation at 248 s, when the serving satellite finally reached the 10 degree floor.
+The trigger set covers TS 38.331 CondEvent A3, D1, T1 and Rel-18 D2 on a moving ephemeris reference, plus the elevation and timing-advance mechanisms that TR 38.821 studies. Each evaluates its own condition against live geometry, so they fire at different times. Two of them have a standardized form and a fallback, and which one runs depends on the configuration:
 
-A firing trigger does not always perform the cell change. `ntn-cho-handover-traffic` reports trigger-decided and fallback-decided handovers separately; on that pass five of the six classes fired without deciding a handover, because the vendored NR A3-RSRP and X2 machinery had already moved the terminal, and only D2 decided one. The counts are kept apart so that the CHO layer is never credited with a cell change the radio would have made on its own.
+- **D1** measures against the two fixed reference locations of TS 38.331 Section 5.5.4.15 when `ChoConfig::d1UseFixedReferenceLocations` is set with `d1ReferenceLocation1` and `d1ReferenceLocation2`. Left unset, it falls back to the live beam center of each cell, which moves with the satellite (the D2 reference under D1 thresholds). `IsD1ReferenceFixed()` reports which is in use.
+- **T1** evaluates the absolute window `[t1-Threshold, t1-Threshold + duration]` when `ChoConfig::t1ThresholdEpoch` is non-zero. Left at zero, it falls back to a serving-cell time-to-exit test.
+
+Only `ntn-cho-tte-campaign` configures the absolute T1 epoch. The packet-level examples (`ntn-cho-real-stack`, `ntn-cho-handover-traffic`, `ntn-cho-full-constellation`) run T1 and D1 on their fallbacks, and their option help says so. A3 has an offset and a time-to-trigger but no separate hysteresis term, and D1 and D2 are evaluated without a time-to-trigger; the header of `NtnChoAlgorithm` lists what is not modeled.
+
+In an earlier run of the two-cell pass, D2 and TA fired at 8 s, D1 (moving-reference fallback) at 69 s, A3 at 81 s, T1 (time-to-exit fallback) at 125 s and elevation at 248 s, when the serving satellite reached the 10 degree floor. Those times predate the current example defaults and have not been regenerated.
+
+The CHO algorithm is the only decision maker in the packet-level examples: they keep the X2 interface for `TriggerHandover` and leave the vendored NR A3 algorithm uninstalled (`SetAutonomousHandover(false)`), except `ntn-cho-full-constellation` in its default `--measSource=friis` mode, where A3 stays on for the other UEs. `ntn-cho-handover-traffic` reports trigger-decided handovers apart from those of its opt-in baseline rule (`--fallback=1`), so the CHO layer is never credited with a cell change it did not decide.
 
 ## System design
 
@@ -54,34 +61,23 @@ A firing trigger does not always perform the cell change. `ntn-cho-handover-traf
 
 | Class | Header | Role |
 |---|---|---|
-| `NtnChoAlgorithm` | `model/ntn-cho-algorithm.h` | Rel-17 CHO state machine (`CHO_IDLE`, `CHO_PREPARED`, `CHO_CONDITION_MONITORING`, `CHO_EXECUTING`, `CHO_COMPLETED`) with trigger classes `TRIGGER_EVENT_A3`, `TRIGGER_LOCATION_D1`, D2 (moving reference, TS 38.331 Section 5.5.4.15a), `TRIGGER_TIME_T1`, `TRIGGER_ELEVATION`, `TRIGGER_TIMING_ADVANCE`, `TRIGGER_TTE_AWARE`, `TRIGGER_LTM_CONDITIONAL` (Rel-19 conditional LTM), `TRIGGER_TRAJECTORY_PREDICTIVE`. `combineWithA4` enforces the Rel-17 rule that T1, D1 and D2 are configured with the A4 leg. Optional RACH-less execution from ephemeris TA pre-compensation. `GetMechanismStats()` reports LTM switches, PCHO triggers, RACH-less and RACH executions, interruption. |
+| `NtnChoAlgorithm` | `model/ntn-cho-algorithm.h` | Rel-17 CHO state machine (`CHO_IDLE`, `CHO_PREPARED`, `CHO_CONDITION_MONITORING`, `CHO_EXECUTING`, `CHO_COMPLETED`) with trigger classes `TRIGGER_EVENT_A3`, `TRIGGER_LOCATION_D1` (fixed reference locations when configured, moving beam center otherwise), D2 (moving reference, TS 38.331 Section 5.5.4.15a), `TRIGGER_TIME_T1`, `TRIGGER_ELEVATION`, `TRIGGER_TIMING_ADVANCE`, `TRIGGER_TTE_AWARE`, `TRIGGER_LTM_CONDITIONAL` (Rel-19 conditional LTM), `TRIGGER_TRAJECTORY_PREDICTIVE`. `combineWithA4` adds the A4 leg, timed with `a3TimeToTrigger`, as a second execution condition for T1, D1 and D2. `StartMonitoring()` runs a periodic evaluation that resumes after each handover while candidates remain; the examples call `EvaluateConditions()` on their own cadence instead. Optional RACH-less execution from ephemeris TA pre-compensation. `GetMechanismStats()` reports LTM switches, PCHO triggers, RACH-less and RACH executions, interruption. |
 | `NtnTteEstimator` | `model/ntn-tte-estimator.h` | Time to exit per candidate: a coarse forward scan brackets the exit, then a binary search refines it, both propagating the satellite through time (`GetBeamSnapshotAtTime`) rather than freezing it at `Now()`. |
 | `NtnOrbitPredictor` | `model/ntn-orbit-predictor.h` | Wraps SNS3 SGP4 mobility and antenna patterns to predict beam positions, coverage and best beams at future times. |
 | `NtnMeasurementModel` | `model/ntn-measurement-model.h` | TR 38.811 RSRP and SINR from satellite beams, with signed Doppler. |
 | `NtnTr38811MobilityModel` | `model/ntn-tr38811-mobility-model.h` | The TR 38.811 Section 6.1.1.1 UE classes (handheld, pedestrian, vehicular, HST, maritime, aviation, fixed IoT) as an ns-3 `MobilityModel` in ECEF, plus geodetic, elevation and slant utilities. `NtnGeodeticFixedMobilityModel` for fixed sites. |
-| `NtnAiInterface` | `model/ntn-ai-interface.h` | ns3-ai shared-memory bridge with a candidate-cell observation and action space (optional). |
-| `NtnChoHelper`, `NtnRealisticMobilityHelper` | `helper/` | Wire a CHO scenario and aggregate KPIs; generate UE populations by TR 38.811 class. |
+| `NtnAiInterface` | `model/ntn-ai-interface.h` | ns3-ai shared-memory bridge with a candidate-cell observation and action space (optional; no example or test exercises it, and `SendReward` is a stub). |
+| `NtnChoHelper`, `NtnRealisticMobilityHelper` | `helper/` | Wire a CHO scenario and aggregate KPIs; generate UE populations by TR 38.811 class. The helper's carrier, bandwidth and transmit-power setters configure the closed-form `NtnMeasurementModel` only, not a radio built with `NtnRealStackHelper`. |
 
-**Signaling scope.** CHO is modeled at the decision and timing level. The radio underneath runs the mmwave ideal RRC (bearers set up synchronously) with no over-the-air conditional-reconfiguration PDU, and RACH is latency accounting: the interruption is priced as slant RTT plus processing (2d/c pre-compensation when RACH-less), not a PRACH Msg1 to Msg4 exchange. The core is the LTE EPC with real GTP-U, not a 5GC. Trigger classes and counters are exact and measured; the lower-layer handover protocol is abstracted.
+**Signaling scope.** CHO is modeled at the decision and timing level, on the network side: no conditional reconfiguration is sent, no candidate is prepared at a target, and no UE-side procedure evaluates the condition. A decision is executed as an ordinary network-triggered X2 handover on the radio underneath, which by default is the 5G-LENA `nr` backend of `NtnRealStackHelper` (`--radio=nr`; with `--radio=mmwave` the helper refuses `TriggerHandover` and every execution is counted as a failure). RACH is latency accounting: the modeled interruption is priced as four one-way slant traversals plus the response window and processing (2d/c pre-compensation when RACH-less) and delays no packet. The core network is the one `NtnRealStackHelper` builds for the selected backend; see the `ntn-traffic` documentation. Trigger evaluation and counters are exact; the lower-layer handover protocol is abstracted.
 
 ## Results
 
-### Four policies, ten seeds
+### Four policies, ten seeds (historical, April 2026)
 
-<p align="center">
-  <img src="doc/figures/ntn_cho_ten_seed_kpis.png" alt="Handovers, success and ping-pong for four CHO policies over ten seeds" width="100%"/>
-</p>
+The four-policy, ten-seed comparison that stood here (handovers per run, success and ping-pong for A3, time-based, location and TTE-aware on a 66-satellite, 30-UE, 600 s scenario) has been withdrawn from this page. It was produced in April 2026 by the earlier self-contained version of `ntn-cho-full-constellation`, which the current example replaced, and the current example cannot produce it: it builds one serving satellite plus `--numCandidates` in-plane neighbors (default 2), only UE 0 runs a CHO, and decisions are taken on a 5 s tick, so a 600 s run makes at most 120 attempts. The old figure files remain under `doc/figures/` (`ntn_cho_ten_seed_kpis.*`, `make_results.py`) for the record and are not current results.
 
-<p align="center"><em>Figure 2. <code>ntn-cho-full-constellation</code>, four policies x ten seeds (40 runs): 66 satellites (6 planes x 11) at 780 km and 86.4 deg, 30 UEs, 600 s, suburban scenario. Bars: mean; whiskers: Student-t 95 % half-width over the ten seeds. Built by <code>doc/figures/make_results.py</code> from each run's <code>kpi_summary.txt</code>.</em></p>
-
-| Policy (ten seeds) | Handovers per run | Success (%) | Ping-pong (%) |
-|---|---|---|---|
-| A3 RSRP (baseline) | 463.3 ± 47.8 | 69.16 ± 3.06 | 50.23 ± 2.51 |
-| Time-based | 361.7 ± 30.3 | 63.14 ± 2.64 | 0.00 |
-| Location (D1) | 199.5 ± 40.1 | 98.69 ± 0.48 | 57.07 ± 3.26 |
-| **TTE-aware** | **134.6 ± 11.6** | **83.14 ± 4.59** | **0.00** |
-
-The TTE-aware policy made 71 percent fewer handovers than A3 with no ping-pong, while location-based CHO reached the highest success rate and paid for it with 57 percent ping-pong. Source: `papers/sim_runs/ntn-cho/<policy>-seed<k>/` in the toolkit workspace. These runs date from April 2026 and predate later fixes to this module (TTE binary-search refinement on propagated geometry, CSV sentinel handling, the first-handover time of stay), so a rerun with the current code may not reproduce them digit for digit.
+What the current example does with its defaults: 60 s, three TR 38.811 UEs under the serving satellite at 780 km, two approaching in-plane neighbors as real `nr` cells, the `tte-aware` policy without the D1 gate, and a real X2 handover for each CHO decision, written to `handover_events.csv` and `kpi_summary.txt`. A new policy comparison needs a rerun with this code.
 
 ### Handover rate of the exit-triggered rule
 
@@ -98,8 +94,8 @@ From the November 2026 campaign of `examples/ntn-cho-tte-campaign.cc` (all runs 
 Inside the toolkit, where the module is already present and built:
 
 ```bash
-./ns3 run "ntn-cho-real-stack --trigger=d2 --duration=60"
-./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --simTime=600"
+./ns3 run "ntn-cho-real-stack --duration=60"
+./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --simTime=60"
 ./test.py -s ntn-cho
 ```
 
@@ -119,11 +115,11 @@ Binaries land in `build/contrib/ntn-cho/examples/`.
 
 | Example | What it shows | Command |
 |---|---|---|
-| `ntn-cho-real-stack` | TTE-aware CHO (or Rel-19 LTM, or trajectory-predictive CHO) deciding on the measured SINR of a real NR NTN cell while satellites fly SGP4 Walker orbits and UEs move by TR 38.811 class; prints the mechanism counters. | `./ns3 run "ntn-cho-real-stack --duration=60 --trigger=pcho --rachLess=1"` |
-| `ntn-cho-handover-traffic` | Real UDP downlink handed over by `NtnChoAlgorithm` as the serving satellite recedes and its in-plane neighbor approaches; every trigger class selectable; trigger-decided and fallback-decided handovers reported apart. | `./ns3 run "ntn-cho-handover-traffic --simSeconds=60 --trigger=elevation"` |
-| `ntn-cho-full-constellation` | Walker constellation, multi-beam satellites, four policies (a3, location, time, tte-aware), CSV and GeoJSON layers per timestep, `kpi_summary.txt`. | `./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --numUes=50"` |
+| `ntn-cho-real-stack` | Trajectory-predictive CHO by default (or TTE-aware, Rel-19 LTM, or any standardized class) deciding on the measured SINR of a real NR NTN cell while satellites fly SGP4 Walker orbits and UEs move by TR 38.811 class; prints the mechanism counters. | `./ns3 run "ntn-cho-real-stack --duration=60 --trigger=pcho --rachLess=1"` |
+| `ntn-cho-handover-traffic` | Real UDP downlink handed over by `NtnChoAlgorithm` as the serving satellite recedes and its in-plane neighbor approaches; every trigger class selectable (default `tte-aware`); trigger-decided handovers reported apart from the opt-in baseline rule. | `./ns3 run "ntn-cho-handover-traffic --simSeconds=60 --trigger=tte-aware"` |
+| `ntn-cho-full-constellation` | One serving satellite and `--numCandidates` approaching in-plane neighbors of a Walker shell as real cells, one beam each; UE 0 runs the CHO on a 5 s tick; policies a3, location, d2, time, elevation, tte-aware; CSV and GeoJSON layers per timestep, `kpi_summary.txt`. | `./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --numUes=3"` |
 | `ntn-cho-tte-campaign` | Constellation-scale system-level campaign: every terminal runs its own `NtnChoAlgorithm` against every satellite of a Walker shell, with a configurable ephemeris error. Policies `a3`, `d2`, `t1`, `elev`, `tte-eager`, `mst`, `tte-cho`. | `./ns3 run "ntn-cho-tte-campaign --policy=tte-cho --numUes=100 --simTime=600"` |
-| `ntn-cho-leo-basic` | Smoke test: one SGP4 serving satellite, TR 38.811 UEs, real UDP traffic, CHO on a 200 ms cadence with measured SINR. | `./ns3 run "ntn-cho-leo-basic --trigger=tte-aware --simTime=12 --numUes=4"` |
+| `ntn-cho-leo-basic` | Smoke test: an SGP4 serving satellite and its approaching neighbor, TR 38.811 UEs, real UDP traffic, CHO on a 200 ms cadence with measured SINR; the default `tte-aware` run executes one X2 handover. | `./ns3 run "ntn-cho-leo-basic --trigger=tte-aware --simTime=12 --numUes=4"` |
 | `ntn-realistic-mobility-demo` | One UE per TR 38.811 class, trajectories written to `mobility_trace.csv`. | `./ns3 run "ntn-realistic-mobility-demo --simTime=600"` |
 
 ## Tests
@@ -133,25 +129,28 @@ Binaries land in `build/contrib/ntn-cho/examples/`.
 ./test.py -s ntn-standards-validation
 ```
 
-- `ntn-cho` registers 35 test cases: the algorithm and state machine, D2 trigger, A4 combination and time to trigger, slant-based RACH interruption, RACH-less execution and its timing advance, the standardized triggers, T1 as an absolute window, LTM cadence, TTE estimation and its sigma propagation under ephemeris error, orbit-predictor time offsets and accuracy, exit-triggered selection, and well-formed handover CSVs.
+- `ntn-cho` registers 41 test cases: the algorithm and state machine, the monitoring loop across a handover, one execution in flight at a time, D1 on fixed reference locations, D2 trigger, A4 combination and time to trigger, slant-based RACH interruption, RACH-less execution and its timing advance, the standardized triggers, T1 as an absolute window, LTM cadence and report counting, TTE estimation and its sigma propagation under ephemeris error, orbit-predictor time offsets and accuracy, exit-triggered selection, and well-formed handover CSVs.
+- `ntn-cho-depth` (`./test.py -s ntn-cho-depth`) registers 8: CondEvent IE conformance, the KPI recorder on a scripted timeline and on a real `nr` handover, measurement-model reference, determinism and geometry sweeps, CondEvents on a moving UE, and visibility from kinematics sources.
 - `ntn-standards-validation` registers 4: SGP4 against Kepler theory, the zenith-pass Doppler envelope, ENU pass geometry, and the elevation and slant relation (about 1932 km at 10 deg for LEO-600).
 
 ## Dependencies
 
-- **Required:** ns-3.49 and the SNS3 [`satellite`](https://github.com/sns3/sns3-satellite) module (`NtnOrbitPredictor` uses its SGP4 mobility and antenna patterns); toolkit module `ntn-rrc` (linked by `CMakeLists.txt`).
-- **Examples:** `ntn-traffic` (`NtnRealStackHelper`, `NtnRealisticTrafficHelper`), `ntn-constellation` (`Sgp4MobilityModel`, `WalkerConstellation`), the toolkit's `mmwave` and `lte`.
+- **Required:** ns-3.49 and the SNS3 [`satellite`](https://github.com/sns3/sns3-satellite) module (`NtnOrbitPredictor` uses its SGP4 mobility and antenna patterns); toolkit module `ntn-rrc` (linked by `CMakeLists.txt`; the tests use its `NtnRachWindow`, the model sources include none of its headers).
+- **Examples:** `ntn-traffic` (`NtnRealStackHelper`, `NtnRealisticTrafficHelper`), `ntn-constellation` (`Sgp4MobilityModel`, `WalkerConstellation`), the toolkit's `nr` (default backend), `mmwave` and `lte`.
 - **Optional:** `ns3-ai` or `ns3-ai-ntn`, only for `NtnAiInterface`.
 
 ## Scope and limitations
 
-- Decision and timing level CHO over an ideal RRC; no over-the-air conditional reconfiguration and no PRACH procedure (see the signaling note above).
-- On short two-cell passes the vendored NR A3 and X2 handover can move the terminal before a CHO trigger trips; read the trigger-decided count, not the total.
+- Decision and timing level CHO on the network side; no over-the-air conditional reconfiguration, no UE-side condition evaluation and no PRACH procedure (see the signaling note above).
+- D1 and T1 run on their fallbacks unless the fixed reference locations and the absolute epoch are configured, and the packet-level examples do not configure them. One D1 reference pair is held per algorithm instance, not per candidate.
+- The time-to-exit rule compares exit times, so `NtnTteEstimator`'s `MaxPredictionWindow` has to cover the pass; at the 120 s default both cells can tie at the horizon. The examples set 600 s.
+- `EnableMultiBandCho` and the THz attributes configure a code path no public method reaches (`PrepareMultiBandCandidates` is private and uncalled).
 - `ntn-cho-tte-campaign` is a system-level simulation in the TR 38.821 Section 6.1 sense: link budget per terminal and satellite on the ns-3 event queue, not a packet-level PHY.
 - The elevation and TA mechanisms are TR 38.821 study items, not standardized CondEvents.
 
 ## Standards
 
-3GPP TS 38.331 (conditional reconfiguration, CondEvent A3, A4, D1, D2, T1, SIB19), TS 38.300 (handover), TS 38.133 (measurement), TS 38.321 (random access), TR 38.821 (NTN mobility, interruption budget, Set-1), TR 38.811 (UE classes, channel).
+3GPP TS 38.331 (conditional reconfiguration, CondEvent A3, A4, D1, D2, T1), TS 38.300 (handover), TS 38.133 (measurement), TS 38.321 (random access), TR 38.821 (NTN mobility, interruption budget, Set-1), TR 38.811 (UE classes, channel).
 
 ## Citation
 

@@ -1,4 +1,4 @@
-# Install & run — thz-ntn
+# Install & run: thz-ntn
 
 <p align="center">
   <a href="README.md">Module README</a>
@@ -18,13 +18,13 @@
 ---
 
 `thz-ntn` is an ns-3.49 contributed module: a physics-grounded Sub-THz /
-D-band (100 GHz – 1 THz) PHY for non-terrestrial links — molecular-absorption-
+D-band (100 GHz to 1 THz) PHY for non-terrestrial links, molecular-absorption-
 gated LEO-ground and inter-satellite links, RIS relays, ultra-massive MIMO,
 EKF beam tracking, and ISAC. The recommended way to run it is inside the
 [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit) tree
 (branch `ntn-integration-v4`), where every dependency below is already
-present. It also builds on a vanilla ns-3.49 tree once you add the sibling
-modules in section 2 — the library links `satellite` and `mmwave`; the
+present. It can also be added to another ns-3.49 tree once you add the
+modules in section 2: the library links `satellite` and `mmwave`; the
 examples additionally pull in `ntn-cho`, `ntn-constellation`, `ntn-traffic`,
 `oran-ntn`, and `ntn-observability`.
 
@@ -35,13 +35,13 @@ examples additionally pull in `ntn-cho`, `ntn-constellation`, `ntn-traffic`,
 | Component | Version |
 |---|---|
 | OS | Linux (Ubuntu 24.04+ / Fedora 39+; Ubuntu 22.04 needs CMake ≥ 3.25 from pip or Kitware) |
-| C++ compiler | gcc ≥ 11.1 or clang ≥ 17 |
+| C++ compiler | gcc ≥ 11 or clang ≥ 17 |
 | CMake | ≥ 3.25 |
 | Python | ≥ 3.10 (for figure-regen scripts only) |
 | ns-3 | **3.49**, with 5G-LENA v5.2 (`contrib/nr`) in the toolkit tree |
-| Disk | ~6 GB after build (incl. SNS3 TLE data) |
+| Disk | ~6 GB after build (incl. SNS3 data) |
 
-No additional Python or spectroscopic-database installation is required — the
+No additional Python or spectroscopic-database installation is required: the
 absorption lookup table ships with the module under
 `data/hitran2024-lut-subthz.csv` (an ITU-R P.676-13 grid sample kept under a
 legacy filename; regenerate it with `tools/p676-lut-gen.py`, which is
@@ -51,36 +51,43 @@ self-contained and needs no external HITRAN `.par` file).
 
 ## 2. Dependencies
 
-### 2a. SNS3 `satellite` (REQUIRED — for the `SatFreeSpaceLoss` parent class)
+### 2a. SNS3 `satellite` (REQUIRED: for the `SatFreeSpaceLoss` parent class)
 
 ```bash
-cd contrib/
-git clone https://github.com/sns3/sns3-satellite.git satellite
-cd ..
+# from the ns-3 root
+contrib/sns3-patches/fetch-sns3.sh            # code + data (about 2 GB)
+contrib/sns3-patches/fetch-sns3.sh --no-data  # code only, enough to build
 ```
 
-> Size note: SNS3 + bundled TLE data is ~3.7 GB.
+The script checks out the pinned base (sns3-satellite tag 3.48, commit `2c0c6d4d`) and
+applies the toolkit patch `contrib/sns3-patches/01-sns3-ntn-toolkit.patch`. Do not clone
+upstream `sns3-satellite` HEAD in its place: the patched SNS3 links the toolkit's
+`ntn-traffic` module where upstream links its own `traffic` module. The script and the
+patch ship in the toolkit tree (`contrib/sns3-patches/`); on another ns-3.49 tree, copy
+that directory and `contrib/ntn-traffic` from the toolkit first. See the toolkit
+`INSTALL.md`, section 2.4.
 
-### 2b. mmWave NR PHY (REQUIRED — for `MmWaveAmc` MCS selection + `SpectrumValue`)
+> Size note: the SNS3 code and data download is about 2 GB.
 
-The toolkit uses the **NYU/UNIPD** ns-3-mmwave module — **not** the CTTC NR
+### 2b. mmWave NR PHY (REQUIRED: for `MmWaveAmc` MCS selection + `SpectrumValue`)
+
+The toolkit uses the **NYU/UNIPD** ns-3-mmwave module, **not** the CTTC NR
 module. The traffic examples chain the THz channel onto a real mmwave NR
 spectrum channel, and the library links mmwave directly:
 
-```bash
-cd contrib/
-git clone https://github.com/nyuwireless-unipd/ns3-mmwave.git mmwave
-cd ..
-```
+`contrib/mmwave` in the toolkit is a patched copy that is tied to the toolkit's `src/lte`
+fork. Use that copy (it is part of the toolkit checkout). The upstream
+`nyuwireless-unipd/ns3-mmwave` repository has not been test-built against this tree and
+is not a drop-in replacement.
 
 ### 2c. Example-only siblings (REQUIRED for the examples)
 
 The examples additionally link `ntn-cho` and `ntn-constellation` (SGP4 /
 Walker mobility), `ntn-traffic` (`NtnRealStackHelper`, the standards traffic
 apps), `oran-ntn` (the closed-loop RIC example), and `ntn-observability`
-(the real-stack example). All are bundled in the toolkit under `contrib/`;
-on a vanilla tree, copy them from the toolkit. The `thz-ntn` library itself
-builds without them — the examples do not.
+(the real-stack example). All are in the toolkit under `contrib/`;
+on another tree, add them there. The `thz-ntn` library itself
+builds without them; the examples do not.
 
 ---
 
@@ -106,9 +113,8 @@ cd ..
 
 ## 5. Run the examples
 
-The module ships 16 built examples under `examples/` (the legacy
-`thz-ntn-isac` is intentionally left out of the build pending the Q4 2026
-ISAC scheduler rework). A few to start with:
+The module builds 19 examples under `examples/` (`thz-ntn-isac` included).
+A few to start with:
 
 ### Analytic / physics examples (no traffic stack)
 
@@ -120,7 +126,7 @@ ISAC scheduler rework). A few to start with:
 ```
 `thz-ntn-leo-ground` / `thz-ntn-isl` args: `freq`, `altitude` (leo-ground
 only), `txPower`, `bandwidth`, `txGain`, `rxGain`, `simTime`, `outputDir`.
-`thz-ntn-ris-assisted` args: `freq`, `risSize`, `elevation`, `txPower`.
+`thz-ntn-ris-assisted` args include `freq`, `risSize`, `elevation`, `txPower`.
 
 ### Measured packet-plane examples (real mmwave NR stack)
 
@@ -137,7 +143,8 @@ SINR / TBLER / goodput. `thz-ntn-ric-controlled-traffic` closes a loop with
 
 The remaining built examples are `thz-ntn-isl-traffic`, `thz-ntn-beam-tracking`,
 `thz-ntn-um-mimo`, `thz-ntn-ris-relay-traffic`, `thz-ntn-isac-coexist-traffic`,
-`thz-ntn-dband-constellation`, `thz-ntn-demo`, and `thz-ntn-full-stack`.
+`thz-ntn-dband-constellation`, `thz-ntn-demo`, `thz-ntn-full-stack`, `thz-ntn-isac`,
+`thz-ntn-altitude-relay`, `thz-ntn-native-300ghz-traffic`, and `thz-ntn-absorption-sweep`.
 
 See [doc/EXAMPLES.md](doc/EXAMPLES.md) for the full list and their arguments.
 
@@ -145,34 +152,36 @@ See [doc/EXAMPLES.md](doc/EXAMPLES.md) for the full list and their arguments.
 
 ## 6. Run the unit tests
 
-`thz-ntn` registers a single test suite:
+`thz-ntn` registers three test suites (63 test cases at the time of writing):
 
 ```bash
 ./test.py --suite=thz-ntn
+./test.py --suite=thz-ntn-indepth
+./test.py --suite=thz-ntn-spectrum-plugins
 ```
-Expected: **38 / 38 passing** (link budget, molecular absorption, ISL channel,
+They cover, among other things (link budget, molecular absorption, ISL channel,
 RIS, antenna array, beam tracking, spectrum, alpha-mu fading, NYUSIM-140).
 
 ---
 
 ## 7. Common issues
 
-**`ThzNtnFreeSpaceLoss inherits unknown class SatFreeSpaceLoss`** — SNS3
-`satellite` is missing; clone it under `contrib/satellite/` (step 2a).
+**`ThzNtnFreeSpaceLoss inherits unknown class SatFreeSpaceLoss`**: SNS3
+`satellite` is missing; fetch it into `contrib/satellite/` with the script in step 2a.
 
-**`MmWaveAmc not found` / unresolved `SpectrumValue` symbols** — the mmWave
-dependency is missing. Clone the **NYU/UNIPD** module under `contrib/mmwave/`
+**`MmWaveAmc not found` / unresolved `SpectrumValue` symbols**: the mmWave
+dependency is missing. Use the toolkit's `contrib/mmwave/`
 (step 2b); do **not** substitute the CTTC NR module.
 
-**Examples missing after configure** — the traffic examples need `ntn-cho`,
+**Examples missing after configure**: the traffic examples need `ntn-cho`,
 `ntn-constellation`, `ntn-traffic`, `oran-ntn`, and `ntn-observability` in
-`contrib/` (step 2c); the library builds without them, the examples do not.
+`contrib/` (step 2c); the library builds without them; the examples do not.
 
-**Absorption LUT missing** — make sure `data/hitran2024-lut-subthz.csv`
+**Absorption LUT missing**: make sure `data/hitran2024-lut-subthz.csv`
 (the ITU-R P.676-13 grid sample, under its legacy filename) exists in your
 clone; it ships with the repo and can be regenerated with `tools/p676-lut-gen.py`.
 
-**Build cache filtering modules** —
+**Build cache filtering modules**:
 `./ns3 configure --enable-modules='' --enable-tests --enable-examples`.
 
 ---

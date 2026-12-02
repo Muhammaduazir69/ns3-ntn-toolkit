@@ -245,6 +245,15 @@ OranNtnNearRtRic::Initialize()
 
     // A1 feedback wiring is done externally via ConnectA1Interface in the helper
 
+    // RIC-side KPM bookkeeping (SDL latest-KPM store, KpmReceived trace,
+    // no-radio counter) for every indication the termination receives.
+    m_e2Term->m_indicationReceived.ConnectWithoutContext(
+        MakeCallback(&OranNtnNearRtRic::RecordIndication, this));
+    // A node that registers after the xApps started gets their subscriptions
+    // too (they used to subscribe only to the nodes present at Start()).
+    m_e2Term->m_nodeRegistered.ConnectWithoutContext(
+        MakeCallback(&OranNtnNearRtRic::OnE2NodeRegistered, this));
+
     // O-RAN.WG3.RICARCH: the Near-RT RIC control loop runs between 10 ms and
     // 1 s. Below 10 ms is the RT tier (OranNtnRtRic), above 1 s is Non-RT RIC
     // territory. The attribute accepted any value, so a mis-set interval
@@ -418,14 +427,19 @@ OranNtnNearRtRic::ProcessXappAction(uint32_t xappId, const E2RcAction& action)
     }
     if (!allowed)
     {
-        m_totalConflicts++;
-
-        // Notify the xApp about the conflict
-        auto conflicts = m_conflictMgr->GetRecentConflicts(MilliSeconds(100));
-        if (!conflicts.empty())
+        // Hand the xApp the conflict THIS action lost, not whatever conflict was
+        // logged last. A rejection because another xApp holds a lock on the
+        // resource is not a conflict and is counted separately.
+        const auto& lost = m_conflictMgr->GetLastRejectingConflict();
+        if (lost)
         {
-            xappIt->second->HandleConflict(conflicts.back());
-            m_conflictResolved(conflicts.back());
+            m_totalConflicts++;
+            xappIt->second->HandleConflict(*lost);
+            m_conflictResolved(*lost);
+        }
+        else
+        {
+            ++m_lockRejections;
         }
 
         m_actionProcessed(action, false);
@@ -451,6 +465,22 @@ OranNtnNearRtRic::ProcessXappAction(uint32_t xappId, const E2RcAction& action)
     }
 
     m_totalActionsProcessed++;
+    // Simulated time between the xApp building the action (action.timestamp)
+    // and the RIC routing it. The policy check, conflict check and routing
+    // consume no simulated time, so this is zero unless an xApp submits an
+    // action it built earlier. The measured loop breakdown (feeder legs, tick
+    // alignment, CPU cost per stage) comes from OranNtnLoopLatencyProbe.
+    const Time sinceBuilt = Simulator::Now() - Seconds(action.timestamp);
+    if (action.timestamp > 0.0 && sinceBuilt.IsStrictlyPositive())
+    {
+        m_cumulativeActionLatency += sinceBuilt;
+    }
+    if (accepted && action.actionType == E2RcActionType::HANDOVER_TRIGGER)
+    {
+        // Counts toward the A1 handover-rate cap only now, after the conflict
+        // manager let it through and it was routed.
+        xappIt->second->NoteHandoverRouted(action.targetUeId);
+    }
     m_actionProcessed(action, accepted);
 
     // Store in SDL for cross-xApp visibility
@@ -508,7 +538,7 @@ OranNtnNearRtRic::GetMetrics() const
         }
     }
     m.totalE2Nodes = static_cast<uint32_t>(m_e2Term->GetConnectedNodeIds().size());
-    m.totalSubscriptions = 0; // Would need E2Term to track this
+    m.totalSubscriptions = m_e2Term->GetSubscriptionCount();
     m.totalActionsProcessed = m_totalActionsProcessed;
     m.totalConflicts = m_totalConflicts;
     m.totalPolicyViolations = m_totalPolicyViolations;
@@ -587,28 +617,39 @@ OranNtnNearRtRic::ControlLoop()
 }
 
 void
-OranNtnNearRtRic::RouteIndicationToXapps(uint32_t subscriptionId,
-                                           const E2KpmReport& report)
+OranNtnNearRtRic::OnE2NodeRegistered(uint32_t gnbId)
 {
-    // Store in SDL
-    m_sdl->StoreLatestKpm(report.gnbId, report);
-    m_kpmReceived(report.gnbId, report);
-
-    // A report without a radio measurement stays in the SDL (with its flag) but is not routed:
-    // every xApp decision reads its radio fields, which carry no information yet.
-    if (!report.radioValid)
-    {
-        ++m_noRadioReports;
-        return;
-    }
-
-    // Route to subscribed xApps
     for (auto& [id, xapp] : m_xapps)
     {
         if (xapp->GetState() == XappState::RUNNING)
         {
-            xapp->HandleKpmIndication(subscriptionId, report);
+            xapp->SubscribeToNode(gnbId);
         }
+    }
+}
+
+void
+OranNtnNearRtRic::RecordIndication(uint32_t subscriptionId, E2Indication indication)
+{
+    (void)subscriptionId;
+    if (indication.ranFunctionId != 2)
+    {
+        return; // not KPM
+    }
+    const E2KpmReport& report = indication.kpmReport;
+
+    // Connected to the E2 termination's IndicationReceived trace in
+    // Initialize(). The termination delivers the indication to the subscribed
+    // xApps itself; this keeps the RIC-side view: latest KPM per gNB in the SDL,
+    // the KpmReceived trace and the no-radio counter.
+    m_sdl->StoreLatestKpm(report.gnbId, report);
+    m_kpmReceived(report.gnbId, report);
+
+    // A report without a radio measurement stays in the SDL (with its flag).
+    // OranNtnXappBase::HandleKpmIndication drops it before any xApp decision.
+    if (!report.radioValid)
+    {
+        ++m_noRadioReports;
     }
 }
 

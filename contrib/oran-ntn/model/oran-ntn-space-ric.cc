@@ -100,6 +100,8 @@ OranNtnSpaceRic::DoDispose()
     m_groundRic = nullptr;
     m_models.clear();
     m_localKpm.clear();
+    m_localKpmArrival.clear();
+    m_lastAutoHoAt.clear();
     m_beamLoads.clear();
     m_decisionBuffer.clear();
     m_syncLog.clear();
@@ -158,8 +160,13 @@ OranNtnSpaceRic::ExecuteDecisionLocally(const DappDecision& decision)
     action.confidence = decision.confidence;
     action.executed = false;
 
-    m_localE2Node->ReceiveRcAction(action);
-    return true;
+    // ExecuteRcAction, not ReceiveRcAction: ReceiveRcAction is the GROUND path
+    // (it charges one feeder delay, sends a packet over the feeder when the
+    // packet transport is bound, and refuses delivery while the feeder is
+    // down). The Space RIC is on board precisely for the feeder outage, so its
+    // decision is applied to the co-located node directly. Returns whether an
+    // actuator applied it.
+    return m_localE2Node->ExecuteRcAction(action);
 }
 
 void
@@ -244,6 +251,7 @@ OranNtnSpaceRic::ProcessLocalKpm(const E2KpmReport& report)
 
     // Update local state
     m_localKpm[report.ueId] = report;
+    m_localKpmArrival[report.ueId] = Simulator::Now();
 
     // Update beam load tracking
     m_beamLoads[report.beamId] = report.prbUtilization;
@@ -558,6 +566,17 @@ OranNtnSpaceRic::AutonomousControlLoop()
     // Check all tracked UEs for handover needs
     for (const auto& [ueId, report] : m_localKpm)
     {
+        // One decision per measurement: once a handover was decided for this
+        // UE, its stored report describes the link it is leaving, so the loop
+        // waits for a fresh report. It used to re-issue the same handover on
+        // every loop tick from the one stale report (counted each time).
+        auto decided = m_lastAutoHoAt.find(ueId);
+        auto arrived = m_localKpmArrival.find(ueId);
+        if (decided != m_lastAutoHoAt.end() && arrived != m_localKpmArrival.end() &&
+            arrived->second <= decided->second)
+        {
+            continue;
+        }
         // Trigger autonomous HO if SINR < -5 dB or TTE < 5s
         if (report.sinr_dB < -5.0 || report.tte_s < 5.0)
         {
@@ -603,6 +622,7 @@ OranNtnSpaceRic::AutonomousControlLoop()
             if (!candidates.empty())
             {
                 AutonomousHandoverDecision(ueId, report, candidates);
+                m_lastAutoHoAt[ueId] = Simulator::Now();
             }
         }
     }

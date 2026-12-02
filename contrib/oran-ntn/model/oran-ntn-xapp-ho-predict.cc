@@ -515,6 +515,7 @@ OranNtnXappHoPredict::DecisionCycle()
                                            bestCandidate,
                                            ueId,
                                            confidence);
+        hoAction.servingGnbId = state.servingGnbId; // E2SM-RC: sent to the serving node
         hoAction.parameter1 = bestCandSinr; // Store candidate SINR
         hoAction.parameter2 = bestCandTte;  // Store candidate TTE
 

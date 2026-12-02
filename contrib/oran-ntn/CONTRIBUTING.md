@@ -20,9 +20,9 @@ modules in the `ns3-ntn-toolkit` family follow the same workflow.
    ```
 3. Follow the ns-3 coding style:
    - Run `clang-format -i` using the root `.clang-format` shipped with
-     `ns-3-dev`.
+     ns-3 tree (ns-3.49).
    - Keep public APIs documented with Doxygen.
-4. Add or extend a unit test under `test/` for any behavioural change.
+4. Add or extend a unit test under `test/` for any behavioral change.
 5. Verify `./ns3 test --suite=<module>` passes locally.
 6. Commit with a short, imperative subject line; reference issues with
    `Fixes #NN` where applicable.
@@ -54,7 +54,7 @@ Add an SPDX header to every new source file:
 ## Running tests
 
 ```bash
-cd ns-3-dev
+cd ns3-ntn-toolkit   # the ns-3.49 root that holds this module under contrib/
 ./ns3 configure --enable-examples --enable-tests
 ./ns3 build
 ./ns3 test --suite=<module-name>

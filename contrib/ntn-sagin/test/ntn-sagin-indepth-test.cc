@@ -44,6 +44,12 @@
 #include "ns3/udp-socket-factory.h"
 #include "ns3/uav-mobility-models.h"
 #include "ns3/walker-constellation.h"
+#include "ns3/ais-maritime-trace.h"
+#include "ns3/ais-mobility-model.h"
+#include "ns3/opensky-adsb-trace.h"
+
+#include <cstdio>
+#include <fstream>
 
 #include <cmath>
 #include <map>
@@ -332,6 +338,24 @@ class SgnHapsStationKeepingTest : public TestCase
             const double lap = p.crossings[1] - p.crossings[0];
             NS_TEST_ASSERT_MSG_EQ_TOL(lap, 5.2441 * 5000.0 / 15.0, 3.0, "lap time = perimeter / speed");
         }
+
+        // SetPosition() (the MobilityHelper path) must not move the platform
+        // by the station-keeping radius on the first tick.
+        Ptr<HapsMobilityModel> placed = CreateObject<HapsMobilityModel>();
+        const Vector start(1000.0, 2000.0, 20000.0);
+        placed->SetPosition(start);
+        double firstStep = -1.0;
+        double firstSpeed = -1.0;
+        Simulator::Schedule(Seconds(0.5), [&]() {
+            firstStep = CalculateDistance(placed->GetPosition(), start);
+            firstSpeed = placed->GetVelocity().GetLength();
+        });
+        Simulator::Stop(Seconds(1.0));
+        Simulator::Run();
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_GT_OR_EQ(firstStep, 0.0, "sampled");
+        NS_TEST_ASSERT_MSG_LT(firstStep, 20.0, "first tick covers one step of track, not the radius");
+        NS_TEST_ASSERT_MSG_LT(firstSpeed, 20.0, "and reports the flight speed");
     }
 };
 
@@ -635,6 +659,90 @@ class SgnRouterQueueRejectionTest : public TestCase
     }
 };
 
+/// Audit 2 (trace-driven mobility): AIS "not available" rows (ITU-R
+/// M.1371-5: latitude 91, longitude 181) are skipped, SOG 102.3 / COG 360
+/// become NaN and the velocity then comes from the positions; a track that
+/// crosses the antimeridian interpolates the short way; the velocity is
+/// zero outside the trace window; and the patrol UAV never steps more than
+/// v dt per tick. Runs the mobility models under Simulator::Run().
+class SgnTraceMobilityAuditTest : public TestCase
+{
+  public:
+    SgnTraceMobilityAuditTest()
+        : TestCase("Audit 2: AIS sentinels, antimeridian, velocity outside trace, patrol step")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const std::string path = "sagin-audit2-ais-tmp.csv";
+        {
+            std::ofstream f(path);
+            f << "# Timestamp,Type of mobile,MMSI,Latitude,Longitude,Navigational status,ROT,SOG,COG\n";
+            f << "07/10/2019 00:00:00,Class A,111111111,55.0000,12.0000,x,0.0,102.3,360.0\n";
+            f << "07/10/2019 00:00:30,Class A,111111111,91.0000,181.0000,x,0.0,102.3,360.0\n";
+            f << "07/10/2019 00:01:00,Class A,111111111,55.0000,12.0034,x,0.0,102.3,360.0\n";
+        }
+        sagin::AisDanishImporter imp;
+        auto traces = imp.LoadCsv(path);
+        std::remove(path.c_str());
+        NS_TEST_ASSERT_MSG_EQ(traces.count(111111111u), 1u, "vessel parsed");
+        const auto tr = traces.at(111111111u);
+        NS_TEST_ASSERT_MSG_EQ(tr.samples.size(), 2u, "the lat 91 / lon 181 row is skipped");
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(tr.samples[0].sog_knots), true, "SOG 102.3 = not available");
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(tr.samples[0].cog_deg), true, "COG 360 = not available");
+
+        Ptr<sagin::AisMobilityModel> ship = CreateObject<sagin::AisMobilityModel>();
+        ship->SetTrace(tr);
+        ship->SetReference(55.0, 12.0);
+        double vEast = 0.0;
+        double vAfter = -1.0;
+        Simulator::Schedule(Seconds(30), [&] { vEast = ship->GetVelocity().x; });
+        Simulator::Schedule(Seconds(60.5), [&] { vAfter = ship->GetVelocity().GetLength(); });
+
+        // A track from 179.9 E to 179.9 W in 60 s: 0.2 deg of longitude.
+        sagin::AisMaritimeTrace am;
+        am.samples.push_back({0.0, 0.0, 179.9, 10.0, 90.0, 0.0, "", ""});
+        am.samples.push_back({60.0, 0.0, -179.9, 10.0, 90.0, 0.0, "", ""});
+        const sagin::AisSample mid = am.InterpolateAt(30.0);
+        NS_TEST_ASSERT_MSG_EQ_TOL(std::abs(mid.lon_deg), 180.0, 1e-9, "short way: mid at 180");
+        Ptr<sagin::AisMobilityModel> am1 = CreateObject<sagin::AisMobilityModel>();
+        am1->SetTrace(am);
+        am1->SetReference(0.0, 179.9);
+        double eastAt60 = 0.0;
+        Simulator::Schedule(Seconds(60), [&] { eastAt60 = am1->GetPosition().x; });
+
+        sagin::OpenSkyAdsbTrace os;
+        os.samples.push_back({0.0, 10.0, -179.5, 10000.0, 250.0, 90.0});
+        os.samples.push_back({10.0, 10.0, 179.5, 10000.0, 250.0, 90.0});
+        NS_TEST_ASSERT_MSG_EQ_TOL(std::abs(os.InterpolateAt(5.0).lon_deg), 180.0, 1e-9,
+                                  "OpenSky short way");
+
+        Ptr<UavPatrolMobilityModel> uav = CreateObject<UavPatrolMobilityModel>();
+        uav->SetAttribute("Speed", DoubleValue(20.0));
+        uav->SetEndpoints(Vector(0, 0, 100), Vector(1011, 0, 100));
+        double maxStep = 0.0;
+        Vector last = Vector(0, 0, 100);
+        for (int k = 1; k <= 600; ++k)
+        {
+            Simulator::Schedule(Seconds(0.1 * k) + MilliSeconds(1), [&] {
+                const Vector p = uav->GetPosition();
+                maxStep = std::max(maxStep, CalculateDistance(p, last));
+                last = p;
+            });
+        }
+        Simulator::Stop(Seconds(61));
+        Simulator::Run();
+        NS_TEST_ASSERT_MSG_GT(vEast, 2.0, "velocity from positions when SOG/COG are not available");
+        NS_TEST_ASSERT_MSG_EQ_TOL(vAfter, 0.0, 1e-12, "zero velocity after the trace ends");
+        // 0.2 deg at the equator is about 22.2 km east, not 40,000 km west.
+        NS_TEST_ASSERT_MSG_EQ_TOL(eastAt60, 0.2 * M_PI / 180.0 * 6371000.0, 1.0, "ENU east across 180");
+        NS_TEST_ASSERT_MSG_LT_OR_EQ(maxStep, 20.0 * 0.2 + 1e-6, "patrol step never exceeds v dt (200 ms tick)");
+        Simulator::Destroy();
+    }
+};
+
 class NtnSaginInDepthTestSuite : public TestSuite
 {
   public:
@@ -648,6 +756,7 @@ class NtnSaginInDepthTestSuite : public TestSuite
         AddTestCase(new SgnUavKinematicsTest, Duration::QUICK);
         AddTestCase(new SgnRouterSgp4HandoffTest, Duration::QUICK);
         AddTestCase(new SgnRouterQueueRejectionTest, Duration::QUICK);
+        AddTestCase(new SgnTraceMobilityAuditTest, Duration::QUICK);
     }
 };
 

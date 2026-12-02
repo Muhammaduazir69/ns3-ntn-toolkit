@@ -724,8 +724,10 @@ class Sib19CodecCorruptionTest : public TestCase
             Sib19Content y;
             return !Sib19Codec::Parse(b.data(), b.size(), y);
         };
-        NS_TEST_ASSERT_MSG_EQ(reject([](Sib19Content& x) { x.cellSpecificKoffset = 0; }), true,
-                              "K_offset 0 (range 1..1023)");
+        // cellSpecificKoffset-r17 is optional and absent means K_offset = 0 (TS 38.213 4.2);
+        // this fixed layout has no presence bit, so 0 carries "absent" and parses.
+        NS_TEST_ASSERT_MSG_EQ(reject([](Sib19Content& x) { x.cellSpecificKoffset = 0; }), false,
+                              "K_offset 0 is the absent field, not an out-of-range value");
         NS_TEST_ASSERT_MSG_EQ(reject([](Sib19Content& x) { x.cellSpecificKoffset = 1024; }), true,
                               "K_offset 1024");
         NS_TEST_ASSERT_MSG_EQ(reject([](Sib19Content& x) { x.kMac = 513; }), true, "kMac 513");

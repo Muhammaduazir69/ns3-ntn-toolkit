@@ -122,6 +122,7 @@ set(test_sources
     test/thz-ntn-spectrum-plugins-test.cc
     test/thz-ntn-wave7c-test.cc
     test/thz-ntn-indepth-test.cc
+    test/thz-ntn-physics-regression-test.cc
 )
 
 build_lib(

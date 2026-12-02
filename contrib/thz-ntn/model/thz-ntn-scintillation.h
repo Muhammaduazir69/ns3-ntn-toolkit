@@ -109,6 +109,17 @@ class ThzNtnScintillation : public Object
     double ComputeAmplitudeScintillation_dB(double freqHz,
                                             double elevationDeg) const;
 
+    /// Upper end (GHz) of the frequency range the ITU-R P.618-13 Section
+    /// 2.4.1 method is validated for; evaluations above it are counted.
+    static constexpr double kP618ScintMaxValidGHz = 20.0;
+
+    /// Number of ComputeAmplitudeScintillation_dB() evaluations above
+    /// kP618ScintMaxValidGHz (extrapolations of the f^(7/12) law).
+    uint64_t GetExtrapolatedEvaluations() const
+    {
+        return m_extrapolatedEvals;
+    }
+
     // --- Phase scintillation ---
 
     /**
@@ -267,6 +278,8 @@ class ThzNtnScintillation : public Object
     double m_windSpeed;                  ///< transverse wind speed in m/s
     double m_groundTemperature;          ///< ground temperature in Kelvin
     double m_antennaDiameter;            ///< antenna diameter in meters
+    mutable uint64_t m_extrapolatedEvals{0}; ///< evaluations above kP618ScintMaxValidGHz
+    mutable bool m_extrapWarned{false};      ///< one warning per object
     double m_relativeHumidity;           ///< relative humidity in %
     Time m_samplingPeriod;               ///< sampling period for time series
     /// THZ-06: last time the AR(1) process was advanced, so its correlation

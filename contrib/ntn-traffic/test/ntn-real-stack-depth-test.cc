@@ -19,8 +19,12 @@
 #include "ns3/uinteger.h"
 #include "ns3/node-container.h"
 #include "ns3/nr-gnb-mac.h"
+#include "ns3/enum.h"
 #include "ns3/nr-gnb-phy.h"
+#include "ns3/nr-spectrum-value-helper.h"
+#include "ns3/bwp-manager-algorithm.h"
 #include "ns3/nr-helper.h"
+#include "ns3/nr-qos-flow.h"
 #include "ns3/nr-ue-net-device.h"
 #include "ns3/nr-ue-phy.h"
 #include "ns3/nr-epc-helper.h"
@@ -111,6 +115,11 @@ class FddBandEdgesTest : public TestCase
         NS_TEST_ASSERT_MSG_EQ(H::PairedUlCarrierHz(2169.9e6), 0.0, "just below n256 DL: no pair");
         NS_TEST_ASSERT_MSG_EQ(H::PairedUlCarrierHz(2200.1e6), 0.0, "just above n256 DL: no pair");
         NS_TEST_ASSERT_MSG_EQ(H::PairedUlCarrierHz(1995.0e6), 0.0, "an UL carrier has no DL pair");
+        // n254 (Rel-18): DL 2483.5-2500 MHz pairs with UL 1610-1626.5 MHz.
+        NS_TEST_ASSERT_MSG_EQ_TOL(H::PairedUlCarrierHz(2483.5e6), 1610.0e6, 1.0, "n254 lower edge");
+        NS_TEST_ASSERT_MSG_EQ_TOL(H::PairedUlCarrierHz(2500.0e6), 1626.5e6, 1.0, "n254 upper edge");
+        // The Ka bands share one downlink range, so no uplink can be derived.
+        NS_TEST_ASSERT_MSG_EQ(H::PairedUlCarrierHz(20.0e9), 0.0, "n510-n512: UL must be declared");
         NS_TEST_ASSERT_MSG_EQ(std::string(H::ClassifyNtnFr1(1995e6, 10e6).name), "n256", "n256 UL");
         NS_TEST_ASSERT_MSG_EQ(H::ClassifyNtnFr1(1995e6, 10e6).carrierInUplink, true, "UL block");
         NS_TEST_ASSERT_MSG_EQ(H::ClassifyNtnFr1(2185e6, 20e6).conformant, true, "centered 20 MHz");
@@ -219,8 +228,20 @@ class FrequencyReuseThreeCellsTest : public TestCase
             o.color.push_back(rs.GetCellReuseColor(i));
             o.rb.push_back(rs.GetCellRbRange(i));
             DoubleValue tx;
-            NrHelper::GetGnbPhy(rs.GetEnbDevices().Get(i), 0)->GetAttribute("TxPower", tx);
-            o.txDbm.push_back(tx.Get());
+            Ptr<NrGnbPhy> phy = NrHelper::GetGnbPhy(rs.GetEnbDevices().Get(i), 0);
+            phy->GetAttribute("TxPower", tx);
+            // Radiated cell power. With the bandwidth-uniform allocation the PHY spreads
+            // TxPower over every RB of the BWP, so a cell transmitting on its sub-band only
+            // radiates TxPower x (sub-band RBs / BWP RBs); with the allocation over the used
+            // RBs it radiates TxPower itself.
+            EnumValue<NrSpectrumValueHelper::PowerAllocationType> pa;
+            phy->GetAttribute("PowerAllocationType", pa);
+            const double rbShareDb =
+                (pa.Get() == NrSpectrumValueHelper::UNIFORM_POWER_ALLOCATION_BW &&
+                 rs.GetCellRbRange(i).second > 0) // no sub-band (FRF 1): the cell uses the whole BWP
+                    ? 10.0 * std::log10(1.0 * rs.GetCellRbRange(i).second / phy->GetRbNum())
+                    : 0.0;
+            o.txDbm.push_back(tx.Get() + rbShareDb);
         }
         o.rbTotal = NrHelper::GetGnbPhy(rs.GetEnbDevices().Get(0), 0)->GetRbNum();
         o.rbPerRbg = NrHelper::GetGnbMac(rs.GetEnbDevices().Get(0), 0)->GetNumRbPerRbg();
@@ -274,7 +295,7 @@ class FrequencyReuseThreeCellsTest : public TestCase
             }
             NS_TEST_ASSERT_MSG_EQ_TOL(r.txDbm[i],
                                       r.carrierDbm + 10.0 * std::log10(1.0 * r.rb[i].second / r.rbTotal),
-                                      1e-6, "cell power = carrier power x RB share");
+                                      1e-6, "radiated cell power = carrier power x RB share (constant PSD)");
             NS_TEST_ASSERT_MSG_GT(r.sinrDb[i], 12.0, "UE " << i << " noise-limited under FRF 3");
             NS_TEST_ASSERT_MSG_GT(r.rx[i], 500u, "UE " << i << " served concurrently");
         }
@@ -788,6 +809,37 @@ class FddVersusTddMeasuredTest : public TestCase
     }
 };
 
+/// TS 23.501 Table 5.7.4-1 rows the toolkit relies on (V17.15.0 and V18.12.0 agree): 5QI 79
+/// has a 50 ms PDB (it was 5 ms) and 5QI 10 is the non-GBR satellite-access row (priority 90,
+/// PDB 1100 ms, PER 1e-6), which was missing. The 5QI 83 MDBV (1354 bytes, it was 1358) has no
+/// public accessor in NrQosFlow and is not asserted here.
+class FiveQiTableRowsTest : public TestCase
+{
+  public:
+    FiveQiTableRowsTest()
+        : TestCase("TS 23.501 Table 5.7.4-1: 5QI 79 and 10 rows, 5QI 10 routable to a BWP")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        NS_TEST_ASSERT_MSG_EQ(NrQosFlow(NrQosFlow::NGBR_V2X).GetPacketDelayBudgetMs(),
+                              50,
+                              "5QI 79 PDB");
+        NrQosFlow sat(NrQosFlow::NGBR_SATELLITE);
+        NS_TEST_ASSERT_MSG_EQ(static_cast<uint32_t>(NrQosFlow::NGBR_SATELLITE), 10u, "5QI 10");
+        NS_TEST_ASSERT_MSG_EQ(+sat.GetResourceType(), 0, "5QI 10 is non-GBR");
+        NS_TEST_ASSERT_MSG_EQ(+sat.GetPriority(), 90, "5QI 10 priority");
+        NS_TEST_ASSERT_MSG_EQ(sat.GetPacketDelayBudgetMs(), 1100, "5QI 10 PDB");
+        NS_TEST_ASSERT_MSG_EQ_TOL(sat.GetPacketErrorLossRate(), 1.0e-6, 1.0e-12, "5QI 10 PER");
+        // A 5QI without a routing entry makes BwpManagerAlgorithmStatic throw at bearer setup.
+        Ptr<BwpManagerAlgorithmStatic> algo = CreateObject<BwpManagerAlgorithmStatic>();
+        algo->SetAttribute("NGBR_SATELLITE", UintegerValue(1));
+        NS_TEST_ASSERT_MSG_EQ(+algo->GetBwpForQosFlow(NrQosFlow::NGBR_SATELLITE), 1, "5QI 10 routed");
+    }
+};
+
 class NtnRealStackDepthTestSuite : public TestSuite
 {
   public:
@@ -795,6 +847,7 @@ class NtnRealStackDepthTestSuite : public TestSuite
         : TestSuite("ntn-real-stack-depth", Type::UNIT)
     {
         AddTestCase(new FddBandEdgesTest, TestCase::Duration::QUICK);
+        AddTestCase(new FiveQiTableRowsTest, TestCase::Duration::QUICK);
         AddTestCase(new FrequencyReuseThreeCellsTest, TestCase::Duration::QUICK);
         AddTestCase(new ShannonBoundUnderOverloadTest, TestCase::Duration::QUICK);
         AddTestCase(new OverloadLossRfc7680Test, TestCase::Duration::QUICK);

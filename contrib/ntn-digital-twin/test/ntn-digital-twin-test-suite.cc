@@ -357,6 +357,18 @@ class TwinTleLoaderTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(v.size(), 1u, "only the well-formed triple loads");
         NS_TEST_ASSERT_MSG_EQ(v[0].name, "OK", "and keeps its name");
         NS_TEST_ASSERT_MSG_EQ(LoadTleDump("/nonexistent.tle").size(), 0u, "missing file: none");
+
+        // A two-line file with a blank line and CR line ends in between: the
+        // strict three-line reader returned nothing here (and shifted every
+        // later group after one stray line).
+        const std::string g1b = fx[1].line1;
+        const std::string g2b = fx[1].line2;
+        const std::string twoLine =
+            good1 + "\r\n" + good2 + "\r\n" + "\n" + g1b + "\n" + g2b + "\n";
+        const auto w = LoadTleDump(WriteTemp(CreateTempDirFilename("two.tle"), twoLine));
+        NS_TEST_ASSERT_MSG_EQ(w.size(), 2u, "two-line sets with a blank line between load");
+        NS_TEST_ASSERT_MSG_EQ(w[1].line2, g2b, "second set is not shifted");
+        NS_TEST_ASSERT_MSG_EQ(w[0].name, "", "a two-line set has no name");
     }
 };
 

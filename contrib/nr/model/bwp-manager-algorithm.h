@@ -332,6 +332,24 @@ class NR_EXPORT BwpManagerAlgorithmStatic : public BwpManagerAlgorithm
     }
 
     /**
+     * @brief Set BWP index of the 5QI in the function name (5QI 10, satellite access)
+     * @param bwpIndex Bwp Index to be assigned to the selected 5QI
+     */
+    void SetSatelliteBwp(uint8_t bwpIndex)
+    {
+        m_fiveQiToBwpMap[NrQosFlow::NGBR_SATELLITE] = bwpIndex;
+    }
+
+    /**
+     * @brief Get the BWP index of the 5QI in the function name (5QI 10, satellite access)
+     * @return the BWP index of the selected 5QI
+     */
+    uint8_t GetSatelliteBwp() const
+    {
+        return m_fiveQiToBwpMap.at(NrQosFlow::NGBR_SATELLITE);
+    }
+
+    /**
      * @brief Set BWP index of the 5QI in the function name
      * @param bwpIndex Bwp Index to be assigned to the selected 5QI
      */

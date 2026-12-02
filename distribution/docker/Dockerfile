@@ -6,7 +6,8 @@
 # Run:    docker run --rm -it -p 8090:8090 -p 3000:3000 uzairdocker69/ns3-ntn-toolkit:latest
 #
 # Maintainer: Muhammad Uzair, Independent Researcher
-# License:    GPL-2.0-only
+# License:    GPL-2.0-only for the toolkit and ns-3; the image also carries SNS3 (GPL-3.0 LICENSE file),
+#             see the license label in the runtime stage
 
 # ns-3.49 needs CMake >= 3.25 (Ubuntu 22.04 ships 3.22) and Python >= 3.10.
 ARG UBUNTU_VERSION=24.04
@@ -101,12 +102,16 @@ FROM ubuntu:${UBUNTU_VERSION} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 
 LABEL org.opencontainers.image.title="ns3-ntn-toolkit"
-LABEL org.opencontainers.image.description="Open-source ns-3.49 distribution for 6G non-terrestrial network research: 15 integrated modules + vendored 5G-LENA nr v5.2 (dual mmwave/FR1 radio backend), covering SGP4 LEO constellations, 3GPP NR-NTN (FR1 15/30 kHz + TR 38.811 channel/beam), O-RAN + FlexRIC, measured in-band QoS-flow KPIs, multi-tier RIC, sub-THz physics, NVIDIA Sionna, SAGIN, V2X, slicing, AI/ML, digital twin."
-LABEL org.opencontainers.image.url="https://ns3-ntn-toolkit.dev/"
+LABEL org.opencontainers.image.description="Open-source ns-3.49 distribution for 6G non-terrestrial network research: 14 integrated modules + vendored 5G-LENA nr v5.2 (dual mmwave/FR1 radio backend), covering SGP4 LEO constellations, 3GPP NR-NTN (FR1 15/30 kHz + TR 38.811 channel/beam), O-RAN + FlexRIC, measured in-band QoS-flow KPIs, multi-tier RIC, sub-THz physics, NVIDIA Sionna, SAGIN, V2X, slicing, AI/ML, digital twin."
+LABEL org.opencontainers.image.url="https://muhammaduazir69.github.io/ns3-ntn-toolkit/"
 LABEL org.opencontainers.image.source="https://github.com/Muhammaduazir69/ns3-ntn-toolkit"
-LABEL org.opencontainers.image.documentation="https://ns3-ntn-toolkit.dev/"
+LABEL org.opencontainers.image.documentation="https://muhammaduazir69.github.io/ns3-ntn-toolkit/"
 LABEL org.opencontainers.image.authors="Muhammad Uzair <muhammaduzairr69@gmail.com>"
-LABEL org.opencontainers.image.licenses="GPL-2.0-only"
+# License label: the toolkit's own code and ns-3 are GPL-2.0-only. The image also carries the
+# SNS3 satellite module (contrib/satellite), whose LICENSE file is GPL-3.0 while most of its
+# source headers state GPL version 2. The SPDX expression therefore names both licenses;
+# it describes what is in the image and is not a relicensing of either part.
+LABEL org.opencontainers.image.licenses="GPL-2.0-only AND GPL-3.0-only"
 LABEL org.opencontainers.image.version="ns3.49-lena5.2"
 
 # Runtime deps: note this is intentionally NOT a slim "runtime-only" set.

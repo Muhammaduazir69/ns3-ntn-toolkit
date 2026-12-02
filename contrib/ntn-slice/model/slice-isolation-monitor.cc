@@ -136,7 +136,13 @@ SliceIsolationMonitor::EvaluateSlice(const PerSlice& ps) const
     ev.latencyVerdictWithheld = (ev.windowSamples < kMinPercentileSamples);
     ev.latencyBreach = !ev.latencyVerdictWithheld &&
                        ev.observedLatencyP99Ms > ev.latencyBudgetMs;
-    ev.reliabilityBreach = (1.0 - ev.observedLossRate) < ev.reliabilityTarget;
+    // The reliability verdict needs samples too. It used to be given on any count: a slice
+    // with 50 deliveries "met" 0.99999 and a slice with no packet at all never breached.
+    ev.reliabilityVerdictWithheld =
+        seen < kMinPercentileSamples ||
+        (ps.totalLost == 0 && static_cast<double>(seen) * (1.0 - ev.reliabilityTarget) < 1.0);
+    ev.reliabilityBreach = !ev.reliabilityVerdictWithheld &&
+                           (1.0 - ev.observedLossRate) < ev.reliabilityTarget;
     return ev;
 }
 

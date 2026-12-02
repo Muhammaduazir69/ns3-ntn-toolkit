@@ -80,6 +80,7 @@ set(test_sources
     test/ntn-http-satellite-test.cc
     test/ntn-tdl-spectrum-test.cc
     test/ntn-spectrum-seam-test.cc
+    test/ntn-real-stack-ul-ta-test.cc
 )
 
 build_lib(

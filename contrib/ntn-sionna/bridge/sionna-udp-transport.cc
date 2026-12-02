@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <netinet/in.h>
@@ -117,32 +118,17 @@ SionnaUdpTransport::EnsureSocket() const
     return true;
 }
 
-SionnaTransport::Response
-SionnaUdpTransport::Query(const Request& req) const
+std::string
+SionnaUdpTransport::BuildRequestJson(const Request& req, uint64_t wireId)
 {
-    Response rsp{std::numeric_limits<double>::infinity(), 0, 0.0, false};
-    if (!EnsureSocket())
-    {
-        ++m_failures;
-        return rsp;
-    }
-
-    struct sockaddr_in dst{};
-    dst.sin_family = AF_INET;
-    dst.sin_port = htons(m_port);
-    if (::inet_pton(AF_INET, m_host.c_str(), &dst.sin_addr) != 1)
-    {
-        NS_LOG_WARN("inet_pton failed for host=" << m_host);
-        ++m_failures;
-        return rsp;
-    }
-
     std::ostringstream req_os;
-    req_os.precision(6);
+    // 12 significant digits. With 6, an ECEF coordinate (6.4e6 m) was rounded
+    // to 10 m and a frequency such as 28.05e9 Hz to 28.1e9.
+    req_os.precision(12);
     req_os << "{\"tx\":[" << req.tx_x << "," << req.tx_y << "," << req.tx_z
            << "],\"rx\":[" << req.rx_x << "," << req.rx_y << "," << req.rx_z
            << "],\"freq_hz\":" << req.freq_hz
-           << ",\"id\":" << req.request_id
+           << ",\"id\":" << wireId
            // SIONNA-01: emit los_only explicitly. Omitting it let the server's
            // own default (true) silently disable every propagation mechanism.
            << ",\"los_only\":" << (req.los_only ? "true" : "false");
@@ -177,7 +163,58 @@ SionnaUdpTransport::Query(const Request& req) const
                << "}";
     }
     req_os << "}";
-    const std::string reqStr = req_os.str();
+    return req_os.str();
+}
+
+namespace
+{
+
+/// True when the JSON text carries "key": true (key includes its quotes).
+bool
+JsonFlagIsTrue(const char* json, const char* key)
+{
+    const char* k = std::strstr(json, key);
+    if (!k)
+    {
+        return false;
+    }
+    const char* c = std::strchr(k, ':');
+    if (!c)
+    {
+        return false;
+    }
+    ++c;
+    while (*c == ' ' || *c == '\t')
+    {
+        ++c;
+    }
+    return std::strncmp(c, "true", 4) == 0;
+}
+
+} // namespace
+
+SionnaTransport::Response
+SionnaUdpTransport::Query(const Request& req) const
+{
+    Response rsp{std::numeric_limits<double>::infinity(), 0, 0.0, false};
+    if (!EnsureSocket())
+    {
+        ++m_failures;
+        return rsp;
+    }
+
+    struct sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(m_port);
+    if (::inet_pton(AF_INET, m_host.c_str(), &dst.sin_addr) != 1)
+    {
+        NS_LOG_WARN("inet_pton failed for host=" << m_host);
+        ++m_failures;
+        return rsp;
+    }
+
+    const uint64_t wireId = ++m_wireSeq;
+    const std::string reqStr = BuildRequestJson(req, wireId);
     if (reqStr.size() >= 2048)
     {
         NS_LOG_WARN("request too large (" << reqStr.size() << " B)");
@@ -198,8 +235,40 @@ SionnaUdpTransport::Query(const Request& req) const
     }
     ++m_queriesSent;
 
+    // Wait for the reply to THIS request. A reply to an earlier query that
+    // timed out (the first query on a cold server takes seconds) is still in
+    // the socket buffer; taking the first datagram returned it for the wrong
+    // tx/rx pair, and every later query was then answered one step late.
     char rspBuf[2048];
-    ssize_t got = ::recv(m_sock, rspBuf, sizeof(rspBuf) - 1, 0);
+    ssize_t got = 0;
+    const auto deadline = t0 + std::chrono::milliseconds(m_timeoutMs);
+    while (true)
+    {
+        got = ::recv(m_sock, rspBuf, sizeof(rspBuf) - 1, 0);
+        if (got <= 0)
+        {
+            break;
+        }
+        rspBuf[got] = '\0';
+        const char* idKey = std::strstr(rspBuf, "\"id\"");
+        const char* idColon = idKey ? std::strchr(idKey, ':') : nullptr;
+        if (!idColon)
+        {
+            break; // a server that does not echo ids: nothing to match on
+        }
+        const long long rid = std::atoll(idColon + 1);
+        if (rid == static_cast<long long>(wireId) ||
+            (rid < 0 && std::strstr(rspBuf, "\"error\"")))
+        {
+            break; // ours, or an error for a request the server could not parse
+        }
+        ++m_staleReplies;
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            got = 0;
+            break;
+        }
+    }
     auto t1 = std::chrono::steady_clock::now();
     m_lastRttMs.store(std::chrono::duration<double, std::milli>(t1 - t0).count());
 
@@ -208,7 +277,14 @@ SionnaUdpTransport::Query(const Request& req) const
         ++m_timeouts;
         return rsp;
     }
-    rspBuf[got] = '\0';
+
+    rsp.ris_applied = JsonFlagIsTrue(rspBuf, "\"ris_applied\"");
+    if (std::strstr(rspBuf, "\"error\""))
+    {
+        NS_LOG_WARN("server refused the query: " << rspBuf);
+        ++m_failures;
+        return rsp;
+    }
 
     // Cheap targeted JSON scan — server response is tightly schema'd.
     const char* k = std::strstr(rspBuf, "\"path_loss_db\"");
@@ -225,6 +301,21 @@ SionnaUdpTransport::Query(const Request& req) const
     }
     rsp.path_loss_db = std::atof(colon + 1);
     rsp.ok = std::isfinite(rsp.path_loss_db);
+    // The server found no path and substituted closed-form free space. That is
+    // not a ray-traced answer (for a blocked line of sight it is the opposite
+    // of the truth), so it is a failed query for the caller.
+    rsp.fspl_fallback = JsonFlagIsTrue(rspBuf, "\"fspl_fallback\"");
+    // A RIS the server did not confirm was not in the traced scene.
+    const bool risMissing = req.ris.has_value() && !rsp.ris_applied;
+    if (rsp.fspl_fallback || risMissing)
+    {
+        NS_LOG_WARN((rsp.fspl_fallback ? "server answered free space (no traced path)"
+                                       : "server did not apply the requested RIS"));
+        rsp.path_loss_db = std::numeric_limits<double>::infinity();
+        rsp.ok = false;
+        ++m_failures;
+        return rsp;
+    }
 
     // Optional n_paths / compute_ms / tx_ports / rx_ports fields.
     // Best-effort parse; missing fields are OK.

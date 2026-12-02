@@ -141,6 +141,9 @@ class ThzNtnIslChannel : public Object
      * Gets velocity vectors from MobilityModel, projects relative velocity
      * along the line-of-sight direction.
      *
+     * Sign convention: positive when the satellites are closing (received
+     * frequency above the carrier), negative when they separate.
+     *
      * \param satA mobility model of satellite A
      * \param satB mobility model of satellite B
      * \return Doppler shift in Hz

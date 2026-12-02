@@ -245,7 +245,7 @@ SionnaCachingTransport::Query(const Request& req) const
     // base (m_queriesSent, m_timeouts, m_failures, m_lastRttMs) update from
     // the inner transport, so we mirror queriesSent here to stay consistent
     // with the base contract.
-    Response r;
+    Response r{}; // failed (+inf, ok == false) unless the inner transport answers
     if (m_inner)
     {
         r = m_inner->Query(req);

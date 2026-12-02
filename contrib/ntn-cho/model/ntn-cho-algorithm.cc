@@ -95,6 +95,11 @@ NtnChoAlgorithm::DoDispose()
 {
     NS_LOG_FUNCTION(this);
     StopMonitoring();
+    // The T304 lambda captures this; it must not outlive the object.
+    if (m_t304Event.IsPending())
+    {
+        Simulator::Cancel(m_t304Event);
+    }
     m_tteEstimator = nullptr;
     m_orbitPredictor = nullptr;
     m_candidates.clear();
@@ -199,6 +204,7 @@ NtnChoAlgorithm::UpdateMeasurement(uint16_t cellId, double sinr_dB, double gain_
         }
         cand.lastL1Sample = now;
         ++m_l1Samples;
+        ++cand.l1SampleSeq; // one more L1 report for the consecutive-report count
         {
         const uint8_t k = std::max<uint8_t>(1, m_config.ltmL1FilterK);
         if (cand.l1Filtered_dB <= -99.0)
@@ -248,7 +254,8 @@ bool
 NtnChoAlgorithm::TriggerNeedsOrbitPredictor(TriggerType t)
 {
     // CHO-5: triggers whose condition dereferences the orbit predictor, via
-    // DistanceToMovingReference (the D-events' moving reference point).
+    // DistanceToMovingReference (D2) or the D1 beam-center fallback. D1 on
+    // fixed reference locations does not; EvaluateConditions() exempts it.
     switch (t)
     {
     case TRIGGER_LOCATION_D1:
@@ -696,8 +703,17 @@ NtnChoAlgorithm::EvaluateLtmConditional(CandidateInfo& cand)
     // exceed the serving L1 quality + hysteresis for N consecutive reports
     // (LTM speed), AND the candidate must pass the ephemeris TTE stability
     // filter (CHO reliability) when an estimator is wired.
-    const bool above = cand.l1Filtered_dB >= m_servingSinr_dB + m_config.ltmHysteresis_dB;
-    cand.l1AboveCount = above ? std::min<uint8_t>(cand.l1AboveCount + 1, 250) : 0;
+    //
+    // The count advances once per L1 REPORT, i.e. once per advance of the L1
+    // filter in UpdateMeasurement, not once per call of this function. Counting
+    // calls let a 100 ms evaluation period satisfy "2 consecutive reports" on a
+    // single 1 s report.
+    if (cand.l1SampleSeq != cand.l1CountedSeq)
+    {
+        cand.l1CountedSeq = cand.l1SampleSeq;
+        const bool above = cand.l1Filtered_dB >= m_servingSinr_dB + m_config.ltmHysteresis_dB;
+        cand.l1AboveCount = above ? std::min<uint8_t>(cand.l1AboveCount + 1, 250) : 0;
+    }
 
     bool tteOk = true;
     if (m_tteEstimator)
@@ -708,10 +724,15 @@ NtnChoAlgorithm::EvaluateLtmConditional(CandidateInfo& cand)
                                                     cand.beamId,
                                                     m_config.gainThreshold_dB);
         cand.tte = tteResult.tte;
-        // Apply the CHO-reliability TTE filter only when the estimator could
-        // actually produce an estimate (ephemeris registered for this satId);
-        // a zero TTE means "unknown", which must not veto the L1 trigger.
-        tteOk = (cand.tte == Seconds(0)) || (cand.tte >= m_config.tteMinimum);
+        // Apply the CHO-reliability TTE filter only when an estimate exists,
+        // i.e. the predictor knows this satellite. ComputeTte returns zero both
+        // for an unknown satellite and for a terminal already outside the gain
+        // contour; only the first is "unknown". A known satellite whose beam
+        // does not cover the terminal has no time left and must not pass.
+        GeoCoordinate satPos;
+        const bool satKnown =
+            m_orbitPredictor && m_orbitPredictor->ResolveSatPosition(cand.satId, satPos);
+        tteOk = !satKnown || (cand.tte >= m_config.tteMinimum);
     }
     cand.admitted = (cand.l1AboveCount >= m_config.ltmConsecutiveReports) && tteOk &&
                     (cand.sinr_dB >= m_config.qualityThreshold_dB);
@@ -782,6 +803,12 @@ NtnChoAlgorithm::StartMonitoring(GeoCoordinate uePosition, Vector ueVelocity)
 
     if (m_state == CHO_PREPARED || m_state == CHO_CONDITION_MONITORING)
     {
+        // A second call restarts the loop instead of adding a second chain.
+        if (m_monitorEvent.IsPending())
+        {
+            Simulator::Cancel(m_monitorEvent);
+        }
+        m_monitoringActive = true;
         TransitionState(CHO_CONDITION_MONITORING);
         DoEvaluateConditions();
     }
@@ -798,6 +825,7 @@ void
 NtnChoAlgorithm::StopMonitoring()
 {
     NS_LOG_FUNCTION(this);
+    m_monitoringActive = false;
     if (m_monitorEvent.IsPending())
     {
         Simulator::Cancel(m_monitorEvent);
@@ -809,15 +837,46 @@ NtnChoAlgorithm::DoEvaluateConditions()
 {
     if (m_state != CHO_CONDITION_MONITORING)
     {
+        // A handover is executing; ReturnToRest() resumes the loop.
         return;
     }
 
     EvaluateConditions();
 
-    // Schedule next evaluation
-    m_monitorEvent = Simulator::Schedule(m_config.conditionMonitorPeriod,
-                                         &NtnChoAlgorithm::DoEvaluateConditions,
-                                         this);
+    // Schedule the next evaluation, unless a callback fired from the
+    // evaluation above stopped the loop or already rescheduled it (a handover
+    // executed and completed inside it).
+    if (m_monitoringActive && m_state == CHO_CONDITION_MONITORING && !m_monitorEvent.IsPending())
+    {
+        m_monitorEvent = Simulator::Schedule(m_config.conditionMonitorPeriod,
+                                             &NtnChoAlgorithm::DoEvaluateConditions,
+                                             this);
+    }
+}
+
+void
+NtnChoAlgorithm::ReturnToRest()
+{
+    // The monitoring loop used to end at the first handover: completion and
+    // T304 expiry both went to CHO_IDLE with the candidates still armed, and
+    // nothing could leave CHO_IDLE again except adding a new candidate.
+    if (m_candidates.empty())
+    {
+        TransitionState(CHO_IDLE);
+        return;
+    }
+    if (!m_monitoringActive)
+    {
+        TransitionState(CHO_PREPARED);
+        return;
+    }
+    TransitionState(CHO_CONDITION_MONITORING);
+    if (!m_monitorEvent.IsPending())
+    {
+        m_monitorEvent = Simulator::Schedule(m_config.conditionMonitorPeriod,
+                                             &NtnChoAlgorithm::DoEvaluateConditions,
+                                             this);
+    }
 }
 
 void
@@ -837,7 +896,11 @@ NtnChoAlgorithm::EvaluateConditions()
     if (!m_predicateCheckDone)
     {
         m_predicateCheckDone = true;
-        NS_ABORT_MSG_IF(TriggerNeedsOrbitPredictor(m_config.triggerType) && !m_orbitPredictor,
+        // D1 measured against fixed reference locations reads no ephemeris.
+        const bool d1OnFixedReferences = (m_config.triggerType == TRIGGER_LOCATION_D1 &&
+                                          m_config.d1UseFixedReferenceLocations);
+        NS_ABORT_MSG_IF(TriggerNeedsOrbitPredictor(m_config.triggerType) &&
+                            !d1OnFixedReferences && !m_orbitPredictor,
                         "CHO trigger " << static_cast<uint32_t>(m_config.triggerType)
                                        << " evaluates a moving reference point and needs an "
                                           "orbit predictor, which was not supplied. Call "
@@ -1434,6 +1497,16 @@ NtnChoAlgorithm::ExecuteHandover(uint16_t targetCellId)
         m_handoverOutcomeTrace(targetCellId, false, "InvalidTarget");
         return;
     }
+    if (m_state == CHO_EXECUTING)
+    {
+        // One reconfiguration-with-sync at a time (TS 38.331 5.3.5.8.3). A
+        // second request used to overwrite m_t304Event without cancelling it,
+        // so the first timer later expired and counted a failure for a
+        // handover that had been superseded.
+        NS_LOG_WARN("ExecuteHandover(" << targetCellId << ") ignored: handover to cell "
+                                       << m_pendingTargetCell << " is still executing");
+        return;
+    }
 
     // N3: remember the cell left through the safety net
     if (m_lastSelectViaNet)
@@ -1462,8 +1535,10 @@ NtnChoAlgorithm::ExecuteHandover(uint16_t targetCellId)
     // Base execution latency: Rel-19 LTM = MAC-CE cell switch (tens of ms);
     // classic CHO = RRC reconfiguration execution.
     const bool isLtm = (m_config.triggerType == TRIGGER_LTM_CONDITIONAL);
+    // Time::ToDouble keeps the sub-millisecond part; GetMilliSeconds() is an
+    // integer and truncated it.
     double interruptionMs = (isLtm ? m_config.ltmSwitchDelay : m_config.choExecutionDelay)
-                                .GetMilliSeconds();
+                                .ToDouble(Time::MS);
     // RACH-less (RCHO): with UE GNSS + satellite ephemeris (SIB19) the target
     // TA is pre-compensated (TS 38.821 §6.3.3), so the RACH is skipped;
     // otherwise the NTN RACH (incl. slant RTT) is paid.
@@ -1516,15 +1591,15 @@ NtnChoAlgorithm::ExecuteHandover(uint16_t targetCellId)
             const double propMs =
                 static_cast<double>(m_config.rachOneWayTraversals) * oneWayMs;
             const double rachMs = propMs +
-                                  m_config.rachResponseWindow.GetMilliSeconds() +
-                                  m_config.rachProcessingDelay.GetMilliSeconds();
+                                  m_config.rachResponseWindow.ToDouble(Time::MS) +
+                                  m_config.rachProcessingDelay.ToDouble(Time::MS);
             interruptionMs += rachMs;
             m_mechStats.lastRachTraversals = m_config.rachOneWayTraversals;
             m_mechStats.lastRachPropagationMs = propMs;
         }
         else
         {
-            interruptionMs += m_config.rachDuration.GetMilliSeconds();
+            interruptionMs += m_config.rachDuration.ToDouble(Time::MS);
             m_mechStats.lastRachTraversals = 0;
             m_mechStats.lastRachPropagationMs = 0.0;
         }
@@ -1568,7 +1643,9 @@ NtnChoAlgorithm::ExecuteHandover(uint16_t targetCellId)
         m_handoverOutcomeTrace(targetCellId, false, "T304Expired");
         // Failure: the UE did NOT arrive at the target; keep the serving cell as
         // it was and go back to monitoring so a later attempt can be prepared.
-        TransitionState(CHO_IDLE);
+        m_pendingTargetCell = INVALID_CELL_ID;
+        m_pendingPingPong = false;
+        ReturnToRest();
     });
 
     m_lastSourceCell = sourceCell;
@@ -1608,11 +1685,17 @@ NtnChoAlgorithm::NotifyHandoverComplete(uint16_t cellId, bool success)
     {
         Simulator::Cancel(m_t304Event);
     }
+    // The ping-pong flag belongs to the handover ExecuteHandover() requested.
+    // A completion for another cell (the radio moved by itself) must not
+    // inherit it from an earlier request.
+    const bool pingPong = (cellId == m_pendingTargetCell) && m_pendingPingPong;
+    m_pendingTargetCell = INVALID_CELL_ID;
+    m_pendingPingPong = false;
     if (!success)
     {
         ++m_mechStats.handoverFailures;
         m_handoverOutcomeTrace(cellId, false, "HandoverFailure");
-        TransitionState(CHO_IDLE);
+        ReturnToRest();
         return;
     }
 
@@ -1623,7 +1706,7 @@ NtnChoAlgorithm::NotifyHandoverComplete(uint16_t cellId, bool success)
     const bool havePreviousServingState = m_haveServingState;
 
     m_servingCellId = cellId;
-    m_handoverOutcomeTrace(cellId, true, m_pendingPingPong ? "PingPong" : "Success");
+    m_handoverOutcomeTrace(cellId, true, pingPong ? "PingPong" : "Success");
     TransitionState(CHO_COMPLETED);
 
     // ---- GAP H3 FIX: re-arm instead of going permanently silent -----------
@@ -1672,9 +1755,10 @@ NtnChoAlgorithm::NotifyHandoverComplete(uint16_t cellId, bool success)
         back.tte = Seconds(0);
         back.a3MetSince = Seconds(-1.0);
         back.a4MetSince = Seconds(-1.0);
+        back.l1AboveCount = 0;
         m_candidates[previousServing] = back;
     }
-    TransitionState(CHO_IDLE);
+    ReturnToRest();
 }
 
 void
@@ -1736,6 +1820,40 @@ NtnChoAlgorithm::SetCandidateAdmittedCallback(CandidateAdmittedCallback cb)
 bool
 NtnChoAlgorithm::CheckD1Condition(const CandidateInfo& cand) const
 {
+    // TS 38.331 5.5.4.15: condEventD1 measures the UE against two FIXED
+    // reference locations, referenceLocation1 (Ml1, serving leg) and
+    // referenceLocation2 (Ml2, candidate leg). Moving references are D2.
+    if (m_config.d1UseFixedReferenceLocations)
+    {
+        const Vector ue = m_uePosition.ToVector();
+        const auto distanceTo = [&ue](const Vector& ref) {
+            const double ex = ue.x - ref.x;
+            const double ey = ue.y - ref.y;
+            const double ez = ue.z - ref.z;
+            return std::sqrt(ex * ex + ey * ey + ez * ez);
+        };
+        const CondEventD1Ie fixedIe = GetCondEventD1Ie();
+        if (!fixedIe.CandidateLegMet(distanceTo(m_config.d1ReferenceLocation2)))
+        {
+            return false;
+        }
+        if (m_config.d1ServingThreshold_m >= 0.0)
+        {
+            return fixedIe.ServingLegMet(distanceTo(m_config.d1ReferenceLocation1));
+        }
+        return true;
+    }
+
+    // Documented fallback (ChoConfig::d1UseFixedReferenceLocations = false):
+    // the live beam centers, which move with the satellite on an Earth-moving
+    // cell. Said once, because this is the D2 reference under D1 thresholds.
+    if (!m_d1FallbackWarned)
+    {
+        m_d1FallbackWarned = true;
+        NS_LOG_WARN("condEventD1 is running on the moving beam-center fallback, not on fixed "
+                    "reference locations. Set ChoConfig::d1UseFixedReferenceLocations and "
+                    "d1ReferenceLocation1/2 for the TS 38.331 5.5.4.15 condition.");
+    }
     if (!m_orbitPredictor)
     {
         return false;

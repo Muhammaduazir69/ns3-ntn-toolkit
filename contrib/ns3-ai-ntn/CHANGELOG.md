@@ -12,7 +12,7 @@
   mock runtimes (`AiranMockRuntime`); test suite
   `oran-ntn-airan-inference` (9 cases).
 
-## [1.0.0] — 2026-04-23
+## [1.0.0] - 2026-04-23
 
 Fork of upstream `ns3-ai` with the following additions:
 

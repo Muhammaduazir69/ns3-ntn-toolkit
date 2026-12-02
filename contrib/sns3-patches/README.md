@@ -12,9 +12,10 @@ contrib/sns3-patches/fetch-sns3.sh --no-data  # code only, enough to build
 
 | Item | Value |
 |---|---|
-| Base | sns3-satellite `165b49152a25195d3ee04d77699a7bc184fb9ddf` (21 Jul 2025) |
+| Base | sns3-satellite tag `3.48`, commit `2c0c6d4d7fd1628eda1b923a7e135749513769fa` (8 Jul 2026) |
 | Data | sns3-data at the commit the base pins as its `data` submodule (`4200675f`) |
 | Patch | `01-sns3-ntn-toolkit.patch`, 65 files |
+| ns-3 | validated with this ns-3.49 tree; upstream tagged the base for ns-3.48 |
 
 ## What the patch changes
 
@@ -31,6 +32,21 @@ contrib/sns3-patches/fetch-sns3.sh --no-data  # code only, enough to build
 
 ## Verification
 
-`fetch-sns3.sh --no-data` followed by `diff -rq --exclude=data` against the tree the toolkit is built and
-tested with: 0 mismatches (17 Nov 2026). The data files match sns3-data at the pinned commit (same file
-set; upstream stores some text files with CRLF line endings).
+The base commit plus `01-sns3-ntn-toolkit.patch`, compared with `diff -rq --exclude=data` against the
+`contrib/satellite` tree the ns-3.49 toolkit is built and tested with: 0 mismatches (29 Nov 2026). The
+data files are sns3-data at the pinned commit.
+
+The repository's `.gitignore` has a `*.patch` rule, so the patch file is tracked with `git add -f`. If
+`fetch-sns3.sh` reports that no patch file was found, the checkout is missing it; do not build against
+the unpatched base.
+
+## License
+
+SNS3 is distributed by its authors with a GPL-3.0 `LICENSE` file, while most of its source file headers
+state GPL version 2. The toolkit's own code is GPL-2.0-only. The patch in this directory modifies SNS3
+files and follows the SNS3 terms.
+
+## One instruction for every module
+
+Every module `INSTALL.md` and the top-level `INSTALL.md` (section 2.4) give this script as the way to
+obtain SNS3. Do not clone upstream `sns3-satellite` HEAD in its place.

@@ -52,8 +52,13 @@ def main() -> int:
             data, peer = sock.recvfrom(65536)
         except OSError:
             return 0
+        req_id = -1
         try:
             req = json.loads(data.decode("utf-8"))
+            req_id = req.get("id", 0)
+            if req.get("ris") is not None:
+                # The stub has no RIS model. Say so, as the real server does.
+                raise ValueError("ris_unsupported: the stub server has no RIS model")
             tx = req["tx"]
             rx = req["rx"]
             d = math.dist(tx, rx)
@@ -61,7 +66,9 @@ def main() -> int:
             rsp = {"id": req.get("id", 0), "path_loss_db": pl,
                    "n_paths": 1, "compute_ms": 0.05}
         except Exception as exc:  # malformed request etc.
-            rsp = {"id": -1, "error": str(exc)}
+            rsp = {"id": req_id, "error": str(exc)}
+            if "ris_unsupported" in str(exc):
+                rsp["ris_applied"] = False
         sock.sendto(json.dumps(rsp).encode("utf-8"), peer)
 
 

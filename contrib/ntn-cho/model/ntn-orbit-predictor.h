@@ -258,6 +258,9 @@ class NtnOrbitPredictor : public Object
 
     /**
      * \brief Predict the beam center ground track over a time window
+     *
+     * Each entry is the beam center at Now + offset, from the same two-body
+     * propagation GetBeamSnapshotAtTime() uses.
      * \param satId Satellite identifier
      * \param beamId Beam identifier
      * \param startOffset Start time offset from now
@@ -299,6 +302,15 @@ class NtnOrbitPredictor : public Object
 
     /**
      * \brief Compute elevation angle from UE to satellite
+     *
+     * Measured about the GEOCENTRIC normal at the UE (local up = position
+     * vector), as the snapshot elevation is, which is exact on the spherical
+     * frame GeoCoordinate uses. The elevation-indexed scan loss
+     * (SetSteeredBeamElevationIndexed) uses ntngeo::GeodeticElevationDeg, the
+     * WGS-84 normal; the two differ by up to about 0.2 degrees at mid
+     * latitudes, so do not compare this value against an elevation mask
+     * applied through that path.
+     *
      * \param uePosition UE ground position
      * \param satId Satellite identifier
      * \return Elevation angle in degrees

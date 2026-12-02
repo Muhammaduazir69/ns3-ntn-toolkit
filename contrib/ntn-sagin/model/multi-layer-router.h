@@ -137,6 +137,10 @@ class MultiLayerRouter : public Object
     bool GetAllowLayerSkip() const { return m_allowLayerSkip; }
 
     /// Static utility: elevation angle (deg) of @c target from @c observer.
+    /// ECEF positions (|r| above half an Earth radius) use the WGS-84 normal;
+    /// local frames use atan2(dz, horizontal), which is exact only for a
+    /// topocentric ENU frame at the observer (NtnEnuProjectionMobilityModel);
+    /// a flat frame with z = altitude overstates distant satellites.
     static double ElevationDeg(const Vector& observer, const Vector& target);
 
     // -- Roadmap §4.4.10 — pluggable RL-friendly scorer --

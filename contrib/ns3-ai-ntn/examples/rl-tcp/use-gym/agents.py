@@ -54,7 +54,11 @@ class DQN(object):
 
     def choose_action(self, x):
         x = torch.Tensor(x)
-        if np.random.uniform() > 0.99 ** self.memory_counter:  # choose best
+        # Exploration decays from the step at which learning starts (a full
+        # replay memory). Decaying from step 0 ended exploration after about
+        # 460 steps, long before the first gradient step at 2000.
+        epsilon = 0.99 ** max(0, self.memory_counter - self.memory_capacity)
+        if np.random.uniform() > epsilon:  # choose best
             action = self.eval_net.forward(x)
             action = torch.argmax(action, 0).numpy()
         else:  # explore
@@ -164,6 +168,8 @@ class TcpDeepQAgent:
         else:
             if cWnd > 0:
                 self.new_cWnd = cWnd + int(max(1, (segmentSize * segmentSize) / cWnd))
+            else:
+                self.new_cWnd = segmentSize
         if self.a < 3:
             self.new_ssThresh = 2 * segmentSize
         else:
@@ -227,7 +233,8 @@ class TcpQAgent:
             self.update_times += 1
 
         # epsilon-greedy
-        if random.uniform(0, 1) < 0.1:
+        # NumPy generator: it is the one that --seed seeds
+        if np.random.uniform(0, 1) < self.epsilon:
             self.a[0] = np.random.choice(self.actions)
         else:
             self.a[0] = np.argmax(self.q_table[tuple(self.s_)])
@@ -238,6 +245,8 @@ class TcpQAgent:
         else:
             if cWnd > 0:
                 self.new_cWnd = cWnd + int(max(1, (segmentSize * segmentSize) / cWnd))
+            else:
+                self.new_cWnd = segmentSize
         if self.a[0] < 3:
             self.new_ssThresh = 2 * segmentSize
         else:

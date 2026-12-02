@@ -107,8 +107,10 @@ class ThzNtnBeamTracking : public Object
     /**
      * \brief Set the satellite MobilityModel for EKF state updates.
      *
-     * The EKF predict step uses the satellite's actual position and
-     * velocity to update the angular state prediction.
+     * The EKF predict step takes the angular RATES from the ephemeris (the
+     * change of the satellite-UE geometry since the previous predict step);
+     * the angles themselves stay the filter's estimate, so the measurement
+     * update still decides where the beam points.
      * \param satMobility satellite MobilityModel (e.g. SatSgp4MobilityModel)
      */
     void SetSatelliteMobility(Ptr<MobilityModel> satMobility);
@@ -243,6 +245,13 @@ class ThzNtnBeamTracking : public Object
 
     ThzBeamPredictionCallback m_mlCallback;
     bool                      m_hasMLCallback;
+
+    /// Ephemeris-aided prediction: the geometry angles at the previous
+    /// predict step, so the angular RATE comes from the ephemeris while the
+    /// angle itself stays the filter's estimate.
+    bool   m_hasPrevGeom{false};
+    double m_prevGeomElev{0.0};
+    double m_prevGeomAz{0.0};
 };
 
 } // namespace ns3

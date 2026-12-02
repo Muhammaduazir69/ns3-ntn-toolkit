@@ -266,12 +266,18 @@ UavPatrolMobilityModel::Tick()
     }
     else
     {
-        m_current.x += m_velocity.x * dt;
-        m_current.y += m_velocity.y * dt;
-        m_current.z += m_velocity.z * dt;
+        // Same arrival rule as the waypoint and search models: arrive when the
+        // goal is within one tick of flight. Moving first and snapping after
+        // could step past the goal and jump back (up to 2 v dt in one tick).
         Vector d(goal.x - m_current.x, goal.y - m_current.y, goal.z - m_current.z);
         double remaining = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        if (remaining < m_speedMps * dt)
+        if (remaining > m_speedMps * dt)
+        {
+            m_current.x += m_velocity.x * dt;
+            m_current.y += m_velocity.y * dt;
+            m_current.z += m_velocity.z * dt;
+        }
+        else
         {
             m_current = goal;
             m_paused = true;

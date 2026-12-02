@@ -28,6 +28,19 @@
  *   - The elevation and timing-advance triggers are TR 38.821 §6 STUDIED
  *     mechanisms, not standardized CondEvents.
  *
+ * Scope of the event conditions against TS 38.331 5.5.4 (what is NOT modeled):
+ *   - A3 has an offset (a3Offset_dB) and a time-to-trigger but no separate
+ *     hysteresis term, and the time-to-trigger restarts as soon as the
+ *     entering inequality stops holding (there is no leaving condition with
+ *     hysteresis).
+ *   - D1 and D2 are evaluated without timeToTrigger, and an admitted
+ *     candidate is dropped when the entering inequality stops holding, not on
+ *     the leaving condition.
+ *   - combineWithA4 times the A4 leg with a3TimeToTrigger; there is no
+ *     separate A4 time-to-trigger.
+ *   - The whole evaluation is a network-side decision model. No conditional
+ *     reconfiguration is signalled and no UE-side procedure evaluates it.
+ *
  * Reference: 3GPP TS 38.331 Section 5.3.5.8
  */
 
@@ -76,7 +89,9 @@ class NtnChoAlgorithm : public Object
     enum TriggerType
     {
         TRIGGER_EVENT_A3,          //!< Traditional RSRP offset trigger
-        TRIGGER_LOCATION_D1,       //!< 3GPP condEventD1: distance to beam center
+        TRIGGER_LOCATION_D1,       //!< 3GPP condEventD1: distance to the fixed reference
+                                   //!< locations (ChoConfig::d1UseFixedReferenceLocations),
+                                   //!< or to the live beam center when none are configured
         TRIGGER_TIME_BASED,        //!< Timer-based beam dwell trigger
         TRIGGER_TTE_AWARE,         //!< NOVEL: TTE + location + quality
         TRIGGER_THZ_BEAM_QUALITY,  //!< Handover when THz beam tracking error exceeds threshold
@@ -112,11 +127,14 @@ class NtnChoAlgorithm : public Object
          */
         TRIGGER_TRAJECTORY_PREDICTIVE,
         /**
-         * 3GPP Rel-17 NTN CondEventT1 (time-based CHO): the ephemeris
-         * schedules a handover window — when the SERVING cell's remaining
-         * time-of-service (TTE from the orbit predictor) drops inside
-         * t1WindowDuration, quality-passing candidates are admitted. The
-         * paper's "time-based" trigger class (Deng 2026 Sec. VI).
+         * 3GPP Rel-17 NTN CondEventT1 (time-based CHO). With a non-zero
+         * ChoConfig::t1ThresholdEpoch this is the standardized condition: the
+         * UE's UTC time lies inside [t1-Threshold, t1-Threshold + duration].
+         * With t1ThresholdEpoch left at zero it is a NON-STANDARD fallback:
+         * when the SERVING cell's remaining time-of-service (TTE from the
+         * orbit predictor) drops inside t1WindowDuration, quality-passing
+         * candidates are admitted. The paper's "time-based" trigger class
+         * (Deng 2026 Sec. VI).
          */
         TRIGGER_TIME_T1,
         /**
@@ -362,6 +380,32 @@ class NtnChoAlgorithm : public Object
          * d1Threshold_m), as before; set it to evaluate both legs.
          */
         double d1ServingThreshold_m = -1.0;
+        /**
+         * condEventD1 FIXED reference locations (TS 38.331 5.5.4.15,
+         * referenceLocation1 for the serving leg Ml1 and referenceLocation2
+         * for the candidate leg Ml2), as ECEF vectors in metres in the same
+         * frame as the UE position given to UpdateUeKinematics().
+         *
+         * Set d1UseFixedReferenceLocations = true to measure D1 against these
+         * two fixed points, which is what the standard specifies (D2 is the
+         * event with moving references). One pair is held per algorithm
+         * instance, so it applies to every candidate of that instance, as one
+         * condEventD1 configuration does; after a handover the scenario has to
+         * Configure() the pair for the new serving cell, as the network would
+         * with a new conditional reconfiguration.
+         *
+         * DOCUMENTED FALLBACK when left false (the default): D1 measures the
+         * distance to the candidate's (and, with d1ServingThreshold_m set, the
+         * serving cell's) LIVE beam center from the orbit predictor, which
+         * moves with the satellite for an Earth-moving cell. That is the
+         * behavior every earlier result was produced with, but it is the D2
+         * reference under D1 thresholds, not condEventD1. The algorithm logs a
+         * warning once when it takes this fallback, and
+         * IsD1ReferenceFixed() reports which reference is in use.
+         */
+        bool d1UseFixedReferenceLocations = false;
+        Vector d1ReferenceLocation1; //!< referenceLocation1 (serving leg), ECEF m
+        Vector d1ReferenceLocation2; //!< referenceLocation2 (candidate leg), ECEF m
         double elevationMinDeg = 10.0;         //!< serving-elevation handover floor
         double elevationHystDeg = 2.0;         //!< candidate must clear floor + hyst
         double orbitAltitudeKm = 550.0;        //!< shell altitude for elevation from slant
@@ -524,6 +568,8 @@ class NtnChoAlgorithm : public Object
         /// CHO-12: when the L1 filter last advanced for this candidate.
         Time lastL1Sample{};              //!< when the L1 filter last advanced
         uint8_t l1AboveCount = 0;         //!< consecutive L1 reports above thresh
+        uint32_t l1SampleSeq = 0;         //!< L1 filter advances seen so far
+        uint32_t l1CountedSeq = 0;        //!< last L1 advance folded into l1AboveCount
 
         // ---- Trajectory-predictive CHO state ----
         std::vector<std::pair<double, double>> sinrHistory; //!< (t_s, sinr_dB)
@@ -591,7 +637,8 @@ class NtnChoAlgorithm : public Object
      * \brief Update measurement for a candidate cell
      * \param cellId Cell identifier
      * \param sinr_dB Measured SINR
-     * \param gain_dB Measured beam gain
+     * \param gain_dB Measured beam gain. Stored in CandidateInfo::gain_dB for
+     *        tracing only: no trigger or selection rule reads it.
      */
     void UpdateMeasurement(uint16_t cellId, double sinr_dB, double gain_dB);
 
@@ -645,10 +692,17 @@ class NtnChoAlgorithm : public Object
     CondEventT1Ie GetCondEventT1Ie() const;
     /// Wave 6A: condEventD1-r17 distance fields as signalled (50 m / 10 m steps).
     CondEventD1Ie GetCondEventD1Ie() const;
+    /// True when D1 is measured against the fixed referenceLocation1/2 of the
+    /// configuration (TS 38.331 5.5.4.15); false when it runs the documented
+    /// moving-beam-center fallback (see ChoConfig::d1UseFixedReferenceLocations).
+    bool IsD1ReferenceFixed() const { return m_config.d1UseFixedReferenceLocations; }
 
     /// CHO-5: true when \p t cannot evaluate without an orbit predictor and a
     /// TTE estimator. Selecting such a trigger without calling
     /// NtnChoHelper::SetupConstellation() leaves it permanently unable to fire.
+    /// TRIGGER_LOCATION_D1 answers true here because its default reference is
+    /// the predictor's beam center; configured with fixed reference locations
+    /// it needs no predictor, which EvaluateConditions() accounts for.
     static bool TriggerNeedsOrbitPredictor(TriggerType t);
     /// CHO-5: true when \p t cannot evaluate without a time-to-exit estimator.
     /**
@@ -675,6 +729,14 @@ class NtnChoAlgorithm : public Object
 
     /**
      * \brief Start condition monitoring
+     *
+     * Evaluates once and then every ChoConfig::conditionMonitorPeriod. The
+     * loop pauses while a handover is executing and resumes when it completes
+     * or fails (T304), for as long as candidates remain, until
+     * StopMonitoring(), CancelHandover() or ClearCandidates(). Calling it
+     * again restarts the loop; it does not start a second one. The UE
+     * position is the one given here until UpdateUeKinematics() refreshes it.
+     *
      * \param uePosition Current UE position
      * \param ueVelocity UE velocity vector
      */
@@ -826,6 +888,11 @@ class NtnChoAlgorithm : public Object
 
     /**
      * \brief Execute handover to a target cell
+     *
+     * Ignored (with a warning) while a previous execution is still in flight
+     * (state CHO_EXECUTING, T304 running): TS 38.331 5.3.5.8.3 has one
+     * reconfiguration-with-sync at a time.
+     *
      * \param targetCellId Target cell identifier
      */
     void ExecuteHandover(uint16_t targetCellId);
@@ -931,7 +998,21 @@ class NtnChoAlgorithm : public Object
     void TransitionState(ChoState newState);
 
     /**
+     * \brief Leave CHO_EXECUTING / CHO_COMPLETED for the state the candidate
+     *        set calls for.
+     *
+     * No candidates: CHO_IDLE. Candidates and a monitoring loop that was
+     * started: CHO_CONDITION_MONITORING, with the periodic evaluation
+     * rescheduled. Candidates and no loop: CHO_PREPARED.
+     */
+    void ReturnToRest();
+
+    /**
      * \brief Check D1 condition for a candidate
+     *
+     * Against the fixed reference locations of the configuration when
+     * ChoConfig::d1UseFixedReferenceLocations is set, otherwise against the
+     * live beam centers (documented fallback).
      */
     bool CheckD1Condition(const CandidateInfo& cand) const;
 
@@ -982,6 +1063,8 @@ class NtnChoAlgorithm : public Object
     Ptr<NtnOrbitPredictor> m_orbitPredictor;           //!< Orbit prediction engine
 
     EventId m_monitorEvent;                            //!< Periodic monitor event
+    bool m_monitoringActive{false};                    //!< StartMonitoring() loop requested
+    mutable bool m_d1FallbackWarned{false};            //!< D1 moving-reference fallback warned
     EventId m_t304Event;                               //!< T304 timer event
     Time m_lastHoTime;                                 //!< Time of last handover (for ToS)
     uint16_t m_lastSourceCell;                         //!< Last source cell (for ping-pong)
@@ -1007,7 +1090,10 @@ class NtnChoAlgorithm : public Object
     double ForecastSinr(const std::vector<std::pair<double, double>>& history,
                         double horizonS) const;
 
-    /// Evaluate the Rel-19 conditional-LTM admission for one candidate.
+    /// Evaluate the Rel-19 conditional-LTM admission for one candidate. The
+    /// consecutive-report count advances once per L1 filter advance (see
+    /// UpdateMeasurement and ChoConfig::ltmL1MeasurementPeriod), not once per
+    /// call, so the evaluation cadence does not shorten the report count.
     void EvaluateLtmConditional(CandidateInfo& cand);
     /// Standardized NTN trigger classes (TIME_T1 / ELEVATION / TIMING_ADVANCE).
     void EvaluateStandardNtnTrigger(CandidateInfo& cand);

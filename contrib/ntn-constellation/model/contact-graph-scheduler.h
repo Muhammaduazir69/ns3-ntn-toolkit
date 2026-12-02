@@ -76,8 +76,11 @@ class ContactGraphScheduler : public Object
     /**
      * \brief CON-3: is the straight segment a-b clear of the atmospheric limb?
      *
-     * True when the segment's closest approach to geocentre clears the
-     * ellipsoid by at least \p minTangentAltM. Extracted from the contact loop
+     * True when the segment's closest approach to the geocenter clears a
+     * sphere of the WGS-84 equatorial radius (6378.137 km) by at least
+     * \p minTangentAltM. The sphere is used, not the ellipsoid, so the test is
+     * conservative by up to 21.4 km of tangent height over the poles; the
+     * IslMarginSkip bound is derived from the same sphere. Extracted from the contact loop
      * so the predicate can be exercised at a chosen tangent height directly:
      * inline in the loop it was only reachable through SGP4 ephemeris, which is
      * why a grazing acceptance went unnoticed.

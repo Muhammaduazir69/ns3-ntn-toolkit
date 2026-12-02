@@ -163,12 +163,18 @@ double
 P840CloudMassAbsorptionCoefficient(double f)
 {
     // P.840-9 eq. (13): K_L(f) = K_l(f, 273.75 K) times a fitted correction.
+    // The fit is stated for 1 to 200 GHz. Beyond that the bracket decays and
+    // turns negative near 725 GHz, which would remove the cloud loss entirely
+    // (0 dB at 850 GHz where the Rayleigh K_l is 31.9 dB per kg/m^2). Above
+    // 200 GHz the correction is therefore held at its 200 GHz value (1.0173)
+    // and only the double-Debye K_l carries the frequency dependence.
     const double kl = P840LiquidWaterKl(f, 273.75);
+    const double fc = std::min(f, kP840MaxValidGHz);
     const double A1 = 0.1522, A2 = 11.51, A3 = -10.4912;
     const double f1 = -23.9589, f2 = 219.2096;
     const double s1 = 3.2991e3, s2 = 2.7595e6;
-    const double corr = A1 * std::exp(-(f - f1) * (f - f1) / s1) +
-                        A2 * std::exp(-(f - f2) * (f - f2) / s2) + A3;
+    const double corr = A1 * std::exp(-(fc - f1) * (fc - f1) / s1) +
+                        A2 * std::exp(-(fc - f2) * (fc - f2) / s2) + A3;
     return std::max(0.0, kl * corr);
 }
 

@@ -6,6 +6,7 @@
 
 #include "ns3/log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -38,7 +39,11 @@ SaginSliceRouter::SaginSliceRouter()
     AddSlice(ntnslice::DefaultUrllc());
     AddSlice(ntnslice::DefaultMmtc());
 
-    // Default QFI → S-NSSAI bands (common 5QI groupings).
+    // Default QFI to S-NSSAI bands. These are toolkit defaults for scenarios
+    // that number their flows 1..63; they are NOT the TS 23.501 Table 5.7.4-1
+    // 5QI classes (there 5QI 1-4 are GBR voice, video and gaming, the
+    // delay-critical GBR values are 82-90, and no 5QI denotes mMTC). A QFI is
+    // assigned per PDU session by the SMF; use SetQfiSlice() for a real plan.
     for (uint8_t q = 1; q <= 4; ++q)
     {
         m_qfiMap[q] = {ntnslice::SliceSst::Urllc, ntnslice::kSdUnset};
@@ -107,16 +112,33 @@ SaginSliceRouter::MakeSliceScorer(const ntnslice::SliceProfile& profile) const
         const double neg = -std::numeric_limits<double>::infinity();
         // GEO-equivalent gate: a high-altitude hop is refused by slices
         // that disallow GEO (URLLC).
-        const double candAltM = c.node->GetPosition().z;
+        // Altitude of the candidate: z in the local frames of the SAGIN
+        // mobility models, the WGS-84 height for ECEF positions (where z is
+        // the polar component, not a height).
+        const Vector pos = c.node->GetPosition();
+        double candAltM = pos.z;
+        if (pos.GetLength() > 0.5 * 6371000.0)
+        {
+            // Height above the WGS-84 ellipsoid radius at the point's
+            // geocentric latitude (within a few metres of the geodetic height
+            // for the GEO threshold; GeographicPositions asserts at the poles).
+            constexpr double kA = 6378137.0;
+            constexpr double kB = 6356752.314245;
+            const double r = pos.GetLength();
+            const double sinLat = pos.z / r;
+            const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
+            const double rEll = kA * kB / std::sqrt(kB * kB * cosLat * cosLat + kA * kA * sinLat * sinLat);
+            candAltM = r - rEll;
+        }
         if (!allowGeo && candAltM >= geoAlt)
         {
             return neg;
         }
-        // Latency-budget gate: the *added* one-way propagation latency of
-        // this hop must fit within the slice budget. (Cumulative latency
-        // from earlier hops is not double-counted here because lower hops
-        // contribute negligibly; the dominant term is the single longest
-        // space link, which this gate captures.)
+        // Latency-budget gate, PER HOP: the one-way propagation latency of
+        // this hop must fit within the slice budget. The latency accumulated
+        // over earlier hops is not added, so a multi-hop path can exceed the
+        // budget in total; lower hops are short, and the single longest space
+        // link dominates, which is what this gate captures.
         const double hopLatencyMs = OneWayLatencyMs(c.rangeM);
         if (hopLatencyMs > budgetMs)
         {

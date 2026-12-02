@@ -307,8 +307,9 @@ NrUeMac::GetTypeId()
                 "BsrTriggering",
                 "TS 38.321 5.4.5 (ntn-patch 17): send the SHORT_BSR MAC CE only when a BSR is "
                 "triggered: a Regular BSR when UL data becomes available for a logical channel of "
-                "higher priority than any with data, or when no logical channel had data, and on "
-                "retxBSR-Timer expiry; a Periodic BSR on periodicBSR-Timer expiry; a Padding BSR "
+                "higher priority than any with data, or when no logical channel had data (there "
+                "is no retxBSR-Timer in this MAC, so no BSR is re-triggered on its expiry); a "
+                "Periodic BSR on periodicBSR-Timer expiry; a Padding BSR "
                 "when the padding of a new transmission can hold the CE. A triggered BSR is "
                 "cancelled when the grant holds all pending data but not the CE as well. False "
                 "(default) keeps nr's behavior, a BSR in every UL transport block.",
@@ -805,7 +806,8 @@ NrUeMac::SendBufferStatusReport(const SfnSf& dataSfn, uint8_t symStart, uint8_t 
         m_miUlHarqProcessesPacketTimer.at(m_ulDci->m_harqProcess) = GetNumHarqProcess();
         // TS 38.321 5.4.5: a MAC PDU with a BSR cancels all triggered BSRs and
         // (re)starts periodicBSR-Timer (the CE carries every LCG, never a
-        // truncated BSR); retxBSR-Timer restarts with the UL grant.
+        // truncated BSR). TS 38.321 also restarts retxBSR-Timer here; this MAC has
+        // no retxBSR-Timer.
         m_regularBsrTriggered = false;
         m_periodicBsrTriggered = false;
         m_periodicBsrExpiry = m_periodicBsrTimer.IsStrictlyPositive()

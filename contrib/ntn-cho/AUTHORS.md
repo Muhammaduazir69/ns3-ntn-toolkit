@@ -2,12 +2,12 @@
 
 ## Maintainer
 
-- **Muhammad Uzair** — `muhammaduzairr69@gmail.com`
+- **Muhammad Uzair**: `muhammaduzairr69@gmail.com`
   ORCID: 0009-0002-4104-2680
   Design, implementation, TTE estimator, CHO algorithms, tests, examples,
   documentation.
 
-## Acknowledgements
+## Acknowledgments
 
 - SGP4 orbit propagation and the Walker constellation geometry are
   provided by the SNS3 [`satellite`](https://github.com/sns3/sns3-satellite)

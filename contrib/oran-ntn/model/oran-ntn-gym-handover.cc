@@ -518,6 +518,13 @@ OranNtnGymHandover::ExecuteActions(Ptr<OpenGymDataContainer> action)
             hoAction.actionType = E2RcActionType::HANDOVER_TRIGGER;
             hoAction.targetGnbId = candidates[candidateIdx].gnbId;
             hoAction.targetUeId = m_currentUeId;
+            {
+                uint32_t serving = 0;
+                if (m_xapp->GetUeServingCell(m_currentUeId, serving))
+                {
+                    hoAction.servingGnbId = serving; // routed to the serving E2 node
+                }
+            }
             hoAction.targetBeamId = candidates[candidateIdx].beamId;
             hoAction.confidence = 1.0;
             hoAction.executed = false;

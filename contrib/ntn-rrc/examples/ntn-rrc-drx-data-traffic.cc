@@ -104,26 +104,33 @@ DrxPoll()
     // A gNB does not transmit to a sleeping terminal, so suppressing the
     // downlink flow while the state machine reports asleep is the faithful
     // model. The goodput reduction is then MEASURED at the sink.
-    if (g_drxEnabled)
-    {
-        const bool awake = g_drx->IsAwake();
-        if (awake != g_dlGateOpen)
-        {
-            for (uint32_t i = 0; i < g_dlFlow.GetN(); ++i)
-            {
-                Ptr<NtnOranApplication> app =
-                    DynamicCast<NtnOranApplication>(g_dlFlow.Get(i));
-                if (app)
-                {
-                    app->SetTransmitEnabled(awake);
-                }
-            }
-            g_dlGateOpen = awake;
-            ++g_drxGateChanges;
-        }
-    }
+    // The gate itself follows the state machine through its StateChange
+    // trace (DrxGate below). It used to be set here from one IsAwake() sample
+    // per poll, i.e. once per long cycle, so the flow was on or off for whole
+    // 320 ms cycles and the 40 ms on-duration never shaped it.
 
     Simulator::Schedule(MilliSeconds(g_drxPollMs), &DrxPoll);
+}
+
+// Open or close every downlink flow toward UE 0 on each DRX transition.
+void
+DrxGate(DrxState /*from*/, DrxState /*to*/, Time /*at*/)
+{
+    const bool awake = g_drx->IsAwake();
+    if (awake == g_dlGateOpen)
+    {
+        return;
+    }
+    for (uint32_t i = 0; i < g_dlFlow.GetN(); ++i)
+    {
+        Ptr<NtnOranApplication> app = DynamicCast<NtnOranApplication>(g_dlFlow.Get(i));
+        if (app)
+        {
+            app->SetTransmitEnabled(awake);
+        }
+    }
+    g_dlGateOpen = awake;
+    ++g_drxGateChanges;
 }
 
 void
@@ -283,6 +290,31 @@ main(int argc, char* argv[])
                                   Seconds(simSeconds - 0.5));
     rs.InstallTraffic(NtnRealStackHelper::TrafficProfile::EmbbStreaming,
                       Seconds(1.0), Seconds(simSeconds - 0.5));
+    // The bouquet also gives UE 0 a flow. A gNB does not transmit to a
+    // sleeping terminal on any bearer, so that flow is gated as well; left
+    // open it kept delivering to UE 0 through every sleep period.
+    {
+        const Ipv4Address ue0 = rs.GetUeIpv4Address(0);
+        Ptr<Node> rh = rs.GetRemoteHost();
+        for (uint32_t i = 0; i < rh->GetNApplications(); ++i)
+        {
+            Ptr<NtnOranApplication> app = DynamicCast<NtnOranApplication>(rh->GetApplication(i));
+            if (!app || !InetSocketAddress::IsMatchingType(app->GetRemote()) ||
+                InetSocketAddress::ConvertFrom(app->GetRemote()).GetIpv4() != ue0)
+            {
+                continue;
+            }
+            bool known = false;
+            for (uint32_t k = 0; k < g_dlFlow.GetN(); ++k)
+            {
+                known = known || (g_dlFlow.Get(k) == app);
+            }
+            if (!known)
+            {
+                g_dlFlow.Add(app);
+            }
+        }
+    }
     rs.EnableAiFlowMonitor("ntn-rrc-drx-data-traffic"); // WS2 KPM series (TS 28.552 names)
     g_rs = &rs;
 
@@ -320,6 +352,7 @@ main(int argc, char* argv[])
     g_sib19->Start();
     if (drxEnabled)
     {
+        g_drx->TraceConnectWithoutContext("StateChange", MakeCallback(&DrxGate));
         g_drx->Start();
     }
 
@@ -357,6 +390,8 @@ main(int argc, char* argv[])
     Simulator::Schedule(Seconds(1.0), &DrxPoll);
     Simulator::Stop(Seconds(simSeconds));
     Simulator::Run();
+    // Close the state in progress so its time is counted in GetTimeInState.
+    g_drx->Stop();
     rs.Collect();
     rs.WriteHealthReport();
 
@@ -375,8 +410,8 @@ main(int argc, char* argv[])
     // RRC-3d: the console used to add "DRX effective goodput = goodput x awake
     // fraction", the very arithmetic RRC-3 removed from drx_metrics.csv. With
     // the gate applied, the measured goodput already IS the DRX goodput.
-    std::printf("# === summary ===  DRX=%s  awake fraction=%.1f%% (DRX SM, activity polled "
-                "once per long cycle, SCOPE A18)  measured SINR=%.2f dB  measured TBLER=%.4f  "
+    std::printf("# === summary ===  DRX=%s  awake fraction=%.1f%% (DRX SM; DL gated on each "
+                "DRX transition, activity polled once per long cycle, SCOPE A18)  measured SINR=%.2f dB  measured TBLER=%.4f  "
                 "measured goodput (DL gated by DRX)=%.3f Mbps\n",
                 drxEnabled ? "on" : "off", 100.0 * awakeFrac, rs.GetMeanDlSinrDb(),
                 rs.GetMeanDlTbler(), measGoodput);

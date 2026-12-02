@@ -338,7 +338,8 @@ ThzNtnPacketLink::Update()
     {
         m_scintDb = m_scint->GetScintillationSample_dB(m_cfg.freqHz, std::max(g.elevationDeg, 5.0));
         m_sumScintSq += m_scintDb * m_scintDb;
-        if (m_cfg.freqHz > 55e9)
+        // P.618-13 Section 2.4.1 is validated to about 20 GHz.
+        if (m_cfg.freqHz > 20e9)
         {
             ++m_scintExtrap;
         }

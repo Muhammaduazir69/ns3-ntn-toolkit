@@ -442,11 +442,18 @@ class V2xSlUrbanNlosLawTest : public TestCase
         Ptr<NtnSlChannel> nlos = CreateObject<NtnSlChannel>();
         nlos->SetCarrierFrequencyHz(fc * 1e9);
         nlos->SetUrbanChannel(true, 1.0);
+        // TR 37.885 clause 6.2.3: shadowing is a per-link process, so repeated
+        // evaluations of ONE static link return one draw. The law's mean is
+        // therefore checked over many independent links (distinct receivers at
+        // the same distance, kept alive so their state keys stay distinct).
+        (void)b;
         double sum = 0;
         const int n = 4000;
+        std::vector<Ptr<MobilityModel>> peers;
         for (int i = 0; i < n; ++i)
         {
-            sum += 23.0 - nlos->SlRsrpDbmForTest(a, b);
+            peers.push_back(mob(200.0));
+            sum += 23.0 - nlos->SlRsrpDbmForTest(a, peers.back());
         }
         const double expNlos = 36.85 + 30.0 * std::log10(200.0) + 18.9 * std::log10(fc);
         NS_TEST_ASSERT_MSG_EQ_TOL(sum / n, expNlos, 0.3, "urban NLOS mean path loss at 200 m");
@@ -457,10 +464,12 @@ class V2xSlUrbanNlosLawTest : public TestCase
         Ptr<NtnSlChannel> los = CreateObject<NtnSlChannel>();
         los->SetCarrierFrequencyHz(fc * 1e9);
         los->SetUrbanChannel(true, 0.0);
+        (void)c5;
         sum = 0;
         for (int i = 0; i < n; ++i)
         {
-            sum += 23.0 - los->SlRsrpDbmForTest(a, c5);
+            peers.push_back(mob(5.0));
+            sum += 23.0 - los->SlRsrpDbmForTest(a, peers.back());
         }
         const double expLos = 38.77 + 16.7 * std::log10(5.0) + 18.2 * std::log10(fc);
         // either LOS for this pair (mean = expLos) or NLOSv (mean >= expLos + 5)
@@ -1078,6 +1087,89 @@ class V2xMaritimeKinematicsTest : public TestCase
     }
 };
 
+// ---------------------------------------------------------------------------
+/// Audit 29 Nov 2026 regressions on the Mode 2 channel:
+///  - TR 37.885 clause 6.2.3: shadowing is a per-link process, so a link whose
+///    ends have not moved sees ONE value, the same in both directions, for the
+///    data decode, the sensing and the interference (it was redrawn per call);
+///    a move far beyond the 25 m decorrelation distance gives a new value;
+///  - TS 38.321 clause 5.22.1.1: for a 50 ms reservation period the
+///    reselection counter is uniform in [10, 30] (mean 20), not [5, 15];
+///  - SL-RSRP per resource element (TS 38.215) is the subchannel power minus
+///    10 log10(12 x subchannel RBs).
+class V2xSlPerLinkShadowingAndShortPeriodCounterTest : public TestCase
+{
+  public:
+    V2xSlPerLinkShadowingAndShortPeriodCounterTest()
+        : TestCase("Mode 2: per-link shadowing (TR 37.885), counter scaling below 100 ms (TS 38.321)")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        RngGuard g;
+        Ptr<NtnSlChannel> ch = CreateObject<NtnSlChannel>();
+        ch->SetCarrierFrequencyHz(5.9e9);
+        ch->SetShadowingSigmaDb(3.0);
+        ch->AssignStreams(4242);
+        Ptr<ConstantPositionMobilityModel> a = CreateObject<ConstantPositionMobilityModel>();
+        Ptr<ConstantPositionMobilityModel> b = CreateObject<ConstantPositionMobilityModel>();
+        a->SetPosition(Vector(0.0, 0.0, 1.5));
+        b->SetPosition(Vector(200.0, 0.0, 1.5));
+        const double ab1 = ch->Tr37885PathLossDb(a, b);
+        const double ab2 = ch->Tr37885PathLossDb(a, b);
+        const double ba = ch->Tr37885PathLossDb(b, a);
+        NS_TEST_ASSERT_MSG_EQ_TOL(ab2, ab1, 1e-12, "same link, no motion: same shadowing");
+        NS_TEST_ASSERT_MSG_EQ_TOL(ba, ab1, 1e-12, "the shadowing is reciprocal");
+        const double meanLaw = 32.4 + 20.0 * std::log10(200.0) + 20.0 * std::log10(5.9);
+        NS_TEST_ASSERT_MSG_EQ_TOL(ab1, meanLaw, 15.0, "around the TR 37.885 highway LOS law");
+        // Many independent links: the shadowing has the configured spread.
+        double sum = 0.0;
+        double sq = 0.0;
+        const int n = 2000;
+        // Kept alive: the link state is keyed by the mobility objects, and a
+        // freed object's address could be reused by the next one.
+        std::vector<Ptr<ConstantPositionMobilityModel>> peers;
+        for (int i = 0; i < n; ++i)
+        {
+            Ptr<ConstantPositionMobilityModel> u = CreateObject<ConstantPositionMobilityModel>();
+            u->SetPosition(Vector(200.0, 0.0, 1.5));
+            peers.push_back(u);
+            const double x = ch->Tr37885PathLossDb(a, u) - meanLaw;
+            sum += x;
+            sq += x * x;
+        }
+        const double mean = sum / n;
+        const double sd = std::sqrt(sq / n - mean * mean);
+        NS_TEST_ASSERT_MSG_EQ_TOL(mean, 0.0, 0.3, "zero-mean shadowing over independent links");
+        NS_TEST_ASSERT_MSG_EQ_TOL(sd, 3.0, 0.3, "sigma 3 dB over independent links");
+        NS_TEST_ASSERT_MSG_EQ_TOL(ch->SlRsrpPerReDbm(-80.0),
+                                  -80.0 - 10.0 * std::log10(12.0 * 10.0),
+                                  1e-9,
+                                  "per-RE SL-RSRP of a 10 RB subchannel");
+
+        SlConfig c;
+        c.numUes = 4;
+        c.spacingM = 50.0;
+        c.simS = 120.0;
+        c.prsvp = 50;
+        c.t2 = 50;
+        SlResult r = RunSidelink(c);
+        uint64_t tx = 0;
+        uint64_t resel = 0;
+        for (uint32_t i = 0; i < c.numUes; ++i)
+        {
+            tx += r.txPerUe[i];
+            resel += r.reselPerUe[i];
+        }
+        NS_TEST_ASSERT_MSG_GT(resel, 0u, "UEs reselect");
+        const double txPerResel = double(tx) / double(resel);
+        // E[U{10..30}] = 20; about 480 draws give a standard error near 0.3
+        NS_TEST_ASSERT_MSG_EQ_TOL(txPerResel, 20.0, 1.5, "counter scaled by 100 / max(20, 50)");
+    }
+};
+
 class NtnV2xInDepthTestSuite : public TestSuite
 {
   public:
@@ -1097,6 +1189,7 @@ class NtnV2xInDepthTestSuite : public TestSuite
         AddTestCase(new V2xPc5ToLeoFlowMonitorTest, Duration::QUICK);
         AddTestCase(new V2xFcdReplayFailurePathsTest, Duration::QUICK);
         AddTestCase(new V2xMaritimeKinematicsTest, Duration::QUICK);
+        AddTestCase(new V2xSlPerLinkShadowingAndShortPeriodCounterTest, Duration::QUICK);
     }
 };
 

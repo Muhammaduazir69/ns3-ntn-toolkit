@@ -19,18 +19,19 @@
 //                                    attenuation (wraps the toolkit's own
 //                                    Van Vleck–Weisskopf implementation
 //                                    under the canonical ITU-R name)
-//   Itu681LmsModel        P.681-11  Land Mobile Satellite Lutz 2-state
-//                                    Markov shadowing model
+//   Itu681LmsModel        (P.681 style) simplified two-state Lutz land
+//                                    mobile satellite fading; NOT the
+//                                    P.681-11 statistical model
 //
 // Each class has a native C++ backend by default; future work (the
 // pybind11 path the roadmap calls out) can route through `ITU-Rpy` when
 // `ENABLE_ITURPY` is set at build time.
 //
-// \warning Experimental: all four classes are validated against ITU-R
-// reference values by the unit test suite (test/thz-ntn-test-suite.cc) but
-// are not yet exercised by any example; the example channel cascade uses
-// the module's own ThzNtnWeatherAttenuation / ThzNtnMolecularAbsorption /
-// ThzNtnScintillation implementations.
+// \warning The P.838, P.618 and P.676 classes are checked against ITU-R
+// reference values by the unit test suite (test/thz-ntn-test-suite.cc).
+// Itu681LmsModel is only checked for internal consistency (state occupancy
+// and dwell), not against the Recommendation. ThzNtnWeatherAttenuation
+// delegates its rain term to Itu838RainModel and Itu618LossModel.
 //
 // References:
 //   ITU-R P.618-13  "Propagation data and prediction methods for the
@@ -239,17 +240,23 @@ class Itu676AbsorptionModel : public Object
 };
 
 /**
- * \brief ITU-R P.681-11 Land Mobile Satellite Lutz 2-state Markov model.
+ * \brief Land mobile satellite two-state (Lutz) Markov fading model, in
+ *        the style of ITU-R P.681.
  *
- * State A (good): Rician fading, no shadowing — carrier amplitude follows
- *                 the Rice distribution with K-factor `m_rice_K_dB`.
- * State B (bad):  shadowed multipath — amplitude follows Loo
- *                 (log-normal direct + Rayleigh multipath).
+ * This is NOT an implementation of the ITU-R P.681-11 statistical model and
+ * is not validated against it. It is a simplified good/bad state model that
+ * borrows the two-state structure the Recommendation uses; the class keeps
+ * the Itu681 name for source compatibility.
  *
- * Per-environment defaults (urban / suburban / rural / open) are taken
- * from P.681-11 Table 1. The transition probabilities are tuned per
- * environment so the steady-state shadowing time-share matches the
- * recommendation.
+ * State A (good): a small residual fade drawn around a Rice K-factor.
+ * State B (bad):  shadowed multipath, a Loo-like log-normal direct term plus
+ *                 a multipath term.
+ *
+ * The per-environment parameters (urban / suburban / rural / open) are
+ * representative values chosen to follow the trends of P.681-11, not the
+ * tabulated parameters of the Recommendation, and the state run lengths are
+ * set so the steady-state shadowing share is plausible for the environment.
+ * Use site-specific calibration for quantitative work.
  *
  * Stateful: maintains the current Markov state across StepDb() calls.
  * Reseed via `AssignStreams(int64_t)`.

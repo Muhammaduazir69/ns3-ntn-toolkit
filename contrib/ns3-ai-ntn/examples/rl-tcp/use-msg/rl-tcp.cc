@@ -241,7 +241,10 @@ main(int argc, char* argv[])
     PointToPointHelper bottleNeckLink;
     bottleNeckLink.SetDeviceAttribute("DataRate", StringValue(bottleneck_bandwidth));
     bottleNeckLink.SetChannelAttribute("Delay", StringValue(bottleneck_delay));
-    // bottleNeckLink.SetDeviceAttribute  ("ReceiveErrorModel", PointerValue (&error_model));
+    if (error_p > 0.0)
+    {
+        bottleNeckLink.SetDeviceAttribute("ReceiveErrorModel", PointerValue(&error_model));
+    }
 
     PointToPointHelper pointToPointLeaf;
     pointToPointLeaf.SetDeviceAttribute("DataRate", StringValue(access_bandwidth));

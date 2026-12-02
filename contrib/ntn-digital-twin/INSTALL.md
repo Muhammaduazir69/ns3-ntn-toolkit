@@ -45,13 +45,13 @@ cd ntn-digital-twin
 > mirrored at
 > [gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit](https://gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit),
 > and shipped as the Docker image `uzairdocker69/ns3-ntn-toolkit:latest`
-> (or `:latest`) with this package preinstalled:
+> (or the pinned release tag `:3.0.1`) with this package preinstalled:
 > `docker run -it uzairdocker69/ns3-ntn-toolkit:latest`.
 
 ## Install
 
 From the package directory (install the sibling `ntn-constellation` package
-first — it is a hard dependency):
+first; it is a hard dependency):
 
 ```bash
 pip install -e .
@@ -95,13 +95,13 @@ environment variable.
 ## InfluxDB (optional)
 
 The loop can emit InfluxDB line-protocol over UDP (default port **8089**) for
-the Grafana dashboards. This is optional — line-protocol can also be written to
+the Grafana dashboards. This is optional: line-protocol can also be written to
 a file, and the API does not require InfluxDB at all.
 
 ## Test
 
 ```bash
-pytest tests/      # 10 cases (LP schema, outage tolerance, /health,
+pytest tests/      # about 30 cases in 6 files (LP schema, outage tolerance, /health,
                    # /constellation/state, /predict/handover latency + events,
                    # A3 hysteresis guard, shared-epoch Walker source,
                    # emit_predictions_file export contract, and the gate-9

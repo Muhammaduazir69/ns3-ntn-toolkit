@@ -35,7 +35,8 @@ namespace ns3
  * \brief Abstract Service-Model plugin (Roadmap §3 T4).
  *
  * Concrete plugins:
- *   - OranNtnServiceModelKpm  KPM v3.00, RIC Function ID 147
+ *   - OranNtnServiceModelKpm  KPM v3.00 (E2 nodes built by OranNtnHelper register it
+ *                             as RAN function 2; 147 is the FlexRIC bridge id)
  *   - OranNtnServiceModelRc   RC v1.03 with Style 3 Connected-Mode Mobility,
  *                             RIC Function ID 3
  *   - OranNtnServiceModelCcc  E2SM-CCC (planned, 4.1.8)

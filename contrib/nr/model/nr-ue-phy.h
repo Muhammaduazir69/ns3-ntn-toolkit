@@ -16,6 +16,8 @@
 #include "ns3/traced-callback.h"
 
 #include <deque>
+#include <map>
+#include <set>
 
 namespace ns3
 {
@@ -342,6 +344,47 @@ class NR_EXPORT NrUePhy : public NrPhy
     uint64_t GetDlHarqFeedbackSuppressedCount() const
     {
         return m_dlHarqFeedbackSuppressed;
+    }
+
+    /**
+     * ntn-patch 27: the uplink timing advance N_TA * Tc this UE applied to its last advanced
+     * uplink transmission (TS 38.213 4.2): twice the one-way propagation delay to its serving
+     * cell, recomputed per transmission from the UE's own slant range. Zero when the channel
+     * carries no propagation delay or NtnUplinkTimingAdvance is false.
+     *
+     * @return N_TA * Tc
+     */
+    Time GetUlTimingAdvance() const
+    {
+        return m_ulTimingAdvance;
+    }
+
+    /**
+     * @return the number of PUSCH, PUCCH and SRS transmissions sent with the timing advance
+     */
+    uint64_t GetUlTimingAdvanceTxCount() const
+    {
+        return m_ulTaTxCount;
+    }
+
+    /**
+     * @return the number of uplink grants that arrived too late to be sent with the timing
+     * advance (K2 + K_offset shorter than the round trip); they are sent unadvanced and miss
+     * their slot at the gNB
+     */
+    uint64_t GetUlTimingAdvanceLateGrantCount() const
+    {
+        return m_ulTaLateCount;
+    }
+
+    /**
+     * @return the number of advanced transmissions skipped because no instant on the simulator
+     * time grid placed their arrival exactly on the symbol boundary (the delay stepped by one
+     * resolution unit while the transmission was being placed; a few in 1e5 at LEO)
+     */
+    uint64_t GetUlTimingAdvanceResidualCount() const
+    {
+        return m_ulTaResidualCount;
     }
 
     /// TracedCallback signature for DlHarqFeedbackSuppressed (RNTI, HARQ process ID).
@@ -1005,6 +1048,75 @@ class NR_EXPORT NrUePhy : public NrPhy
      * @param rarMsg RAR UL grant
      */
     void ProcessRar(const Ptr<NrRarMessage>& rarMsg);
+
+    // ntn-patch 27: uplink timing advance (TS 38.213 4.2, TS 38.211 4.3.1).
+    //
+    // The UE slot clock in this model runs on the gNB time base, not on the
+    // downlink reception time. With a propagation delay d on the channel, the
+    // UE receives the gNB's slot n at t_n + d, and TS 38.213 4.2 has it
+    // transmit uplink slot j N_TA * Tc = 2d before its downlink slot j, i.e.
+    // at t_j - d on this clock, so the signal reaches the gNB at t_j. The
+    // methods below count K2 (which includes the cell-specific K_offset) from
+    // the downlink slot that carried the DCI, and send each PUSCH, PUCCH and
+    // SRS d ahead of its slot. With d = 0 none of them changes anything.
+
+    /**
+     * @return the one-way propagation delay to the serving cell from the
+     * channel's delay model and the two mobility models, or zero when the
+     * advance is off, the channel has no delay model or the serving
+     * transmitter is not known yet
+     */
+    Time GetServiceLinkDelay() const;
+
+    /**
+     * @param d the one-way propagation delay
+     * @return the number of slots between the downlink slot that carried the
+     * control just received (sent d ago) and the current slot
+     */
+    uint32_t DlSlotLag(Time d) const;
+
+    /**
+     * Schedule an uplink var TTI to leave the UE d ahead of its slot.
+     * @param sfn the uplink slot
+     * @param dci the allocation (UL DATA, MSG3, SRS or UL CTRL)
+     * @param arrival the gNB time at which the var TTI starts
+     * @param d the current one-way delay
+     * @return false when the advanced start is already in the past
+     */
+    bool ScheduleAdvancedUl(const SfnSf& sfn,
+                            const std::shared_ptr<DciInfoElementTdma>& dci,
+                            Time arrival,
+                            Time d);
+
+    /// Schedule the advanced UL CTRL of the slots that come into reach.
+    void ScheduleAdvancedUlCtrl();
+
+    /// Refine the advance one microsecond before the transmission.
+    void UlTaPrepare(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival);
+
+    /// Send an advanced uplink var TTI.
+    void UlTaTransmit(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival);
+
+    /// UlCtrl() for an explicit slot (traces).
+    Time UlCtrlForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot);
+    /// UlSrs() for an explicit slot (traces).
+    Time UlSrsForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot);
+    /// UlData() for an explicit slot (MAC PDU lookup); \p advanced: sent with the timing advance.
+    Time UlDataForSlot(const std::shared_ptr<DciInfoElementTdma>& dci,
+                       const SfnSf& slot,
+                       bool advanced);
+
+    bool m_ntnUlTimingAdvance{true}; //!< attribute NtnUplinkTimingAdvance
+    Time m_ulTimingAdvance{0};       //!< last N_TA * Tc applied
+    uint64_t m_ulTaTxCount{0};       //!< advanced transmissions
+    uint64_t m_ulTaLateCount{0};     //!< grants too late for the advance
+    uint64_t m_ulTaResidualCount{0}; //!< advanced arrivals off the boundary
+    /// Slots (SfnSf::Normalize) whose UL CTRL is sent advanced; the slot loop skips them.
+    std::set<uint64_t> m_ulTaCtrlSlots;
+    uint64_t m_ulTaCtrlHorizon{0}; //!< last slot considered for advanced UL CTRL
+    bool m_ulTaCtrlArmed{false};   //!< m_ulTaCtrlHorizon is valid
+    /// Symbols of advanced UL DATA/SRS per slot, for the UL CTRL overlap rule.
+    std::map<uint64_t, std::vector<std::pair<uint8_t, uint8_t>>> m_ulTaAllocSyms;
 
     NrUePhySapUser* m_phySapUser;             //!< SAP pointer
     NrUeCphySapProvider* m_ueCphySapProvider; //!< SAP pointer

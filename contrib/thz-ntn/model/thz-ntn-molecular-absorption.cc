@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-only
  * Author: Muhammad Uzair
  *
- * HITRAN-based Molecular Absorption Model for THz-NTN Links - Implementation
+ * ITU-R P.676-13 Molecular Absorption Model for THz-NTN Links - Implementation
  *
  * Implements altitude-stratified molecular absorption for terahertz
  * non-terrestrial network links.  The specific attenuation at each point is
@@ -1004,10 +1004,39 @@ ThzNtnMolecularAbsorption::RefractiveIndexAt(double hKm) const
     return 1.0 + 1.0e-6 * RadioRefractivity(tempK, pd, e);
 }
 
+bool
+ThzNtnMolecularAbsorption::LutResolvesFrequency(double freqHz) const
+{
+    // Audit 2 (P.676-13 Annex 1 line shape): the bundled table steps 1 GHz in
+    // frequency, while a line above 15 km is a few tens of MHz wide, so
+    // interpolating between grid nodes cannot represent a line core or its
+    // near wings. Against the kernel on a 0.01 GHz grid the table missed
+    // the 380.2 GHz column above 15 km by a factor of 2 (2.7 vs 5.4 dB at
+    // zenith) and overstated the 557.7 GHz one above 20 km by 7.5x (21.6 vs
+    // 2.9 dB). Within kLutLineGuardGhz of any catalogue line the in-process
+    // kernel is used instead; elsewhere the bundled 1 GHz table stays within
+    // 2.2 % (from the ground) and 4 % (from 15 km) of the kernel, zenith
+    // columns sampled every 0.1 GHz around all 39 lines in 100-1000 GHz.
+    // A coarser user table keeps a larger error near lines.
+    if (!m_lut.IsLoaded())
+    {
+        return false;
+    }
+    const double f = freqHz / 1e9;
+    for (const auto& line : m_lines)
+    {
+        if (std::abs(f - line.f0_GHz) < kLutLineGuardGhz)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 double
 ThzNtnMolecularAbsorption::SpecificAttenuationDbKmAt(double freqHz, double hKm, bool useLut) const
 {
-    if (useLut)
+    if (useLut && LutResolvesFrequency(freqHz))
     {
         const double db = m_lut.Get(freqHz, hKm);
         if (std::isfinite(db))
@@ -1190,7 +1219,7 @@ ThzNtnMolecularAbsorption::ComputeSlantGeometric(double freqHz,
 
             // Absorption coefficient at this point [Np/km]
             double k_NpKm;
-            if (useLut)
+            if (useLut && LutResolvesFrequency(freqHz))
             {
                 // HITRAN-2024 LUT path (Roadmap §4.3.1) — returns dB/km;
                 // convert to Np/km via 1/NP_TO_DB.
@@ -1274,7 +1303,7 @@ ThzNtnMolecularAbsorption::GetTransmittance(double freqHz,
     NS_LOG_FUNCTION(this << freqHz << distanceM << altitudeAvg_km);
 
     // Roadmap §4.3.1: LUT path when loaded AND tabulated for this atmosphere.
-    if (LutMatchesAtmosphere())
+    if (LutMatchesAtmosphere() && LutResolvesFrequency(freqHz))
     {
         double db_per_km = m_lut.Get(freqHz, altitudeAvg_km);
         if (std::isfinite(db_per_km))

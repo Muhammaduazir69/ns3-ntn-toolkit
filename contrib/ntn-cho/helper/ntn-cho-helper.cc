@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <numeric>
+#include <set>
 #include <sstream>
 
 namespace ns3
@@ -344,24 +345,48 @@ NtnChoHelper::RunChoEvaluation(GeoCoordinate uePosition,
     // Step 1: Scan visible satellites and get measurements
     auto measurements = m_measurementModel->ScanVisibleBeams(uePosition, 10.0);
 
-    // Step 2: Update candidate measurements
-    algo->ClearCandidates();
+    // Step 2: Update candidate measurements.
+    //
+    // Cell ids are satId + 1 (0 is NtnChoAlgorithm::INVALID_CELL_ID), so a cell
+    // keeps its identity from call to call. ScanVisibleBeams numbers its
+    // results by position in a gain-sorted list, which changes as satellites
+    // move; using that rank as the id compared a rank with servingCellId.
+    // Candidates are kept across calls (only satellites that left visibility
+    // are removed), because clearing them on every call reset the
+    // time-to-trigger timers, the L1 report count and the SINR history, so no
+    // timed condition could ever complete.
+    std::set<uint16_t> visibleIds;
+    const auto known = algo->GetCandidates();
     for (const auto& meas : measurements)
     {
-        if (meas.cellId != servingCellId)
+        const uint16_t cellId = static_cast<uint16_t>(meas.satId + 1);
+        visibleIds.insert(cellId);
+        if (known.find(cellId) == known.end())
         {
-            algo->AddCandidateCell(meas.cellId, meas.satId, meas.beamId);
-            algo->UpdateMeasurement(meas.cellId, meas.sinr_dB, meas.antennaGain_dB);
+            algo->AddCandidateCell(cellId, meas.satId, meas.beamId);
+        }
+        algo->UpdateMeasurement(cellId, meas.sinr_dB, meas.antennaGain_dB);
+        algo->UpdateCandidateSlantRange(cellId, meas.slantRange_km * 1000.0);
+    }
+    for (const auto& [cellId, info] : known)
+    {
+        if (cellId != servingCellId && visibleIds.find(cellId) == visibleIds.end())
+        {
+            algo->RemoveCandidateCell(cellId);
         }
     }
 
-    // Step 3: Start monitoring and evaluate
-    algo->StartMonitoring(uePosition, ueVelocity);
+    // Step 3: One evaluation, against the declared serving cell. (This used
+    // to call StartMonitoring() and then EvaluateConditions(), i.e. two
+    // evaluations per call, and never told the algorithm its serving cell.)
+    algo->SetServingCell(servingCellId);
+    algo->UpdateServingMeasurement(servingSinr_dB);
+    algo->UpdateUeKinematics(uePosition, ueVelocity);
     algo->EvaluateConditions();
 
     // Step 4: Select best candidate
     uint16_t target = 0;
-    switch (m_choConfig.triggerType)
+    switch (algo->GetConfig().triggerType)
     {
     case NtnChoAlgorithm::TRIGGER_TTE_AWARE:
         target = algo->SelectBestCandidate();

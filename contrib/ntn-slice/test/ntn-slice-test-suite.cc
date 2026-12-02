@@ -410,6 +410,53 @@ class SliceMonitorUnderSimulatorTest : public TestCase
     }
 };
 
+/// The reliability verdict needs samples, like the latency one: 50 deliveries cannot confirm
+/// a 0.99999 target, and a slice without packets is not judged. Both used to read as "met".
+class ReliabilityVerdictNeedsSamplesTest : public TestCase
+{
+  public:
+    ReliabilityVerdictNeedsSamplesTest()
+        : TestCase("isolation monitor withholds the reliability verdict on too few samples")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        SliceProfile p = DefaultUrllc(); // reliability 0.99999
+        SliceIsolationMonitor empty;
+        empty.RegisterSlice(p);
+        const auto e0 = empty.EvaluateAll().front();
+        NS_TEST_ASSERT_MSG_EQ(e0.reliabilityVerdictWithheld, true, "no packet: no verdict");
+        NS_TEST_ASSERT_MSG_EQ(e0.reliabilityBreach, false, "and no breach is declared");
+
+        SliceIsolationMonitor few;
+        few.RegisterSlice(p);
+        for (int i = 0; i < 50; ++i)
+        {
+            few.RecordPacket(p.snssai, 1.0, true);
+        }
+        NS_TEST_ASSERT_MSG_EQ(few.EvaluateAll().front().reliabilityVerdictWithheld,
+                              true,
+                              "50 deliveries cannot confirm 0.99999");
+
+        // 1000 loss-free deliveries still cannot confirm 1e-5, but one loss in 1000 refutes it.
+        SliceIsolationMonitor many;
+        many.RegisterSlice(p);
+        for (int i = 0; i < 999; ++i)
+        {
+            many.RecordPacket(p.snssai, 1.0, true);
+        }
+        NS_TEST_ASSERT_MSG_EQ(many.EvaluateAll().front().reliabilityVerdictWithheld,
+                              true,
+                              "999 loss-free packets are short of 1 / (1 - target)");
+        many.RecordPacket(p.snssai, 1.0, false);
+        const auto e1 = many.EvaluateAll().front();
+        NS_TEST_ASSERT_MSG_EQ(e1.reliabilityVerdictWithheld, false, "a loss in 1000 is evidence");
+        NS_TEST_ASSERT_MSG_EQ(e1.reliabilityBreach, true, "0.999 delivered is below 0.99999");
+    }
+};
+
 class NtnSliceTestSuite : public TestSuite
 {
   public:
@@ -426,6 +473,7 @@ class NtnSliceTestSuite : public TestSuite
         AddTestCase(new SliceMonitorUnderSimulatorTest, TestCase::Duration::QUICK);
         AddTestCase(new SliceIsolationLossRateIsCumulativeTest,
                     TestCase::Duration::QUICK);
+        AddTestCase(new ReliabilityVerdictNeedsSamplesTest, TestCase::Duration::QUICK);
     }
 };
 

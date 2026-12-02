@@ -237,8 +237,10 @@ ThzNtnScintillation::ComputeApertureAveragingFactor(double freqHz,
     }
     else
     {
-        // For very large x (large antenna), g approaches an asymptotic value
-        g = std::pow(x, -7.0 / 6.0);
+        // P.618-13 Section 2.4.1 step 7: when the argument of the square
+        // root is negative (x > 7.0) the predicted scintillation fade depth
+        // is zero for any time percentage.
+        return 0.0;
     }
 
     // Clamp to valid range
@@ -375,12 +377,27 @@ ThzNtnScintillation::ComputeAmplitudeScintillation_dB(double freqHz,
         return 0.0;
     }
 
-    // Reference scintillation sigma at f_ref = 4 GHz (ITU-R P.618)
+    // Reference standard deviation sigma_ref = 3.6e-3 + 1e-4 N_wet (dB),
+    // ITU-R P.618-13 Section 2.4.1 step 4.
     double sigmaRef = ComputeSigmaRef();
-    const double fRef = 4.0; // GHz
 
-    // Frequency scaling: sigma ~ f^(7/12) (from f^(7/6) for variance)
-    double freqScaling = std::pow(freqGHz / fRef, 7.0 / 12.0);
+    // Frequency scaling, P.618-13 Section 2.4.1 step 8:
+    //   sigma = sigma_ref f^(7/12) g(x) / (sin theta)^1.2, f in GHz.
+    // The frequency is NOT normalized to a reference: an earlier revision
+    // divided by 4 GHz, which made every sigma 4^(7/12) = 2.245 times too
+    // small. The method is validated to about 20 GHz; above that the value is
+    // an extrapolation of the f^(7/12) law.
+    double freqScaling = std::pow(freqGHz, 7.0 / 12.0);
+    if (freqGHz > kP618ScintMaxValidGHz)
+    {
+        ++m_extrapolatedEvals;
+        if (!m_extrapWarned)
+        {
+            m_extrapWarned = true;
+            NS_LOG_WARN("scintillation at " << freqGHz << " GHz: ITU-R P.618-13 Section 2.4.1 is "
+                        "validated to about 20 GHz; the f^(7/12) law is extrapolated");
+        }
+    }
 
     // Elevation scaling: sigma ~ (sin(theta))^(-11/12)
     double elevRad = elevationDeg * M_PI / 180.0;
@@ -583,8 +600,8 @@ ThzNtnScintillation::ComputeScintillationFadeDepth_dB(double freqHz,
     // For fade (signal decrease):
     //   A_s(p) = -a(p) * sigma                                 for p >= 50%
     //   A_s(p) = sigma * [-0.061*(log10(p))^3 + 0.072*(log10(p))^2
-    //            - 1.71*(log10(p)) + 3.0]                      for 1% <= p < 50%
-    //   A_s(p) as above with extrapolation                     for p < 1%
+    //            - 1.71*(log10(p)) + 3.0]                   for 0.01% <= p < 50%
+    //   Gaussian quantile extrapolation                     for p < 0.01%
 
     double fadeDepth = 0.0;
 
@@ -602,9 +619,10 @@ ThzNtnScintillation::ComputeScintillationFadeDepth_dB(double freqHz,
                             0.001308 * t * t * t);
         fadeDepth = a * sigma;
     }
-    else if (percentage >= 1.0)
+    else if (percentage >= 0.01)
     {
-        // ITU-R P.618 empirical formula for 1% <= p < 50%
+        // ITU-R P.618-13 Section 2.4.1 step 9: time percentage factor a(p),
+        // stated for 0.01 % < p <= 50 %
         double logP = std::log10(percentage);
         double a = -0.061 * logP * logP * logP +
                     0.072 * logP * logP -
@@ -613,7 +631,7 @@ ThzNtnScintillation::ComputeScintillationFadeDepth_dB(double freqHz,
     }
     else
     {
-        // p < 1%: extrapolation using inverse normal approximation
+        // p < 0.01%: outside the a(p) range, Gaussian quantile extrapolation
         double p = percentage / 100.0;
         // Rational approximation of inverse normal CDF (Abramowitz & Stegun 26.2.23)
         double t = std::sqrt(-2.0 * std::log(p));

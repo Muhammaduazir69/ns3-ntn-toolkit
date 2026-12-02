@@ -181,7 +181,11 @@ main(int argc, char* argv[])
     cmd.AddValue("satEirpDbm", "-1 = TR 38.821 Set-1 S-band EIRP density (34 dBW/MHz); otherwise conducted power at the array input (dBm)", satEirpDbm);
     cmd.AddValue("radio", "Radio backend: nr (FR1) or mmwave", radio);
     cmd.AddValue("transparent", "Transparent payload (true) vs regenerative (false)", transparent);
-    cmd.AddValue("passAwareDrx", "Enable NTN pass-aware DRX deep sleep", passAwareDrx);
+    cmd.AddValue("passAwareDrx",
+                 "Enable NTN pass-aware DRX deep sleep. It has no effect in this example: the "
+                 "serving pass covers the whole run and UE 0 receives continuous traffic, and "
+                 "AwaitingPass needs an idle terminal and a pass announced to start later",
+                 passAwareDrx);
     cmd.AddValue("prefix", "CSV file prefix", prefix);
     cmd.AddValue("outputDir", "Output directory", outputDir);
     cmd.Parse(argc, argv);
@@ -310,6 +314,11 @@ main(int argc, char* argv[])
     drxCfg.passAware = passAwareDrx;
     drxCfg.passDuration = Seconds(simTimeSec);
     Ptr<NtnDrxStateMachine> drx = helper.InstallDrx(drxCfg);
+    // The current pass is the one the run simulates (it starts now and lasts
+    // the whole run), so no later pass exists to sleep toward: TickActive
+    // enters AwaitingPass only for a pass that starts more than one long cycle
+    // ahead. Announcing the current pass therefore leaves pass-aware DRX idle,
+    // which is the correct behavior for this scenario.
     drx->NotifyNextPass(Seconds(0.0), Seconds(simTimeSec));
 
     // ----- CSV sinks -----

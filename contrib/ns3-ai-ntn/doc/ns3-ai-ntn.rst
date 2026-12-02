@@ -19,8 +19,9 @@ adds:
 * ns-3.43 / Python 3.13 / NumPy 2.0 / Gymnasium 1.0 compatibility
   fixes (per-target LTO disable, shared-memory RAII, no ``std::exit``
   in library code).
-* The ``ns3_ai_ntn`` Python package (``python_utils/``): four NTN
-  Gymnasium environments (``HandoverEnv``, ``BeamMgmtEnv``,
+* The ``ns3_ai_ntn`` Python package (``python_utils/``, shipped with the
+  standalone ``ns3-ai`` repository and not with the integrated toolkit
+  tree): four synthetic NTN Gymnasium environments (``HandoverEnv``, ``BeamMgmtEnv``,
   ``SliceEnv``, ``PowerCtrlEnv``), Stable-Baselines3 PPO training,
   PyTorch Geometric GAT constellation-graph models, MAPPO / MASAC
   multi-agent baselines, and an ``ns3gym`` compatibility shim.
@@ -70,4 +71,6 @@ Run the C++ AI-RAN inference test suite with::
 
    ./test.py -s oran-ntn-airan-inference
 
-and the Python tests with ``pytest python_utils/tests/``.
+and the Python tests with ``pytest model/gym-interface/py/tests`` (bridge
+logic against a stub binding) and, where the ``ns3_ai_ntn`` package is
+present, ``pytest python_utils/tests/``.

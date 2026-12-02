@@ -23,6 +23,7 @@
 
 #include "oran-ntn-xapp-base.h"
 
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -96,6 +97,10 @@ class OranNtnXappTnNtnSteering : public OranNtnXappBase
         double ntnLoad = 0.0;
         double tnThroughput = 0.0;
         double ntnThroughput = 0.0;
+        /// Time-to-exit of the NTN cell from the latest NTN report (s); NaN = none.
+        double ntnTte = std::numeric_limits<double>::quiet_NaN();
+        uint32_t tnGnbId = 0;  //!< TN cell of the latest TN report (0 = none)
+        uint32_t ntnGnbId = 0; //!< NTN cell of the latest NTN report (0 = none)
         uint8_t sliceId = 0;
         Time lastSwitchTime = Time(0);
     };

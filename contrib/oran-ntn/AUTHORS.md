@@ -2,14 +2,14 @@
 
 ## Maintainer
 
-- **Muhammad Uzair** — `muhammaduzairr69@gmail.com`
+- **Muhammad Uzair**: `muhammaduzairr69@gmail.com`
   ORCID: 0009-0002-4104-2680
   Full module design and implementation: Space-RIC, 13 xApps, A1
   policy engine, E2SM-KPM / E2SM-RC action runtime,
   conflict-resolution matrix, KPM dataset, tests, examples,
   documentation.
 
-## Acknowledgements
+## Acknowledgments
 
 - The overall O-RAN message flow (E2, A1, O1, O2) follows the O-RAN
   Alliance WG1 reference architecture (v10.0) and the O-RAN

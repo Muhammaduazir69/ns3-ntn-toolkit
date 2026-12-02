@@ -8,7 +8,7 @@ project adheres to Semantic Versioning.
 
 ### Added
 
-- New `ntn-repro-manifest` model (`NtnReproManifest`) — a reproducibility
+- New `ntn-repro-manifest` model (`NtnReproManifest`), a reproducibility
   manifest recording git SHA, ns-3 version, scenario, TLE epoch,
   constellation, Sionna / HITRAN / ITU versions, service models, CLI argv and
   extras, with `WriteJson()` / `LoadJson()` round-tripping.
@@ -23,16 +23,16 @@ project adheres to Semantic Versioning.
 
 ### Added
 
-- Initial release of `ntn-observability` — observability sinks plus
+- Initial release of `ntn-observability`: observability sinks plus
   reproducibility manifests for 6G NTN simulation.
-- **`ntn-metric-schema.h`** — header-only canonical metric schema
+- **`ntn-metric-schema.h`**: header-only canonical metric schema
   (`measurement::` / `tag::` / `field::` string tables), pinned by
   `MetricSchemaStableTest`.
-- **`NtnInfluxSink`** — InfluxDB v2 line-protocol encoder with key escaping,
+- **`NtnInfluxSink`**: InfluxDB v2 line-protocol encoder with key escaping,
   buffered file or UDP transport, and run-id tagging.
-- **`NtnNetSimulyzerExporter`** — streaming JSON writer for the NIST
+- **`NtnNetSimulyzerExporter`**: streaming JSON writer for the NIST
   NetSimulyzer 1.0 schema.
-- **`NtnObservabilityHelper`** — one-call setup of both sinks with consistent
+- **`NtnObservabilityHelper`**: one-call setup of both sinks with consistent
   run-id tagging.
 - Four pre-built Grafana dashboards (Overview, Handover, Radio, ISL) and a
   Docker stack (InfluxDB 2.7 + Grafana 10.4 + Telegraf sidecar).

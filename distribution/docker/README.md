@@ -21,7 +21,7 @@ named `ns-3-dev`**:
 
 ```bash
 git clone https://github.com/Muhammaduazir69/ns3-ntn-toolkit.git ns-3-dev
-cd ns-3-dev/contrib && git clone https://github.com/sns3/sns3-satellite.git satellite && cd ../..
+(cd ns-3-dev && contrib/sns3-patches/fetch-sns3.sh)   # pinned SNS3 base + toolkit patch
 docker build -t uzairdocker69/ns3-ntn-toolkit:latest \
     -f ns-3-dev/distribution/docker/Dockerfile .
 ```
@@ -74,6 +74,13 @@ Multi-stage build: the builder stage configures and compiles; the runtime
 stage carries the built tree plus the toolchain `./ns3 run` needs. Expect
 **~7.5 GB extracted**: the SNS3 satellite module's antenna-pattern and
 constellation data accounts for most of it.
+
+## License of the image
+
+The toolkit's own code and ns-3 are GPL-2.0-only. The image also contains the
+SNS3 `satellite` module, whose `LICENSE` file is GPL-3.0 (most of its source
+headers state GPL version 2). The image label is therefore
+`GPL-2.0-only AND GPL-3.0-only`.
 
 ## What's NOT in the image
 

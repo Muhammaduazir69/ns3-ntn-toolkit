@@ -306,6 +306,8 @@ class OranNtnSpaceRic : public Object
 
     // Local state
     std::map<uint32_t, E2KpmReport> m_localKpm;        //!< Latest per-UE KPM
+    std::map<uint32_t, Time> m_localKpmArrival;        //!< when that KPM arrived
+    std::map<uint32_t, Time> m_lastAutoHoAt;           //!< last autonomous HO per UE
     std::map<uint32_t, double> m_beamLoads;             //!< per-beam traffic load
 
     // Autonomous decision buffer (to sync when ground link returns)

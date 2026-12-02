@@ -9,6 +9,7 @@
 
 #include "thz-ntn-mac.h"
 
+#include "thz-ntn-link-geometry.h"
 #include "thz-ntn-molecular-absorption.h"
 
 #include <ns3/double.h>
@@ -33,7 +34,6 @@ NS_OBJECT_ENSURE_REGISTERED(ThzNtnMac);
 
 // Physical constants
 static constexpr double SPEED_OF_LIGHT = 299792458.0;   // m/s
-static constexpr double EARTH_RADIUS_M = 6371000.0;     // m
 
 TypeId
 ThzNtnMac::GetTypeId()
@@ -198,59 +198,29 @@ ThzNtnMac::ComputeLinkGeometry(Ptr<MobilityModel> txMobility,
 {
     NS_LOG_FUNCTION(this);
 
-    Vector txPos = txMobility->GetPosition();
-    Vector rxPos = rxMobility->GetPosition();
-
-    // 3D Euclidean distance
-    double dx = txPos.x - rxPos.x;
-    double dy = txPos.y - rxPos.y;
-    double dz = txPos.z - rxPos.z;
-    distanceM = std::sqrt(dx * dx + dy * dy + dz * dz);
-
-    // Altitude estimation: in ns-3 geocentric coordinates, altitude
-    // is the distance from Earth centre minus Earth radius.
-    // For Cartesian positions, use magnitude from origin.
-    double txR = std::sqrt(txPos.x * txPos.x + txPos.y * txPos.y + txPos.z * txPos.z);
-    double rxR = std::sqrt(rxPos.x * rxPos.x + rxPos.y * rxPos.y + rxPos.z * rxPos.z);
-
-    // Local ENU scenario (both ends well inside the Earth radius from the
-    // origin): altitude is z and elevation is measured from the local
-    // horizontal. Treating such positions as geocentric clamped both
-    // altitudes to zero and evaluated a ground-to-satellite link as if it
-    // never left the ground.
-    if (std::max(txR, rxR) < 0.9 * EARTH_RADIUS_M)
+    // Shared Earth-space geometry (ThzNtnLinkGeometry, the M6/M7 fix of the
+    // first audit): WGS-84 geodetic altitudes and elevation about the
+    // ellipsoid normal for ECEF positions, z and atan2(dz, horizontal) for a
+    // local ENU frame. This method used a spherical 6371 km radius, so a
+    // terminal on the equator sat 7.1 km up and the sub-band absorption
+    // missed nearly all of the water vapor (0.18 instead of 9 dB at 300 GHz,
+    // zenith); it also took the geocentric position of geocentric models
+    // only through GetPosition().
+    const ThzNtnLinkGeometry g =
+        ThzNtnLinkGeometry::Compute(PeekPointer(txMobility), PeekPointer(rxMobility));
+    distanceM = g.slantM;
+    elevationDeg = g.elevationDeg;
+    const Vector txPos = ThzNtnLinkGeometry::PositionOf(PeekPointer(txMobility));
+    const Vector rxPos = ThzNtnLinkGeometry::PositionOf(PeekPointer(rxMobility));
+    if (g.ecef)
     {
-        altTx_km = std::max(0.0, txPos.z / 1000.0);
-        altRx_km = std::max(0.0, rxPos.z / 1000.0);
-        const double horiz = std::hypot(dx, dy);
-        elevationDeg = distanceM > 0.0 ? std::atan2(std::abs(dz), horiz) * 180.0 / M_PI : 90.0;
-        NS_LOG_DEBUG("LinkGeometry (ENU): dist=" << distanceM << " m, elev=" << elevationDeg);
-        return;
-    }
-
-    altTx_km = std::max(0.0, (txR - EARTH_RADIUS_M) / 1000.0);
-    altRx_km = std::max(0.0, (rxR - EARTH_RADIUS_M) / 1000.0);
-
-    // Elevation angle from the lower node's perspective
-    double lowerR = std::min(txR, rxR);
-    double higherR = std::max(txR, rxR);
-
-    // Triangle Earth centre, lower node, higher node: the angle at the lower
-    // node between the centre and the higher node is
-    //   cos(psi) = (lowerR^2 + d^2 - higherR^2) / (2 lowerR d),
-    // and elevation = psi - 90 deg (zenith: psi = 180, elevation 90). The
-    // former 90 - psi gave -90 deg at zenith: every link looked below the
-    // horizon.
-    if (distanceM > 0.0 && lowerR > 0.0)
-    {
-        double cosPsi = (lowerR * lowerR + distanceM * distanceM - higherR * higherR) /
-                        (2.0 * lowerR * distanceM);
-        cosPsi = std::max(-1.0, std::min(1.0, cosPsi));
-        elevationDeg = std::acos(cosPsi) * 180.0 / M_PI - 90.0;
+        altTx_km = std::max(0.0, ThzNtnLinkGeometry::EcefToGeodetic(txPos).z / 1000.0);
+        altRx_km = std::max(0.0, ThzNtnLinkGeometry::EcefToGeodetic(rxPos).z / 1000.0);
     }
     else
     {
-        elevationDeg = 90.0; // directly overhead
+        altTx_km = std::max(0.0, txPos.z / 1000.0);
+        altRx_km = std::max(0.0, rxPos.z / 1000.0);
     }
 
     NS_LOG_DEBUG("LinkGeometry: dist=" << distanceM << " m, altTx=" << altTx_km

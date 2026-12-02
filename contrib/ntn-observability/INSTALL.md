@@ -1,4 +1,4 @@
-# Install & run — ntn-observability
+# Install & run: ntn-observability
 
 <p align="center">
   <a href="README.md">Module README</a>
@@ -21,9 +21,9 @@
 NetSimulyzer JSON exporter, reproducibility manifests, and pre-built Grafana
 dashboards. The recommended way to run it is inside the
 [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit) tree (branch
-`ntn-integration-v4`), where every dependency below is already present. It also
-builds on a vanilla ns-3.49 tree once the sibling toolkit modules in section 2
-are added.
+`ntn-integration-v4`), where every dependency below is already present. The
+library itself links only ns-3 `core`, `network` and `mobility`; the examples need
+the toolkit modules in section 2.
 
 ---
 
@@ -32,11 +32,11 @@ are added.
 | Component | Version |
 |---|---|
 | OS | Linux (Ubuntu 24.04+ / Fedora 39+ recommended; Ubuntu 22.04 needs CMake ≥ 3.25 from pip or Kitware) |
-| C++ compiler | gcc ≥ 11.1 or clang ≥ 17 |
+| C++ compiler | gcc ≥ 11 or clang ≥ 17 |
 | CMake | ≥ 3.25 |
 | Python | ≥ 3.10 |
 | ns-3 | **3.49**, with 5G-LENA v5.2 (`contrib/nr`) in the toolkit tree |
-| Disk | ~6 GB after build (incl. SNS3 TLE data) |
+| Disk | ~6 GB after build (incl. SNS3 data) |
 
 The optional Grafana stack needs Docker + Docker Compose (InfluxDB 2.7,
 Grafana 10.4, Telegraf sidecar).
@@ -45,8 +45,8 @@ Grafana 10.4, Telegraf sidecar).
 
 ## 2. Dependencies
 
-The library (`CMakeLists.txt`) links only ns-3 `core`, `network`, and `mobility`
-— no other module dependencies for the library itself. The examples link extra
+The library (`CMakeLists.txt`) links only ns-3 `core`, `network`, and `mobility`,
+with no other module dependencies for the library itself. The examples link extra
 sibling modules through their own `examples/CMakeLists.txt`; install whichever you
 need under `contrib/` before configuring.
 
@@ -63,13 +63,12 @@ components). Inside `ns3-ntn-toolkit` all four are already in `contrib/`.
 Both packet examples run real mmwave NR NTN cells, so `contrib/mmwave` (and its
 bundled `lte` dependency) must be present:
 
-```bash
-cd contrib/
-git clone https://github.com/nyuwireless-unipd/ns3-mmwave.git mmwave
-cd ..
-```
+`contrib/mmwave` in the toolkit is a patched copy that is tied to the toolkit's `src/lte`
+fork. Use that copy (it is part of the toolkit checkout). The upstream
+`nyuwireless-unipd/ns3-mmwave` repository has not been test-built against this tree and
+is not a drop-in replacement.
 
-### 2c. NetSimulyzer (BUNDLED — v1.0.13)
+### 2c. NetSimulyzer (BUNDLED: v1.0.13)
 
 The NIST NetSimulyzer module (**v1.0.13**) is now **bundled** in the toolkit
 under `contrib/netsimulyzer`. When present, the optional
@@ -94,7 +93,7 @@ git clone -b ntn-integration-v4 \
 ```
 
 Docker image (everything pre-built): `uzairdocker69/ns3-ntn-toolkit:latest`
-(or `:latest`).
+(or the pinned release tag `:3.0.1`).
 
 ### Standalone repo
 
@@ -129,7 +128,7 @@ You still need the section 2 dependencies (`ntn-traffic`, `ntn-cho`,
 Binaries land in `build/contrib/ntn-observability/examples/` as
 `ns3.49-<name>-default`.
 
-### 5a. ntn-observability-demo — end-to-end telemetry
+### 5a. ntn-observability-demo: end-to-end telemetry
 
 ```bash
 ./ns3 run "ntn-observability-demo --simTime=20 --runId=local-1 --influxFile=/tmp/run.lp --netSim=/tmp/run.json"
@@ -141,9 +140,9 @@ A real mmwave NR cell (SGP4 satellite, TR 38.811 UE, saturating eMBB
 Outputs: line-protocol file at `--influxFile` (default
 `/tmp/ntn-observability-demo.lp`), NetSimulyzer JSON at `--netSim` (default
 `/tmp/ntn-observability-demo.json`), and `sim_health.csv` in `--outputDir`. Args:
-`simTime`, `runId`, `influxFile`, `udpHost`, `udpPort`, `netSim`, `outputDir`.
+`simTime`, `runId`, `radio`, `influxFile`, `udpHost`, `udpPort`, `netSim`, `outputDir`.
 
-### 5b. ntn-observability-traffic — instrumented real LEO downlink
+### 5b. ntn-observability-traffic: instrumented real LEO downlink
 
 ```bash
 ./ns3 run "ntn-observability-traffic --simSeconds=40 --out=/tmp/ntn-obs.lp"
@@ -154,10 +153,10 @@ KPIs as line protocol under measurement `ntn_downlink`. Outputs: line-protocol
 file at `--out` (default `ntn-observability-traffic.lp`), per-flow KPM series
 `ntn-observability-traffic_kpm_series.csv` / `.lp` (auto-exported by
 `EnableAiFlowMonitor`), a per-second console table, and `sim_health.csv` in
-`--outputDir`. Args: `simSeconds`, `leoAltKm`, `freqGHz`, `satEirpDbm`, `out`,
+`--outputDir`. Args: `simSeconds`, `leoAltKm`, `freqGHz`, `satEirpDbm`, `radio`, `out`,
 `influxHost`, `influxPort`, `outputDir`.
 
-### 5c. ntn-netsimulyzer-official-demo — official NetSimulyzer (optional)
+### 5c. ntn-netsimulyzer-official-demo: official NetSimulyzer (optional)
 
 Built only when `contrib/netsimulyzer` (v1.0.13) is present.
 
@@ -166,7 +165,7 @@ Built only when `contrib/netsimulyzer` (v1.0.13) is present.
 ```
 Drives the official usnistgov NetSimulyzer module from the toolkit's real SGP4 +
 TR 38.811 mobility, writing the official NetSimulyzer JSON to `--out`. Args:
-`sats`, `ues`, `duration`, `altitude`, `out`.
+`sats`, `ues`, `duration`, `altitude`, `radio`, `out`, `outputDir`, `cellBeam`.
 
 ---
 
@@ -175,7 +174,7 @@ TR 38.811 mobility, writing the official NetSimulyzer JSON to `--out`. Args:
 ```bash
 ./test.py --suite=ntn-observability
 ```
-The suite has 10 unit tests: five for the sinks and schema (line-protocol encode,
+Two suites, 26 test cases at the time of writing. They include five for the sinks and schema (line-protocol encode,
 line-protocol escaping, Influx file-sink round-trip, NetSimulyzer JSON shape,
 pinned metric-schema stability) and five for the repro-manifest family (JSON
 round-trip, schema-header presence, unknown-key tolerance, malformed-JSON
@@ -198,11 +197,11 @@ simulation-time stamps to ingest time.
 
 ## 8. Common issues
 
-**Examples missing after configure** — `ntn-observability-demo` /
+**Examples missing after configure**: `ntn-observability-demo` /
 `ntn-observability-traffic` need `ntn-traffic`, `ntn-cho`, `ntn-constellation`
 (and `ntn-rrc` for the demo) plus `mmwave` in `contrib/` (section 2).
 
-**`ntn-netsimulyzer-official-demo` missing** — it is built only when
+**`ntn-netsimulyzer-official-demo` missing**: it is built only when
 `contrib/netsimulyzer` (v1.0.13) is present; it ships bundled inside the toolkit.
 
 ---

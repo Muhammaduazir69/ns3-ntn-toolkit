@@ -50,10 +50,13 @@ def run_single_ns3(path, pname, setting=None, env=None, show_output=False):
                                 stdin=subprocess.PIPE,
                                 start_new_session=True)
     else:
+        # Discard the output. A PIPE that nobody reads fills after about 64 KB
+        # of ns-3 output; ns-3 then blocks in write() and the Python side waits
+        # forever on the semaphore.
         proc = subprocess.Popen(cmd, shell=True, text=True, env=env,
                                 stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
                                 start_new_session=True)
 
     return cmd, proc
@@ -107,9 +110,14 @@ class Experiment:
                  cpp2pyMsgName="My Cpp to Python Msg",
                  py2cppMsgName="My Python to Cpp Msg",
                  lockableName="My Lockable"):
-        if self._created:
+        # The flag lives on the class. Assigning through `self` would create an
+        # instance attribute and the guard would never fire.
+        if Experiment._created:
             raise Exception('ns3ai_utils: Error: Experiment is singleton')
-        self._created = True
+        Experiment._created = True
+        self._owns_singleton = True
+        self.proc = None
+        self.simCmd = None
         self.targetName = targetName  # ns-3 target name, not file name
         os.chdir(ns3Path)
         self.msgModule = msgModule
@@ -137,8 +145,14 @@ class Experiment:
         print('ns3ai_utils: Experiment initialized')
 
     def __del__(self):
+        # A rejected second instance never owned the singleton and has nothing
+        # to release.
+        if not getattr(self, '_owns_singleton', False):
+            return
         self.kill()
-        del self.msgInterface
+        if hasattr(self, 'msgInterface'):
+            del self.msgInterface
+        Experiment._created = False
         print('ns3ai_utils: Experiment destroyed')
 
     # run ns3 script in cmd with the setting being input
@@ -164,7 +178,7 @@ class Experiment:
             self.simCmd = None
 
     def isalive(self):
-        return self.proc.poll() is None
+        return self.proc is not None and self.proc.poll() is None
 
 
 __all__ = ['Experiment']

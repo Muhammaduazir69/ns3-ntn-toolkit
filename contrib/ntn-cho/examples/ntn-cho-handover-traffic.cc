@@ -12,7 +12,10 @@
  * approaches, and the handover falls out of the genuine orbital crossover.
  * UEs move under 3GPP TR 38.811 §6.1.1.1 class mobility (real MobilityModel).
  *
- * Mechanism selectable: --trigger=tte-aware|ltm|pcho, --rachLess=1 (RCHO).
+ * Mechanism selectable: --trigger=tte-aware|ltm|pcho|a3|d1|t1|d2|elevation|ta,
+ * --rachLess=1 (RCHO). Here --trigger=t1 runs the serving time-to-exit
+ * fallback (no absolute t1-Threshold is configured) and --trigger=d1 measures
+ * against the moving beam center (no fixed reference locations are configured).
  * Only the CHO trigger decides (P0-4). The earlier example-level rule
  * "candidate predicted 1 dB better" is opt-in (--fallback=1) and its handovers
  * are reported as "baseline rule", never as CHO handovers.
@@ -250,7 +253,6 @@ main(int argc, char* argv[])
     double freqGHz = 2.185; // TS 38.101-5 n256 DOWNLINK block (2170-2200 MHz).
     double satEirpDbm = -1.0; // sentinel: backend-appropriate default chosen below
     double tteMinSec = 3.0;
-    double hoHystDb = 2.0; // A3 hysteresis for the actuated NR X2 handover
     std::string trigger = "tte-aware";
     std::string radio = "nr"; // radio backend: "nr" (5G-LENA FR1, 30 kHz SCS) | "mmwave" (FR2)
     bool rachLess = false;
@@ -272,11 +274,12 @@ main(int argc, char* argv[])
     cmd.AddValue("satEirpDbm", "-1 = TR 38.821 Set-1 S-band EIRP density (34 dBW/MHz); otherwise conducted power at the array input (dBm)", satEirpDbm);
     cmd.AddValue("radio", "Radio backend: nr (5G-LENA FR1, 30 kHz SCS) | mmwave (FR2)", radio);
     cmd.AddValue("tteMinSec", "Minimum TTE for CHO admission (s)", tteMinSec);
-    cmd.AddValue("hoHystDb", "A3 hysteresis (dB) for the actuated NR X2 handover", hoHystDb);
     cmd.AddValue("trigger",
                  "Handover trigger: tte-aware|ltm|pcho|a3|d1|t1|d2|elevation|ta "
-                 "(a3/d1/t1 = Rel-17 CondEvents, d2 = Rel-18 CondEventD2, "
-                 "elevation/ta = TR 38.821-studied mechanisms)",
+                 "(a3 = Rel-17 CondEventA3; d1 = CondEventD1 thresholds on the moving "
+                 "beam-center fallback, not fixed reference locations; t1 = serving "
+                 "time-to-exit fallback, not the absolute t1-Threshold window; "
+                 "d2 = Rel-18 CondEventD2; elevation/ta = TR 38.821-studied mechanisms)",
                  trigger);
     cmd.AddValue("rachLess", "RACH-less execution (ephemeris TA pre-comp)", rachLess);
     cmd.AddValue("satsPerPlane", "Walker in-plane satellites (spacing)", satsPerPlane);
@@ -414,13 +417,15 @@ main(int argc, char* argv[])
         rs.SetSatConductedPowerDbm(satEirpDbm);
     }
     // ACTUATED handover: hand BOTH satellites to the radio helper as gNBs and
-    // arm the real NR A3-RSRP + X2 handover, so a UE physically moves to the
-    // neighbour cell on measured RSRP (not just a decision-model counter). The
-    // candidate sat was previously created but never given to the radio.
+    // stand up the X2 between them, so a CHO decision physically moves the UE
+    // to the neighbour cell through TriggerHandover (not just a decision-model
+    // counter). The hysteresis and time-to-trigger given here configure the
+    // vendored A3 algorithm, which SetAutonomousHandover(false) below leaves
+    // uninstalled, so they have no effect in this example.
     NodeContainer gnbSats;
     gnbSats.Add(servSat.Get(0));
     gnbSats.Add(candSat.Get(0));
-    rs.SetHandover(true, hoHystDb, MilliSeconds(256));
+    rs.SetHandover(true, /*hysteresisDb=*/2.0, MilliSeconds(256));
     // The CHO below is the ONLY decision maker: keep the X2 for its
     // TriggerHandover but do not install the vendored A3 as well. With both
     // armed, A3 moved the UE back within about a second of every CHO
@@ -479,6 +484,15 @@ main(int argc, char* argv[])
         Ptr<NtnOrbitPredictor> orbit = choHelper->GetOrbitPredictor();
         NS_ABORT_MSG_IF(!orbit || orbit->CountFrozenSatellites() > 0,
                         "CHO predictor still has stationary satellites");
+        // The time-to-exit rule compares the serving cell's exit against the
+        // candidate's. With the 120 s default horizon both saturate at 120 s
+        // for the first seconds of this pass (the -3 dB steered-beam contour
+        // is about 900 km of ground range at 550 km, so the serving cell exits
+        // near 130 s and the approaching neighbour near 200 s), and a tie at
+        // the horizon carries no information. Cover the whole pass, as the
+        // MaxPredictionWindow attribute documents.
+        choHelper->GetTteEstimator()->SetAttribute("MaxPredictionWindow",
+                                                   TimeValue(Seconds(600.0)));
     }
 
     g_cho = choHelper->CreateChoAlgorithm();
@@ -528,6 +542,13 @@ main(int argc, char* argv[])
         cfg.triggerType = NtnChoAlgorithm::TRIGGER_TTE_AWARE;
     }
     cfg.orbitAltitudeKm = leoAltKm;
+    // Earth-moving cells have no fixed reference location, so the time-to-exit
+    // trigger admits on quality and predicted exit alone. With the D1 gate left
+    // on (its reference is the candidate's sub-satellite point, about 500 km
+    // from the UEs at t = 0 and closing at about 7 km/s) the 50 km default
+    // threshold was first met near 64 s, after the 60 s default run had ended,
+    // so the default run could not hand over.
+    cfg.tteRequireD1 = false;
     cfg.rachLess = rachLess;
     cfg.tteMinimum = Seconds(tteMinSec);
     cfg.qualityThreshold_dB = 8.0;
@@ -637,12 +658,13 @@ main(int argc, char* argv[])
                 g_handovers, trigger.c_str(), actuatedHo, rs.GetRxThroughputMbps(),
                 rs.GetMeanDlSinrDb(), g_sinrAtHo, st.lastInterruptionMs, st.rachLessExecutions,
                 rs.GetUeServingCellId(0)); // CHO-25: the radio's serving cell, not the model's
-    // NOTE: "CHO decisions" is the ntn-cho algorithm's trigger count; "ACTUATED
-    // X2 handovers" is how many times a UE was physically moved to the neighbour
-    // gNB by the real NR A3-RSRP + X2 machinery. On a real LEO pass the RSRP
-    // crossover between two co-altitude sats is slow, so the actuated count can
-    // be small over a short window — exactly why ntn-cho adds elevation/TTE/D2
-    // triggers. Lengthen --simSeconds or lower --hoHystDb to force a crossover.
+    // NOTE: "CHO decisions" counts the cell changes the ntn-cho algorithm (or
+    // the opt-in baseline rule) requested; "ACTUATED X2 handovers" counts the
+    // X2 handovers the RRC completed for them through TriggerHandover. The
+    // vendored A3 algorithm is not installed here, so nothing else moves a UE.
+    // On a real LEO pass the measured crossover between two co-altitude sats is
+    // slow, so the measurement triggers (a3, ltm) may not fire in a short
+    // window; lengthen --simSeconds for those.
 
     Simulator::Destroy();
     return 0;

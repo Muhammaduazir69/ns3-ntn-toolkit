@@ -158,7 +158,11 @@ HapsTrajectoryTrace::InterpolateAt(double time_s) const
     HapsTrajectorySample out;
     out.time_s = time_s;
     out.lat_deg = LerpDouble(lo.lat_deg, hi.lat_deg, t);
-    out.lon_deg = LerpDouble(lo.lon_deg, hi.lon_deg, t);
+    // Short way across the antimeridian.
+    double dLon = hi.lon_deg - lo.lon_deg;
+    dLon -= 360.0 * std::round(dLon / 360.0);
+    out.lon_deg = lo.lon_deg + t * dLon;
+    out.lon_deg -= 360.0 * std::round(out.lon_deg / 360.0);
     out.alt_m = LerpDouble(lo.alt_m, hi.alt_m, t);
     out.has_heading = lo.has_heading && hi.has_heading;
     if (out.has_heading)

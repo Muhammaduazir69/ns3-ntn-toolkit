@@ -63,8 +63,10 @@ SaginA2gPropagationLossModel::GetTypeId()
                           MakeBooleanAccessor(&SaginA2gPropagationLossModel::m_applyShadowFading),
                           MakeBooleanChecker())
             .AddAttribute("DecorrelationDistanceM",
-                          "Endpoint displacement (m) beyond which the cached LOS/"
-                          "shadowing realisation for a pair is re-drawn.",
+                          "Endpoint displacement (m) beyond which the LOS/shadowing "
+                          "realization of a pair is advanced with the TR 38.901 "
+                          "exponential spatial correlation (it is not redrawn "
+                          "independently).",
                           DoubleValue(10.0),
                           MakeDoubleAccessor(&SaginA2gPropagationLossModel::m_decorrM),
                           MakeDoubleChecker<double>(0.0));
@@ -115,21 +117,61 @@ SaginA2gPropagationLossModel::DoCalcRxPower(double txPowerDbm,
     // 2-D (ground-projected) separation feeds the LOS-probability model.
     const double d2d = std::sqrt(dx * dx + dy * dy);
 
-    // --- Per-pair cached stochastic realisation (LOS state + shadowing) -----
-    // Re-drawn only when the pair is new or has decorrelated (either endpoint
-    // moved > m_decorrM), NOT on every call — otherwise the fading would become
-    // per-transport-block white noise.
+    // --- Per-pair stochastic realization (LOS state + shadowing) -----------
+    // Held while neither endpoint has moved more than m_decorrM, so the fading
+    // is not per-transport-block white noise. When an endpoint has moved by
+    // delta, the realization is ADVANCED, not redrawn: each state is driven by
+    // a standard Gaussian updated as g <- R g + sqrt(1 - R^2) w with
+    // R = exp(-delta / d_corr), the exponential spatial autocorrelation of
+    // TR 38.901 Sec. 7.4.4 (shadow fading) and 7.6.3.3 (LOS state). The
+    // independent redraw every 10 m used before made a 20 m/s UAV flip
+    // LOS/NLOS every 0.5 s. LOS holds while Phi(g_LOS) < P_LOS, which for a
+    // fresh pair is the same Bernoulli(P_LOS) draw as before.
     const uint64_t key = PairKey(a, b);
     PairState& st = m_cache[key];
-    const bool moved = st.valid &&
-                       (CalculateDistance(pa, st.posA) > m_decorrM ||
-                        CalculateDistance(pb, st.posB) > m_decorrM);
+    const double moveM = st.valid ? std::max(CalculateDistance(pa, st.posA),
+                                             CalculateDistance(pb, st.posB))
+                                  : 0.0;
+    const bool moved = st.valid && moveM > m_decorrM;
     if (!st.valid || moved)
     {
+        auto gauss01 = [this]() {
+            // Box-Muller on the LOS stream (keeps the two-stream contract).
+            const double u1 = std::max(m_losRng->GetValue(), 1e-300);
+            const double u2 = m_losRng->GetValue();
+            return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * M_PI * u2);
+        };
+        // TR 38.901 Table 7.6.3.1-2 (LOS state) and Table 7.5-6 (shadow
+        // fading) correlation distances, by scenario.
+        double dLos = 50.0;
+        double dSfLos = 37.0;
+        double dSfNlos = 50.0;
+        if (m_scenario == A2gScenario::UMi_AV)
+        {
+            dSfLos = 10.0;
+            dSfNlos = 13.0;
+        }
+        else if (m_scenario == A2gScenario::RMa_AV)
+        {
+            dLos = 60.0;
+            dSfNlos = 120.0;
+        }
+        if (!st.valid)
+        {
+            st.gLos = gauss01();
+            st.zSf = m_sfRng->GetValue();
+        }
+        else
+        {
+            const double rLos = std::exp(-moveM / dLos);
+            st.gLos = rLos * st.gLos + std::sqrt(1.0 - rLos * rLos) * gauss01();
+            const double rSf = std::exp(-moveM / (st.los ? dSfLos : dSfNlos));
+            st.zSf = rSf * st.zSf + std::sqrt(1.0 - rSf * rSf) * m_sfRng->GetValue();
+        }
         if (m_drawLos)
         {
             const double pLos = A2gChannelTr36777::LosProbability(m_scenario, d2d, hUt);
-            st.los = (m_losRng->GetValue() < pLos);
+            st.los = (0.5 * std::erfc(-st.gLos / std::sqrt(2.0)) < pLos);
         }
         else
         {
@@ -140,7 +182,7 @@ SaginA2gPropagationLossModel::DoCalcRxPower(double txPowerDbm,
         {
             const double sigma =
                 A2gChannelTr36777::ShadowFadingSigmaDb(m_scenario, link, hUt);
-            st.sfDb = m_sfRng->GetValue() * sigma; // N(0, sigma^2)
+            st.sfDb = st.zSf * sigma; // N(0, sigma^2)
         }
         else
         {

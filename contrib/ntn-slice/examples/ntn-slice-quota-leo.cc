@@ -297,6 +297,17 @@ main(int argc, char* argv[])
         NS_ABORT_MSG_IF(!g.sched, "the gNB does not run NtnSliceQuotaScheduler");
         g.sched->SetQuotas(policy == "static" ? ParseList(quotas) : std::vector<double>{0.6, 0.25, 0.15});
         // RNTIs exist once the UEs have attached
+        // A UE that re-establishes its connection gets a new RNTI, and the scheduler puts an
+        // unknown RNTI in slice 0: refresh the binding every second.
+        rs.RegisterPeriodicCallback(Seconds(1.0), [numUes, &rs](Time) {
+            for (uint32_t u = 0; u < numUes; ++u)
+            {
+                if (const uint16_t rnti = rs.GetUeRnti(u))
+                {
+                    g.sched->SetSliceOfRnti(rnti, kSliceOfProfile[u % 3]);
+                }
+            }
+        });
         Simulator::Schedule(Seconds(0.5), [numUes, &rs, policy]() {
             for (uint32_t u = 0; u < numUes; ++u)
             {

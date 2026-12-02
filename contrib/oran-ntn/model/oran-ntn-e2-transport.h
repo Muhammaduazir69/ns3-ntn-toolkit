@@ -281,6 +281,7 @@ class OranNtnE2Transport : public Object
     Time m_gwToRic{MilliSeconds(1)};
     Time m_refresh{MilliSeconds(100)};
     EventId m_refreshEvent;
+    EventId m_startEvent; //!< the deferred Start(), cancelled on dispose
     uint32_t m_sctpPad{28};
     Protocol m_proto{Protocol::Udp};
     double m_per{0.0};

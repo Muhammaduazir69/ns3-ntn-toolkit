@@ -40,7 +40,7 @@ If chat is more your speed, you can join the ns-3 Zulip channel:
 
 * [Join the ns-3 Zulip chat](https://ns-3.zulipchat.com/)
   * Even though Zulip is a chat service, sometimes it takes several hours
-      for community members to respond &mdash; please be patient!
+      for community members to respond, so please be patient!
   * Use the `#general` channel for general questions or discussion about ns-3
   * Use the `#GSoC` channel for questions about GSoC
   * There are many other channels available, check the channel list
@@ -58,7 +58,7 @@ The ns-3 project maintains the documentation in different places, depending on t
 
 ### ns-3 Modules
 
-ns-3 is an open source project &mdash; it's made up of [49 modules](https://gitlab.com/nsnam/ns-3-dev/tree/master/src). When you initially consider contributing to ns-3, you might be unsure about which of those 49 modules implements the functionality you want to change or report a bug for. This section should help you with that.
+ns-3 is an open source project: it's made up of [49 modules](https://gitlab.com/nsnam/ns-3-dev/tree/master/src). When you initially consider contributing to ns-3, you might be unsure about which of those 49 modules implements the functionality you want to change or report a bug for. This section should help you with that.
 
 ns-3 is intentionally very modular, and it's possible that a feature you need or a technology you may want to use is not coming from the official repository, but rather from a [community maintained module](https://apps.nsnam.org/). Each community module has its own repository too, and it should contain the information on how to integrate that code with ns-3. If you are looking, instead, more information on how to work with ns-3's official modules, please take a look first to the [model documentation](https://www.nsnam.org/docs/models/html/index.html).
 

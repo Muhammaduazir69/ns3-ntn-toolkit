@@ -1,4 +1,4 @@
-# Install & run — ntn-slice
+# Install & run: ntn-slice
 
 <p align="center">
   <a href="README.md">Module README</a>
@@ -20,8 +20,9 @@
 `ntn-slice` is an ns-3.49 contributed module. The recommended way to run it is
 inside the [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit)
 tree (branch `ntn-integration-v4`), where every dependency below is already
-present. It also builds on a vanilla ns-3.49 tree, the library links only the
-ns-3 core; the examples additionally need the sibling toolkit modules listed in
+present. The library links `nr`, `ntn-traffic` and `ntn-constellation` besides
+ns-3 `core`, `mobility` and `network`, so it does not build on a bare ns-3.49
+tree; the examples additionally need the sibling toolkit modules listed in
 section 2.
 
 ---
@@ -31,7 +32,7 @@ section 2.
 | Component | Version |
 |---|---|
 | OS | Linux (Ubuntu 24.04+ / Fedora 39+ recommended; Ubuntu 22.04 needs CMake ≥ 3.25 from pip or Kitware) |
-| C++ compiler | gcc ≥ 11.1 or clang ≥ 17 |
+| C++ compiler | gcc ≥ 11 or clang ≥ 17 |
 | CMake | ≥ 3.25 |
 | Python | ≥ 3.10 |
 | ns-3 | **3.49**, with 5G-LENA v5.2 (`contrib/nr`) in the toolkit tree |
@@ -42,32 +43,34 @@ section 2.
 
 ### 2a. Library
 
-The module library (`CMakeLists.txt`) links only the ns-3 **core** module.
-There are no other module dependencies for the library itself.
+The module library (`CMakeLists.txt`) links ns-3 `core`, `mobility` and `network`,
+5G-LENA `nr` (the toolkit's patched copy in `contrib/nr`), and the toolkit modules
+`ntn-traffic` and `ntn-constellation`. All of these must be present for the library
+to build and register.
 
 ### 2b. Toolkit siblings (REQUIRED for the examples)
 
-All three examples (`ntn-three-slice-leo-geo`, `ntn-slice-isolation-traffic`,
-`ntn-slice-real-stack`) run real per-slice traffic over a real mmwave NR cell,
+The six examples (`ntn-three-slice-leo-geo`, `ntn-slice-isolation-traffic`,
+`ntn-slice-real-stack`, `ntn-slice-quota-leo`, `ntn-slice-pass-leo`,
+`ntn-slice-tenants-leo`) run real per-slice traffic over a real mmwave NR cell,
 so they link the toolkit's **`ntn-traffic`** (`NtnRealStackHelper`, the
 standards traffic applications), **`ntn-cho`**, **`ntn-constellation`**
 (`Sgp4MobilityModel`), and **`mmwave`** (and its bundled `lte`).
 `ntn-slice-real-stack` additionally links **`ntn-observability`**. Inside
-`ns3-ntn-toolkit` these are already in `contrib/`; on a vanilla tree, clone
+`ns3-ntn-toolkit` these are already in `contrib/`; on another tree, copy
 `ntn-traffic`, `ntn-cho`, `ntn-constellation` and (if needed)
-`ntn-observability` from the toolkit into `contrib/`, and clone mmwave:
+`ntn-observability` from the toolkit into `contrib/`. For mmwave:
 
-```bash
-cd contrib/
-git clone https://github.com/nyuwireless-unipd/ns3-mmwave.git mmwave
-cd ..
-```
+`contrib/mmwave` in the toolkit is a patched copy that is tied to the toolkit's `src/lte`
+fork. Use that copy (it is part of the toolkit checkout). The upstream
+`nyuwireless-unipd/ns3-mmwave` repository has not been test-built against this tree and
+is not a drop-in replacement.
 
-### 2c. `ns3-ai` (OPTIONAL — RL path only)
+### 2c. `ns3-ai` (OPTIONAL: RL path only)
 
 The orchestrator's `(observation, action)` shape matches the `SliceEnv`
 Gymnasium wrapper in `ns3-ai`; that is only needed for the optional RL path,
-not for the C++ allocator. The C++ allocator and all three examples build and
+not for the C++ allocator. The C++ allocator and the examples build and
 run **without** `ns3-ai`.
 
 ---
@@ -84,7 +87,7 @@ git clone -b ntn-integration-v4 https://github.com/Muhammaduazir69/ns3-ntn-toolk
 GitLab mirror: `https://gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit`.
 Docker: `uzairdocker69/ns3-ntn-toolkit:latest`.
 
-### Standalone repo (into a vanilla ns-3.49 tree)
+### Standalone repo (into another ns-3.49 tree)
 
 ```bash
 cd contrib/
@@ -92,7 +95,7 @@ git clone -b ntn-slice-v4 https://github.com/Muhammaduazir69/ntn-slice.git
 cd ..
 ```
 
-Then add the sibling example modules from section 2 under `contrib/`.
+Then add the modules from section 2 under `contrib/`.
 
 ---
 
@@ -120,7 +123,8 @@ Then add the sibling example modules from section 2 under `contrib/`.
 ```
 
 Example target names: `ntn-three-slice-leo-geo`,
-`ntn-slice-isolation-traffic`, `ntn-slice-real-stack`. See the README for the
+`ntn-slice-isolation-traffic`, `ntn-slice-real-stack`, `ntn-slice-quota-leo`,
+`ntn-slice-pass-leo`, `ntn-slice-tenants-leo`. See the README for the
 full per-example argument list.
 
 ---
@@ -131,19 +135,20 @@ full per-example argument list.
 ./test.py --suite=ntn-slice
 ```
 
-The suite registers as `TestSuite("ntn-slice")` and has 7 unit tests (S-NSSAI
+Four suites (`ntn-slice`, `ntn-slice-depth`, `ntn-slice-cell-realism`,
+`ntn-slice-quota-scheduler`; 31 test cases at the time of writing). The base suite covers (S-NSSAI
 pack/unpack round-trip, selector first-match-wins, URLLC min-throughput
 preservation under contention, isolation-monitor breach detection, URLLC GEO
-mode-skip, three-slice co-existence, RL-shares honoured).
+mode-skip, three-slice co-existence, RL-shares honored).
 
 ---
 
 ## 7. Common issues
 
-**Examples missing after configure** — the examples need `ntn-traffic`,
+**Examples missing after configure**: the examples need `ntn-traffic`,
 `ntn-cho`, `ntn-constellation` and `mmwave` in `contrib/` (section 2), and
-`ntn-slice-real-stack` also needs `ntn-observability`; the library builds
-without them, the examples do not.
+`ntn-slice-real-stack` also needs `ntn-observability`. The library itself needs
+`nr`, `ntn-traffic` and `ntn-constellation` (section 2a).
 
 ---
 

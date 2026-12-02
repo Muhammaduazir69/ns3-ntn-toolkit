@@ -47,7 +47,7 @@ struct DlTtiRequest
     static constexpr MessageId kId = kDlTtiRequest;
 
     uint16_t sfn;                   //!< 0–1023
-    uint16_t slot;                  //!< 0–319 (per numerology)
+    uint16_t slot;                  //!< 0 to 159 (10 * 2^mu - 1, mu <= 4)
     uint8_t nPdusOfEachType[4];     //!< [PDCCH, PDSCH, CSI-RS, SSB]
     uint8_t numGroups;              //!< Tx beamforming groups
     std::vector<DlTtiPdu> pduList;
@@ -148,9 +148,10 @@ struct CrcIndication
         uint16_t harqId;
         bool tbCrcStatusOk;
         std::vector<bool> cbCrcStatusOk; //!< per CBG
-        int16_t ul_cqi;                  //!< signed dB (FAPI 222.10.04 addendum)
-        uint16_t timingAdvance;
-        uint16_t rssi;
+        int16_t ul_cqi;                  //!< toolkit encoding: integer dB. NOT the SCF UL_CQI
+                                         //!< (222.10.02: uint8, 0.5 dB steps from -64 dB, 255 invalid)
+        uint16_t timingAdvance;          //!< 0xFFFF = invalid / not measured
+        uint16_t rssi;                   //!< 0xFFFF = invalid / not measured
     };
     std::vector<CrcReport> crcList;
 };

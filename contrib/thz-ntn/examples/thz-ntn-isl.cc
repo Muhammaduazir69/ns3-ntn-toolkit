@@ -104,11 +104,23 @@ main(int argc, char* argv[])
                 "QPSK 1/2 stand-in), not an NR radio, so rx/tx is a budget check, not a\n"
                 "measured KPI. For measured KPIs see the *-traffic / *-real-stack examples.\n\n");
     // ---- Default parameters ----
+    // Default link, chosen so the cross-plane ISL of this scenario closes.
+    // Adjacent planes of the 72-plane shell are about 600 to 650 km apart at
+    // the equator. Budget at 300 GHz and 620 km:
+    //   EIRP        30 dBm + 60 dBi                         =  90.0 dBm
+    //   FSPL        20 log10(4 pi d f / c)                  = 197.8 dB
+    //   Rx power    90.0 - 197.8 + 60                       = -47.8 dBm
+    //   Noise       -174 + 10 log10(20e9) + NF 10           = -61.0 dBm
+    //   SNR                                                 = +13.2 dB
+    // which leaves about 12 dB over the QPSK 1/2 stand-in threshold (~1 dB).
+    // 60 dBi is a 0.41 m aperture at 300 GHz (G = 0.6 (pi D / lambda)^2,
+    // beamwidth about 0.17 deg). The former 40 dBi default (4 cm apertures)
+    // gave -26.8 dB over the same 20 GHz and delivered no packets.
     double freq = 300e9;
     double txPower = 30.0;
     double bandwidth = 20e9;
-    double txGain = 40.0;
-    double rxGain = 40.0;
+    double txGain = 60.0;
+    double rxGain = 60.0;
     double altitude = 550.0;
     double simTime = 60.0;
     // One receiver noise figure for the whole example. The distance table used
@@ -121,8 +133,8 @@ main(int argc, char* argv[])
     cmd.AddValue("freq", "Carrier frequency in Hz [default: 300e9]", freq);
     cmd.AddValue("txPower", "Transmit power in dBm [default: 30]", txPower);
     cmd.AddValue("bandwidth", "Channel bandwidth in Hz [default: 20e9]", bandwidth);
-    cmd.AddValue("txGain", "Tx antenna gain in dBi [default: 40]", txGain);
-    cmd.AddValue("rxGain", "Rx antenna gain in dBi [default: 40]", rxGain);
+    cmd.AddValue("txGain", "Tx antenna gain in dBi [default: 60]", txGain);
+    cmd.AddValue("rxGain", "Rx antenna gain in dBi [default: 60]", rxGain);
     cmd.AddValue("simTime", "Simulation time (s)", simTime);
     cmd.AddValue("noiseFigure", "Receiver noise figure in dB [default: 10]", noiseFigure);
     cmd.AddValue("outputDir", "Output directory", outputDir);
@@ -375,8 +387,9 @@ main(int argc, char* argv[])
                      "          pinned at 0 and every packet arrived regardless of the physics.\n"
                   << "          The dominant term is the noise bandwidth: --bandwidth="
                   << bandwidth << " puts the\n          thermal floor at -174 + "
-                  << 10.0 * std::log10(bandwidth) << " dB. A 1 GHz channel with 55 dBi\n"
-                  << "          apertures (about 0.23 m at 300 GHz) closes it at ~620 km.\n";
+                  << 10.0 * std::log10(bandwidth) << " dB. The defaults (20 GHz, 60 dBi\n"
+                  << "          apertures, about 0.41 m at 300 GHz) close it at ~620 km with\n"
+                  << "          about 12 dB of margin.\n";
     }
     isltimes.close();
     Simulator::Destroy();

@@ -127,6 +127,8 @@ class OranNtnChannelModel : public PropagationLossModel
                          Ptr<MobilityModel> b) const override;
 
     int64_t DoAssignStreams(int64_t stream) override;
+    /// Engine seed drawn from an ns-3 stream (reproducible under RngRun).
+    static uint32_t DefaultSeed();
 
   private:
     /**

@@ -5,10 +5,13 @@
 //
 // Rationale (STANDARDS_VALIDATION_GAP_ANALYSIS_2026-06-26 finding G1): the
 // NtnRealStackHelper measured plane installs Friis path loss (FSPL, valid as the
-// LEO mean) but the TR 38.811 excess terms — elevation-dependent atmospheric gas
-// absorption (ITU-R P.676), tropospheric scintillation (ITU-R P.618),
-// scenario-dependent clutter loss (TR 38.811 Table 6.6.2-1) and elevation-
-// dependent shadow fading (Table 6.6.2-1) — previously lived ONLY in
+// LEO mean) but the TR 38.811 excess terms (atmospheric gas absorption as a
+// three-step zenith constant per band scaled by 1/sin(elevation), not an ITU-R
+// P.676 computation; tropospheric scintillation after ITU-R P.618; clutter loss,
+// which is 0 dB because the link is always taken as LOS, so the LOS probability
+// of TR 38.811 Table 6.6.1-1 and the NLOS clutter values are not applied; and
+// elevation-dependent LOS shadow fading from Tables 6.6.2-1..3, S-band column
+// below 6 GHz and Ka-band column above) previously lived ONLY in
 // ntn-cho/model/ntn-measurement-model.cc, an analytical oracle that extends
 // Object (not PropagationLossModel) and therefore never reached the radio. This
 // class re-homes that SAME math as a chainable PropagationLossModel so it adds

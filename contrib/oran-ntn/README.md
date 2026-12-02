@@ -44,7 +44,10 @@ before it is an algorithm question. Where the RIC sits decides how stale its vie
 is when a decision lands, and whether the satellite can still act when its feeder
 link to the ground is down. `oran-ntn` makes those questions measurable in ns-3.
 The RIC placement is an experiment variable whose E2 latency comes from live slant
-geometry, the KPIs the xApps read are measured on a real NR NTN cell, and the
+geometry when the scenario binds it (`OranNtnRicPlacement::BindToGeometry` or the
+packet transport; otherwise the E2 node keeps a constant feeder delay), the KPIs
+the xApps read are measured on a real NR NTN cell when `OranNtnRealStackBinding`
+feeds them, and the
 helper counts how many decisions changed anything, not only how many were made.
 A decision that names a cell with no radio behind it is reported as a decision,
 not as a handover.
@@ -67,7 +70,10 @@ How a control loop runs:
    (`phy-trace` or, for scale-out cells, `geometry-budget`).
 3. `OranNtnE2Node` sends each indication one feeder delay up to the Near-RT RIC,
    optionally aligned to the 100 ms RIC tick. During a feeder outage it buffers
-   them (store and forward) and the Space RIC takes over on board.
+   them (store and forward), RC actions from the ground are not delivered to
+   that node (they fail and are traced as not executed), and the Space RIC
+   takes over on board, applying its decisions to the co-located E2 node
+   without a feeder leg.
 4. xApps decide; the conflict manager resolves contention; the RC action travels
    one feeder delay back down and reaches a registered actuator, for example
    `NtnRealStackHelper::TriggerHandover` or a beam loss model on the live channel.
@@ -122,6 +128,10 @@ What the campaign shows, at one gateway unless stated (mean ± 95 % interval ove
 
 ### Five concurrent xApps on the full constellation scenario
 
+> This table is from a stored run made when `CreateAllXapps` registered five
+> xApps. It registers thirteen now (see [Honest scope](#honest-scope)), so the
+> command below no longer reproduces a five-xApp run and its counts will differ.
+
 One run of `oran-ntn-full-scenario --duration=600 --numUes=20` (seed 1), stored in
 `papers/sim_runs/oran-ntn/run1/` (`xapp_metrics.csv`, `ric_metrics.txt`): 71 E2
 nodes, 5 xApps, 0 conflicts, 0 policy violations.
@@ -152,7 +162,7 @@ not the end-to-end loop.
 | A1 and intent leasing | `OranNtnA1PolicyManager`, `OranNtnA1Adapter`, OSC-aligned schema registry (`a1-policies/`), `OranNtnAuthorityLease`, `OranNtnContactPlan` | `model/oran-ntn-a1-interface.h`, `model/oran-ntn-authority-lease.h`, `model/oran-ntn-contact-plan.h` |
 | Cross-domain SMO | `OranNtnNwdaf`, `OranNtnTpnController`, `OranNtnCrossDomainSmo` | `model/oran-ntn-cross-domain.h` |
 | Payload and platform | `NtnFhSplitModel` (Opt 2, 7.2a, 7.2b, 8; `ChooseBestSplit()`), `NtnPlatformSpec` (UAV, HAP, LEO, MEO, GEO), `OranNtnRoleSwitch` (RU to RU+DU to full gNB) | `model/oran-ntn-fh-split.h`, `model/ntn-platform-spec.h` |
-| xApps | `OranNtnXappBase` (serving cell resolved by identity) and HO Predict, Beam Hop, Slice Manager, Doppler Comp, TN-NTN Steering; advanced xApps in the same directory | `model/oran-ntn-xapp-*.h` |
+| xApps | `OranNtnXappBase` (serving cell resolved by identity) and 13 catalogue xApps: HO Predict, Beam Hop, Slice Manager, Doppler Comp, TN-NTN Steering, Energy Harvest, Interference Mgmt, Multi Conn, Predictive Alloc, ISAC, THz Spectrum, THz Beam Mgmt, THz RIS | `model/oran-ntn-xapp-*.h` |
 | AI inference | `OranNtnOnnxXapp` (ONNX Runtime optional, heuristic fallback), gym environments, `OranNtnFederatedLearning` | `model/oran-ntn-onnx-xapp.h`, `model/oran-ntn-gym-*.h` |
 | Digital-twin loop | `OranNtnTwinPredictionConsumer` (loads the twin's `t_s,ueId,recommendedGnbId,confidence` file and fires `HANDOVER_TRIGGER` at `t_s`) | `model/oran-ntn-twin-prediction-consumer.h` |
 | Disaggregated gNB | `OranNtnSplitGnbEntity`, `OranNtnF1Interface`, `OranNtnOfhInterface` | `model/oran-ntn-split-gnb.h` |
@@ -194,18 +204,18 @@ Binaries land in `build/contrib/oran-ntn/examples/`; run them with
 
 | Example | What it measures | Actuates the radio |
 |---|---|:---:|
-| `oran-ntn-full-scenario` | 66-satellite SGP4 constellation, 5 xApps, conflict resolution, Space RIC autonomy during a feeder outage | no (records decisions) |
-| `oran-ntn-real-stack-scenario` | Near-RT RIC driven by measured mmWave PHY KPM on a real Walker pass | no |
-| `oran-ntn-ric-controlled-traffic` | closed loop: an E2SM-RC `BEAM_SWITCH` lands on the live channel and SINR, TBLER and goodput recover; compare `--xapp=1` with `--xapp=0` | yes |
+| `oran-ntn-full-scenario` | 66-satellite SGP4 constellation, the 13 catalogue xApps on an injected KPM feed, conflict resolution, Space RIC autonomy during a feeder outage | no (records decisions) |
+| `oran-ntn-real-stack-scenario` | Near-RT RIC driven by the measured serving SINR of a real cell (`nr` by default, `mmwave` optional) on a real Walker pass; RSRP, TTE and candidate cells are link-budget values | no |
+| `oran-ntn-ric-controlled-traffic` | closed loop: a `BEAM_SWITCH` RC action is applied to the live channel as a scalar beam gain (a loss offset of 10 log10 of the element count) and SINR, TBLER and goodput recover; by default the action goes straight to the E2 node, and through the RIC and conflict manager only with `--latencyProbe=1`; compare `--xapp=1` with `--xapp=0` | yes (scalar gain) |
 | `oran-ntn-gym-handover-example` | `OranNtnGymHandover` on the measured radio; the action leg travels xApp, RIC, E2, RC | yes |
-| `oran-ntn-ric-placement-ab` | reaction time (fade onset to beam actuation) and PHY recovery time per RIC placement | yes (beam restore) |
+| `oran-ntn-ric-placement-ab` | reaction time (fade onset to beam actuation) and PHY recovery time per RIC placement; the decision is a threshold function scheduled with `ComputeE2Delay`, with no RIC, E2 or xApp object in the loop | yes (fixed loss offset) |
 | `oran-ntn-feeder-mgmt` | A1 intent leasing and control placement under intermittent feeder links; 12 strategies (see Results) | control plane only, no radio |
-| `ntn-e2e-full-stack` | one cell feeding the RIC, the `ntn-slice` SLA monitor and an observability CSV | no |
+| `ntn-e2e-full-stack` | one cell feeding the RIC from RAN counters (`OranNtnRealStackBinding`), admitted xApps, the `ntn-slice` SLA monitor and an observability CSV; optional packet E2 transport | yes (handover, slice quota, Tx power) |
 | `oran-ntn-cross-domain-slice` | NWDAF, SMO and TPN path switch at the latency crossover between two satellites | example code sets rates and routes |
 | `oran-ntn-payload-options-ab` | measured one-way delay for transparent, O-RU, O-RU+O-DU and full gNB payloads | n/a |
 | `ntn-platform-latency-validation` | round trip per platform class (UAV, HAP, LEO, MEO, GEO) against its latency band | n/a |
 | `oran-ntn-emergency-communication` | gateway failure with a real 0.5 s backhaul outage, role switch to an on-board gNB, measured data-plane restoration, operator-defined emergency slice (SST 128, 5QI 69) | yes (role switch) |
-| `oran-ntn-e2-termination` | two-process E2 setup and indications over a real SCTP association (TCP fallback); exits non-zero on failure | n/a |
+| `oran-ntn-e2-termination` | two-process E2 setup and indications over a real SCTP association (TCP fallback); exits non-zero on failure. The agent side also sends the subscription and control requests, which E2AP defines as RIC-initiated | n/a |
 
 Common outputs (in `--outputDir`): `kpm_feed.csv` with a `provenance` column,
 `kpm_canonical.csv`, `action_log.csv`, `conflict_log.csv`, `xapp_metrics.csv`,
@@ -222,6 +232,7 @@ act on disjoint resources.
 | `AlignToControlLoop` | false | queue indications for the next RIC tick instead of running xApps inline |
 | `ControlLoopPeriod` | 100 ms | Near-RT RIC tick used by `AlignToControlLoop` |
 | `UnixEpochOffset` | 0 | offset added to timestamps for external consumers such as FlexRIC |
+| `PeriodicReportMaxAge` | 10 s | with periodic reporting on, a UE not measured for this long is no longer republished |
 
 ## Tests
 
@@ -230,6 +241,7 @@ act on disjoint resources.
 ./test.py -s oran-ntn-multi-tier-ric   # RT RIC bound, placement geometry, cross-domain loop, ONNX fallback
 ./test.py -s oran-ntn-ws4              # payload delay ladder, FH-split feasibility, endurance, role switch
 ./test.py -s oran-ntn-feeder-mgmt      # feeder-management strategies, leases, reconciliation
+./test.py -s oran-ntn-indepth          # E2 periodic and event reports, subscription lifecycle, measured flow into KPM
 ```
 
 `OranNtnHelperActuatorsWiredTest` drives a `BEAM_SWITCH` and a `HANDOVER_TRIGGER`
@@ -239,9 +251,12 @@ the RL action leg and the twin consumer.
 
 ## Dependencies
 
-- **Required, in tree:** `ntn-traffic` (`NtnRealStackHelper`, `NtnOranApplication`,
-  `NtnOranAiFlowMonitor`), `mmwave`, `satellite`, `ns3-ai-ntn`. Several examples
-  also use `ntn-constellation` and `ntn-cho`; `ntn-e2e-full-stack` uses `ntn-slice`.
+- **Required, linked by the library (`CMakeLists.txt`):** ns-3 `core`, `network`,
+  `mobility`, `spectrum`, `propagation`, `internet`, `point-to-point` and
+  `applications`; in tree `ntn-traffic` (`NtnRealStackHelper`,
+  `NtnOranApplication`, `NtnOranAiFlowMonitor`), `nr`, `mmwave`, `satellite`,
+  `ns3-ai-ntn`, `ntn-slice` and `thz-ntn`. Several examples also use
+  `ntn-constellation`, `ntn-cho`, `ntn-observability`, `lte` and `flow-monitor`.
 - **Optional, detected at configure time:** ONNX Runtime (`OranNtnOnnxXapp`
   inference), SQLite (`OranNtnDataRepository` backend), libsctp (FlexRIC bridge,
   TCP fallback when absent).
@@ -258,19 +273,49 @@ See [INSTALL.md](INSTALL.md) and the toolkit [INSTALL.md](../../INSTALL.md).
   itself but is not bit-conformant Aligned-PER, so an asn1c peer would not decode
   it. The FlexRIC listener (`flexric-bridge/e2-listener.cc`) echoes frame types
   and does not decode payloads; neither is on the in-simulation control path.
-- **Open loop by default.** The default RC handler records the decision and
-  returns success. A scenario closes the loop by registering an actuator
-  (`SetRcActionCallback`, `RegisterBeamLossModel`, `SetHandoverActuator`); without
-  one the generic path logs `actuated=false`.
+- **RC control bytes.** `OranNtnServiceModelRc` is toolkit framing of the three
+  Style 3 mobility actions, not the E2SM-RC ASN.1: it has no RIC Control Header
+  and no RAN Parameter list, and the UE id is not in the bytes. Only
+  `HANDOVER_TRIGGER` and `HANDOVER_CANCEL` are encoded; the E2 node decodes them
+  and checks the target cell, which catches a codec round-trip error and nothing
+  else. A handover control goes to the serving E2 node (`servingGnbId`, as
+  E2SM-RC Style 3 does) whenever the xApp fills it (ho-predict, tn-ntn-steering
+  and the gym do); only an action without it falls back to the target cell's node.
+- **E2 procedures.** Setup, Subscription, Indication and Control exist; Service
+  Update, Reset, Error Indication, and Insert and Policy actions do not. The
+  subscription reporting period is honored only after
+  `OranNtnE2Node::SetPeriodicReporting(true)`; by default an indication is
+  produced when the scenario submits a measurement. `E2Subscription::useIslRelay`
+  is carried but not acted on by the E2 node.
+- **Loop timing.** The Near-RT RIC loop is housekeeping (it restarts failed
+  xApps); xApps run on their own timers and no near-RT deadline is enforced in
+  the core. `RicMetrics::avgActionLatency` is the simulated time from action
+  build to routing, zero in normal use. Loop latency per stage comes from
+  `OranNtnLoopLatencyProbe`; deadline-miss figures come from the
+  `oran-ntn-feeder-mgmt` example.
+- **Feeder geometry.** `BindToGeometry` drives the delay only. It has no
+  visibility test, so the scenario gates outages with `SetFeederLinkAvailable`.
+- **A1.** `HO_THRESHOLD` policies are applied to every handover whatever their
+  `plane:<n>` scope, and `validFrom` is carried but not enforced.
+  `A1_GUIDED` conflict resolution falls back to xApp priority unless the scenario
+  calls `OranNtnConflictManager::SetA1PolicySource`.
+- **Open loop by default.** The default RC handler logs the decision and reports
+  `actuated=false` when no actuator is wired for the action type. A scenario
+  closes the loop by registering an actuator (`SetRcActionCallback`,
+  `RegisterBeamLossModel`, `SetHandoverActuator`, `SetSliceActuator`, or
+  `OranNtnRealStackBinding`, which wires handover, slice quota, Tx power and MCS
+  on the `nr` backend). No actuator exists for beam-hop, Doppler, dual
+  connectivity, interference nulling, compute throttle or the THz action types.
+- **xApp inputs.** `CreateAllXapps` starts all 13 catalogue xApps whether or not
+  an actuator exists (`CreateAdmittedXapps` filters). The energy, dual
+  connectivity and THz fields of `E2KpmReport` are filled by no measured
+  producer, so the energy-harvest, multi-conn, isac and THz xApps run on zero
+  defaults.
 - **AI.** No trained `.onnx` model ships. Without ONNX Runtime or a model,
   `OranNtnOnnxXapp` runs its registered heuristic; `IsModelLoaded()` says which.
 - **Experimental classes.** `OranNtnGymBeamHop`, `OranNtnGymPredictive`,
-  `OranNtnGymSlice`, `OranNtnGymSteering`, the THz xApps and
-  `OranNtnMmWaveBeamforming` are not yet exercised by any example or test.
-  `OranNtnHelper` methods `SetupMmWaveNtnStack`, `SetupDualConnectivity`,
-  `SetupAiIntegration`, `EnablePhyKpmExtraction`, `CreateAllAdvancedXapps`,
-  `SetupIslNetwork`, `SetupFederatedLearning` and `GetSatBridge` are declared but
-  not implemented; calling them is a link error.
+  `OranNtnGymSlice`, `OranNtnGymSteering` and `OranNtnMmWaveBeamforming` are not
+  yet exercised by any example.
 - **O1** is not modeled.
 
 ## Standards

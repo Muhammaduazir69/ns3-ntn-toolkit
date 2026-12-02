@@ -1,0 +1,818 @@
+diff --git a/model/nr-spectrum-phy.cc b/model/nr-spectrum-phy.cc
+index 3b995c6..8c3a85c 100644
+--- a/model/nr-spectrum-phy.cc
++++ b/model/nr-spectrum-phy.cc
+@@ -84,6 +84,7 @@ NrSpectrumPhy::DoDispose()
+     }
+ 
+     m_channel = nullptr;
++    m_servingCellTxMobility = nullptr;
+ 
+     if (m_interferenceData)
+     {
+@@ -748,6 +749,12 @@ NrSpectrumPhy::StartRx(Ptr<SpectrumSignalParameters> params)
+ 
+             if (dlCtrlRxParams->cellId == GetCellId())
+             {
++                // ntn-patch 27: remember who transmits the serving cell's downlink, so the UE
++                // can compute its uplink timing advance from the geometry (TS 38.213 4.2).
++                if (dlCtrlRxParams->txPhy)
++                {
++                    m_servingCellTxMobility = dlCtrlRxParams->txPhy->GetMobility();
++                }
+                 m_interferenceCtrl->StartRxMimo(params);
+                 StartRxDlCtrl(dlCtrlRxParams);
+ 
+@@ -1417,10 +1424,10 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
+     {
+     case TX:
+         // NTN patch (07 family): a half-duplex UE that is transmitting does not receive this
+-        // downlink control. Over NTN the UE keeps the slot timing it acquired at attach and
+-        // has no Timing Advance, so as the slant range drifts the round-trip-shifted symbols
+-        // slide across slot boundaries and can overlap its own uplink. Counted, see
+-        // GetDlCtrlRxDropCount(); a lost DL CTRL costs the UE a DCI.
++        // downlink control. Over NTN the UE's timing-advanced uplink (ntn-patch 27) leaves
++        // 2 x slant / c ahead of its downlink frame, so on a TDD carrier it can be on air when
++        // a later downlink control arrives. Counted, see GetDlCtrlRxDropCount(); a lost DL CTRL
++        // costs the UE a DCI.
+         ++m_dlCtrlRxDroppedHalfDuplex;
+         NS_LOG_WARN("Dropping received DL CTRL: half-duplex UE is transmitting");
+         return;
+@@ -1444,7 +1451,7 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
+                           << "and scheduling EndRx with delay " << params->duration);
+         // store the DCIs
+         m_rxControlMessageList = params->ctrlMsgList;
+-        Simulator::Schedule(params->duration, &NrSpectrumPhy::EndRxCtrl, this);
++        m_endRxDlCtrlEvent = Simulator::Schedule(params->duration, &NrSpectrumPhy::EndRxCtrl, this);
+         ChangeState(RX_DL_CTRL, params->duration);
+         break;
+     }
+@@ -1455,6 +1462,27 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
+     }
+ }
+ 
++bool
++NrSpectrumPhy::AbortDlCtrlRxForUplink()
++{
++    NS_LOG_FUNCTION(this);
++    if (m_isGnb || m_state != RX_DL_CTRL || !m_endRxDlCtrlEvent.IsPending())
++    {
++        return false;
++    }
++    // ntn-patch 27: a half-duplex UE whose timing-advanced uplink starts while a downlink
++    // control is still arriving transmits and gives up that PDCCH occasion (TS 38.213 11.1:
++    // a UE scheduled to transmit in flexible symbols does not receive in them). Counted with
++    // the other DL CTRL receptions lost to the UE's own transmission.
++    m_endRxDlCtrlEvent.Cancel();
++    m_interferenceCtrl->EndRx();
++    m_rxControlMessageList.clear();
++    ++m_dlCtrlRxDroppedHalfDuplex;
++    NS_LOG_WARN("Dropping the DL CTRL being received: half-duplex UE starts its uplink");
++    ChangeState(IDLE, Seconds(0));
++    return true;
++}
++
+ void
+ NrSpectrumPhy::StartRxUlCtrl(const Ptr<NrSpectrumSignalParametersUlCtrlFrame>& params)
+ {
+diff --git a/model/nr-spectrum-phy.h b/model/nr-spectrum-phy.h
+index f33e5af..c9d453f 100644
+--- a/model/nr-spectrum-phy.h
++++ b/model/nr-spectrum-phy.h
+@@ -731,8 +731,8 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
+ 
+     /**
+      * NTN patch: number of uplink-control receptions a gNB dropped because it was transmitting
+-     * on the carrier when they arrived (TDD half-duplex; over NTN without Timing Advance the
+-     * arrival is shifted by the round trip).
++     * on the carrier when they arrived (TDD half-duplex; over NTN with the UE timing advance
++     * off, NrUePhy::NtnUplinkTimingAdvance, the arrival is shifted by the round trip).
+      *
+      * @return the count
+      */
+@@ -740,7 +740,9 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
+ 
+     /**
+      * NTN patch: number of downlink-control receptions a UE dropped because it was transmitting
+-     * when they arrived (half-duplex; over NTN the timing drifts without Timing Advance).
++     * when they arrived, or abandoned because its timing-advanced uplink started during them
++     * (half-duplex TDD: over NTN the UE's uplink leaves 2 x slant / c ahead of its downlink
++     * frame, see AbortDlCtrlRxForUplink()).
+      *
+      * @return the count
+      */
+@@ -749,7 +751,7 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
+     /**
+      * NTN patch: number of data signals declined in StartRxData because a reception was already
+      * open with a different start time or duration. Over NTN with a real propagation delay and
+-     * no Timing Advance, the PUSCH of two UEs at different slant ranges reaches the gNB
++     * the UE timing advance off, the PUSCH of two UEs at different slant ranges reaches the gNB
+      * misaligned, and the later one is not decoded.
+      *
+      * @return the count
+@@ -758,15 +760,38 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
+ 
+     /**
+      * NTN patch: number of non-empty uplink data packets a gNB received for which it held no
+-     * expected transport block at the end of the reception, so they were skipped. Without
+-     * Timing Advance a PUSCH arrives after the slot the gNB prepared for it; the expected TB
+-     * may have been cleared by another reception in between.
++     * expected transport block at the end of the reception, so they were skipped. With the UE
++     * timing advance off a PUSCH arrives after the slot the gNB prepared for it; the expected
++     * TB may have been cleared by another reception in between.
+      *
+      * @return the count
+      */
+     uint64_t GetUlDataRxNoExpectedTbCount() const { return m_ulDataRxNoExpectedTb; }
+ 
++    /**
++     * ntn-patch 27: mobility of the node whose downlink control this UE last received from its
++     * serving cell (the cell's transmitter, e.g. the satellite carrying the gNB). The UE uses it
++     * with the channel's propagation delay model to compute its uplink timing advance
++     * (TS 38.213 4.2). Null at a gNB and before the first serving-cell DL CTRL.
++     *
++     * @return the serving transmitter's mobility, or nullptr
++     */
++    Ptr<MobilityModel> GetServingCellTxMobility() const { return m_servingCellTxMobility; }
++
++    /**
++     * ntn-patch 27: called by a UE PHY right before a timing-advanced uplink transmission. If a
++     * downlink control reception is still in progress, it is abandoned (the UE transmits and
++     * skips that PDCCH occasion, TS 38.213 11.1) and counted in GetDlCtrlRxDropCount().
++     *
++     * @return true when a reception was abandoned
++     */
++    bool AbortDlCtrlRxForUplink();
++
+   private:
++    /// ntn-patch 27: see GetServingCellTxMobility().
++    Ptr<MobilityModel> m_servingCellTxMobility;
++    /// ntn-patch 27: end of the DL CTRL reception in progress at a UE.
++    EventId m_endRxDlCtrlEvent;
+     /// NTN patch: half-duplex uplink-control drops, see GetUlCtrlDropCount().
+     uint64_t m_ulCtrlDroppedHalfDuplex{0};
+     /// NTN patch: half-duplex data drops, see GetDataDropCount().
+diff --git a/model/nr-ue-phy.cc b/model/nr-ue-phy.cc
+index 60a3085..b4a5a7d 100644
+--- a/model/nr-ue-phy.cc
++++ b/model/nr-ue-phy.cc
+@@ -14,6 +14,7 @@
+ 
+ #include "beam-manager.h"
+ #include "nr-ch-access-manager.h"
++#include "nr-gnb-net-device.h"
+ #include "nr-radio-bearer-tag.h"
+ #include "nr-ue-net-device.h"
+ #include "nr-ue-power-control.h"
+@@ -22,8 +23,11 @@
+ #include "ns3/double.h"
+ #include "ns3/enum.h"
+ #include "ns3/log.h"
++#include "ns3/mobility-model.h"
+ #include "ns3/node.h"
+ #include "ns3/pointer.h"
++#include "ns3/propagation-delay-model.h"
++#include "ns3/spectrum-channel.h"
+ #include "ns3/simulator.h"
+ #include "ns3/uinteger.h"
+ 
+@@ -298,6 +302,18 @@ NrUePhy::GetTypeId()
+                           UintegerValue(0),
+                           MakeUintegerAccessor(&NrUePhy::m_dlHarqFeedbackDisabled),
+                           MakeUintegerChecker<uint32_t>())
++            .AddAttribute("NtnUplinkTimingAdvance",
++                          "ntn-patch 27 (TS 38.213 4.2, TS 38.211 4.3.1): when the spectrum "
++                          "channel carries a propagation delay, transmit PUSCH, PUCCH and SRS "
++                          "N_TA * Tc = 2 x (one-way delay to the serving cell) before the "
++                          "downlink frame, computed per UE and per transmission from the "
++                          "UE's own slant range, and count K2 (which includes K_offset) from "
++                          "the downlink slot that carried the DCI. The uplink then reaches the "
++                          "gNB in the slot it scheduled. Without a propagation delay on the "
++                          "channel the advance is zero and nothing changes.",
++                          BooleanValue(true),
++                          MakeBooleanAccessor(&NrUePhy::m_ntnUlTimingAdvance),
++                          MakeBooleanChecker())
+             .AddTraceSource("DlHarqFeedbackSuppressed",
+                             "A DL HARQ-ACK that was not sent on PUCCH because its HARQ process "
+                             "has feedback disabled (RNTI, HARQ process ID).",
+@@ -504,6 +520,20 @@ NrUePhy::ProcessDataDci(const SfnSf& ulSfnSf,
+                       << dciInfoElem->m_tbSize << " harqId "
+                       << static_cast<uint32_t>(dciInfoElem->m_harqProcess));
+ 
++    // ntn-patch 27: with a propagation delay, send it ahead of its slot instead of in it.
++    // A PUSCH leaves 1 ns after its var TTI starts (UlData()), so it arrives then.
++    if (const Time d = GetServiceLinkDelay(); d.IsStrictlyPositive())
++    {
++        const uint64_t ahead = ulSfnSf.Normalize() - m_currentSlot.Normalize();
++        const Time arrival = m_lastSlotStart + GetSlotPeriod() * static_cast<int64_t>(ahead) +
++                             GetSymbolPeriod() * dciInfoElem->m_symStart + NanoSeconds(1);
++        if (ScheduleAdvancedUl(ulSfnSf, dciInfoElem, arrival, d))
++        {
++            return;
++        }
++        ++m_ulTaLateCount;
++    }
++
+     if (ulSfnSf == m_currentSlot)
+     {
+         InsertAllocation(dciInfoElem);
+@@ -530,6 +560,18 @@ NrUePhy::ProcessSrsDci(const SfnSf& ulSfnSf, const std::shared_ptr<DciInfoElemen
+ {
+     NS_LOG_FUNCTION(this);
+     // Instruct PHY for transmitting the SRS
++    // ntn-patch 27: with a propagation delay, send it ahead of its slot instead of in it.
++    if (const Time d = GetServiceLinkDelay(); d.IsStrictlyPositive())
++    {
++        const uint64_t ahead = ulSfnSf.Normalize() - m_currentSlot.Normalize();
++        const Time arrival = m_lastSlotStart + GetSlotPeriod() * static_cast<int64_t>(ahead) +
++                             GetSymbolPeriod() * dciInfoElem->m_symStart;
++        if (ScheduleAdvancedUl(ulSfnSf, dciInfoElem, arrival, d))
++        {
++            return;
++        }
++        ++m_ulTaLateCount;
++    }
+     if (ulSfnSf == m_currentSlot)
+     {
+         InsertAllocation(dciInfoElem);
+@@ -753,12 +795,32 @@ NrUePhy::PhyCtrlMessagesReceived(const Ptr<NrControlMessage>& msg)
+ 
+         SfnSf ulSfnSf = m_currentSlot;
+         uint32_t k2Delay = dciMsg->GetKDelay();
++        Ptr<NrControlMessage> toMac = msg;
++        // ntn-patch 27: K2 (with K_offset) counts from the downlink slot that carried this
++        // DCI (TS 38.214 6.1.2.1). With a propagation delay the DCI reaches the UE some slots
++        // after the gNB sent it; take those slots off so PHY and MAC aim at the slot the gNB
++        // scheduled. The MAC counts from the same current slot, so it gets a copy with the
++        // reduced K2.
++        if (const Time d = GetServiceLinkDelay(); d.IsStrictlyPositive())
++        {
++            const uint32_t lag = DlSlotLag(d);
++            // When K2 is not longer than the lag the granted slot has already passed at
++            // the gNB; ProcessDataDci()/ProcessSrsDci() then count the grant as late.
++            if (lag > 0 && k2Delay > lag)
++            {
++                k2Delay -= lag;
++                Ptr<NrUlDciMessage> local = Create<NrUlDciMessage>(dciInfoElem);
++                local->SetSourceBwpArfcn(dciMsg->GetSourceBwpArfcn());
++                local->SetKDelay(k2Delay);
++                toMac = local;
++            }
++        }
+         ulSfnSf.Add(k2Delay);
+ 
+         if (dciInfoElem->m_type == DciInfoElementTdma::DATA)
+         {
+             ProcessDataDci(ulSfnSf, dciInfoElem);
+-            m_phySapUser->ReceiveControlMessage(msg);
++            m_phySapUser->ReceiveControlMessage(toMac);
+         }
+         else if (dciInfoElem->m_type == DciInfoElementTdma::SRS)
+         {
+@@ -801,8 +863,29 @@ NrUePhy::ProcessRar(const Ptr<NrRarMessage>& rarMsg)
+ {
+     NS_LOG_FUNCTION(this);
+     bool myRar = false;
++    // ntn-patch 27: the Msg3 K2 (with K_offset) counts from the downlink slot that carried
++    // the RAR, as for a UL DCI; PHY and MAC both see the reduced value.
++    Ptr<NrRarMessage> rar = rarMsg;
++    if (const Time d = GetServiceLinkDelay(); d.IsStrictlyPositive())
++    {
++        if (const uint32_t lag = DlSlotLag(d); lag > 0)
++        {
++            rar = Create<NrRarMessage>();
++            rar->SetRaRnti(rarMsg->GetRaRnti());
++            rar->SetSourceBwpArfcn(rarMsg->GetSourceBwpArfcn());
++            for (auto it = rarMsg->RarListBegin(); it != rarMsg->RarListEnd(); ++it)
++            {
++                NrRarMessage::Rar entry = *it;
++                if (entry.rarPayload.k2Delay > lag)
++                {
++                    entry.rarPayload.k2Delay -= lag;
++                }
++                rar->AddRar(entry);
++            }
++        }
++    }
+     {
+-        for (auto it = rarMsg->RarListBegin(); it != rarMsg->RarListEnd(); ++it)
++        for (auto it = rar->RarListBegin(); it != rar->RarListEnd(); ++it)
+         {
+             NS_LOG_INFO("Received RAR in slot" << m_currentSlot << " with RA preamble ID: "
+                                                << std::to_string(it->rarPayload.raPreambleId));
+@@ -819,7 +902,7 @@ NrUePhy::ProcessRar(const Ptr<NrRarMessage>& rarMsg)
+                 ProcessDataDci(ulSfnSf, (*it).rarPayload.ulMsg3Dci);
+                 myRar = true;
+                 // notify MAC and above about transmission opportunity
+-                m_phySapUser->ReceiveControlMessage(rarMsg);
++                m_phySapUser->ReceiveControlMessage(rar);
+                 // fire CTRL msg trace
+                 m_phyRxedCtrlMsgsTrace(m_currentSlot, GetCellId(), m_rnti, GetBwpId(), rarMsg);
+                 // reset RACH variables with out of range values
+@@ -830,7 +913,7 @@ NrUePhy::ProcessRar(const Ptr<NrRarMessage>& rarMsg)
+         {
+             NS_LOG_DEBUG("Skipping RAR, does not contain preamble ID."
+                          << "\n My preamble id: " << std::to_string(m_raPreambleId) << " found:");
+-            for (auto it = rarMsg->RarListBegin(); it != rarMsg->RarListEnd(); ++it)
++            for (auto it = rar->RarListBegin(); it != rar->RarListEnd(); ++it)
+             {
+                 NS_LOG_DEBUG("rapId: " << std::to_string(it->rapId));
+             }
+@@ -1023,6 +1106,10 @@ NrUePhy::StartSlot(const SfnSf& s)
+         NS_LOG_INFO("Numerology changed from " << s.GetNumerology() << " to " << GetNumerology()
+                                                << ", restarting slot loop on the new numerology.");
+         PurgeStaleSlotAllocInfo();
++        // ntn-patch 27: the advanced UL CTRL bookkeeping is in slots of the old numerology.
++        m_ulTaCtrlSlots.clear();
++        m_ulTaAllocSyms.clear();
++        m_ulTaCtrlArmed = false;
+ 
+         // Rebuild a slot index consistent with the new numerology from the
+         // current absolute time, and align to the next slot boundary.
+@@ -1040,6 +1127,10 @@ NrUePhy::StartSlot(const SfnSf& s)
+     // Call MAC before doing anything in PHY
+     m_phySapUser->SlotIndication(m_currentSlot); // trigger mac
+ 
++    // ntn-patch 27: the UL CTRL of a slot leaves the UE one delay before the slot starts at
++    // the gNB, so it is scheduled from an earlier slot.
++    ScheduleAdvancedUlCtrl();
++
+     // update the current slot object, and insert DL/UL CTRL allocations depending on the TDD
+     // pattern
+     bool nrAllocationExists = SlotAllocInfoExists(m_currentSlot);
+@@ -1163,6 +1254,12 @@ NrUePhy::DlCtrl(const std::shared_ptr<DciInfoElementTdma>& dci)
+ 
+ Time
+ NrUePhy::UlSrs(const std::shared_ptr<DciInfoElementTdma>& dci)
++{
++    return UlSrsForSlot(dci, m_currentSlot);
++}
++
++Time
++NrUePhy::UlSrsForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot)
+ {
+     NS_LOG_FUNCTION(this);
+ 
+@@ -1181,7 +1278,7 @@ NrUePhy::UlSrs(const std::shared_ptr<DciInfoElementTdma>& dci)
+     srsMsg.emplace_back(srs);
+     Time varTtiDuration = GetSymbolPeriod() * dci->m_numSym;
+ 
+-    m_phyTxedCtrlMsgsTrace(m_currentSlot, GetCellId(), dci->m_rnti, GetBwpId(), *srsMsg.begin());
++    m_phyTxedCtrlMsgsTrace(slot, GetCellId(), dci->m_rnti, GetBwpId(), *srsMsg.begin());
+     m_spectrumPhy->StartTxUlControlFrames(srsMsg, varTtiDuration - NanoSeconds(1.0));
+ 
+     NS_LOG_DEBUG("UE" << m_rnti << " TXing UL SRS frame for symbols " << +dci->m_symStart << "-"
+@@ -1194,6 +1291,12 @@ NrUePhy::UlSrs(const std::shared_ptr<DciInfoElementTdma>& dci)
+ 
+ Time
+ NrUePhy::UlCtrl(const std::shared_ptr<DciInfoElementTdma>& dci)
++{
++    return UlCtrlForSlot(dci, m_currentSlot);
++}
++
++Time
++NrUePhy::UlCtrlForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot)
+ {
+     NS_LOG_FUNCTION(this);
+ 
+@@ -1221,7 +1324,7 @@ NrUePhy::UlCtrl(const std::shared_ptr<DciInfoElementTdma>& dci)
+ 
+     for (const auto& msg : m_ctrlMsgs)
+     {
+-        m_phyTxedCtrlMsgsTrace(m_currentSlot, GetCellId(), dci->m_rnti, GetBwpId(), msg);
++        m_phyTxedCtrlMsgsTrace(slot, GetCellId(), dci->m_rnti, GetBwpId(), msg);
+ 
+         if (msg->GetMessageType() == NrControlMessage::DL_HARQ)
+         {
+@@ -1231,7 +1334,7 @@ NrUePhy::UlCtrl(const std::shared_ptr<DciInfoElementTdma>& dci)
+             auto it = m_harqIdToK1Map.find(harqId);
+             if (it != m_harqIdToK1Map.end())
+             {
+-                m_phyUeTxedHarqFeedbackTrace(m_currentSlot,
++                m_phyUeTxedHarqFeedbackTrace(slot,
+                                              GetCellId(),
+                                              m_rnti,
+                                              GetBwpId(),
+@@ -1304,6 +1407,14 @@ NrUePhy::DlData(const std::shared_ptr<DciInfoElementTdma>& dci)
+ 
+ Time
+ NrUePhy::UlData(const std::shared_ptr<DciInfoElementTdma>& dci)
++{
++    return UlDataForSlot(dci, m_currentSlot, false);
++}
++
++Time
++NrUePhy::UlDataForSlot(const std::shared_ptr<DciInfoElementTdma>& dci,
++                       const SfnSf& slot,
++                       bool advanced)
+ {
+     NS_LOG_FUNCTION(this);
+     Time varTtiDuration = GetSymbolPeriod() * dci->m_numSym;
+@@ -1319,7 +1430,7 @@ NrUePhy::UlData(const std::shared_ptr<DciInfoElementTdma>& dci)
+     }
+     SetSubChannelsForTransmission(FromRBGBitmaskToRBAssignment(dci->m_rbgBitmask), dci->m_numSym);
+     std::list<Ptr<NrControlMessage>> ctrlMsg;
+-    Ptr<PacketBurst> pktBurst = GetPacketBurst(m_currentSlot, dci->m_symStart, dci->m_rnti);
++    Ptr<PacketBurst> pktBurst = GetPacketBurst(slot, dci->m_symStart, dci->m_rnti);
+     if (pktBurst && pktBurst->GetNPackets() > 0)
+     {
+         std::list<Ptr<Packet>> pkts = pktBurst->GetPackets();
+@@ -1351,7 +1462,13 @@ NrUePhy::UlData(const std::shared_ptr<DciInfoElementTdma>& dci)
+                       << +(dci->m_symStart + dci->m_numSym - 1) << "\t start " << Simulator::Now()
+                       << " end " << (Simulator::Now() + varTtiDuration));
+ 
+-    Simulator::Schedule(NanoSeconds(1.0),
++    if (advanced)
++    {
++        // ntn-patch 27: the advanced PUSCH takes precedence over a DL CTRL still arriving.
++        // Its start already includes the 1 ns offset below (see ProcessDataDci()).
++        m_spectrumPhy->AbortDlCtrlRxForUplink();
++    }
++    Simulator::Schedule(advanced ? Time(0) : NanoSeconds(1.0),
+                         &NrUePhy::SendDataChannels,
+                         this,
+                         pktBurst,
+@@ -1376,7 +1493,16 @@ NrUePhy::StartVarTti(const std::shared_ptr<DciInfoElementTdma>& dci)
+     }
+     else if (dci->m_type == DciInfoElementTdma::CTRL && dci->m_format == DciInfoElementTdma::UL)
+     {
+-        varTtiDuration = UlCtrl(dci);
++        // ntn-patch 27: this slot's UL CTRL was already sent ahead with the timing advance.
++        if (auto it = m_ulTaCtrlSlots.find(m_currentSlot.Normalize()); it != m_ulTaCtrlSlots.end())
++        {
++            m_ulTaCtrlSlots.erase(it);
++            varTtiDuration = GetSymbolPeriod() * dci->m_numSym;
++        }
++        else
++        {
++            varTtiDuration = UlCtrl(dci);
++        }
+     }
+     else if (dci->m_type == DciInfoElementTdma::SRS && dci->m_format == DciInfoElementTdma::UL)
+     {
+@@ -1571,6 +1697,228 @@ NrUePhy::EnqueueDlHarqFeedback(const DlHarqInfo& m)
+     }
+ }
+ 
++Time
++NrUePhy::GetServiceLinkDelay() const
++{
++    if (!m_ntnUlTimingAdvance || !m_spectrumPhy)
++    {
++        return Time(0);
++    }
++    Ptr<SpectrumChannel> channel = m_spectrumPhy->GetSpectrumChannel();
++    if (!channel)
++    {
++        return Time(0);
++    }
++    Ptr<PropagationDelayModel> delayModel = channel->GetPropagationDelayModel();
++    if (!delayModel)
++    {
++        return Time(0);
++    }
++    Ptr<MobilityModel> ue = m_spectrumPhy->GetMobility();
++    // The serving transmitter as seen on the downlink; before the first DL CTRL (or on a
++    // BWP that carries no downlink) fall back to the gNB the device is attached to.
++    Ptr<MobilityModel> gnb = m_spectrumPhy->GetServingCellTxMobility();
++    if (!gnb && m_netDevice)
++    {
++        Ptr<NrUeNetDevice> dev = DynamicCast<NrUeNetDevice>(m_netDevice);
++        if (dev && dev->GetTargetGnb() && dev->GetTargetGnb()->GetNode())
++        {
++            gnb = dev->GetTargetGnb()->GetNode()->GetObject<MobilityModel>();
++        }
++    }
++    if (!ue || !gnb)
++    {
++        return Time(0);
++    }
++    // TS 38.213 4.2: the UE-specific part from its own position and the satellite's, the
++    // common part being zero here because the gNB sits on the satellite (no feeder link on
++    // this channel). The same model and positions the channel uses for this link.
++    return delayModel->GetDelay(ue, gnb);
++}
++
++uint32_t
++NrUePhy::DlSlotLag(Time d) const
++{
++    // The control just received left the gNB d ago (plus its own duration, which keeps the
++    // reference inside the slot that carried it).
++    const Time sentAt = Simulator::Now() - d;
++    if (sentAt >= m_lastSlotStart)
++    {
++        return 0;
++    }
++    const int64_t back = (m_lastSlotStart - sentAt).GetTimeStep();
++    const int64_t slot = GetSlotPeriod().GetTimeStep();
++    return static_cast<uint32_t>((back + slot - 1) / slot);
++}
++
++bool
++NrUePhy::ScheduleAdvancedUl(const SfnSf& sfn,
++                            const std::shared_ptr<DciInfoElementTdma>& dci,
++                            Time arrival,
++                            Time d)
++{
++    // The advance is refined 1 us before the transmission, so the satellite motion between
++    // the grant and the transmission (up to about 25 ns per ms at LEO) does not move the
++    // arrival off the symbol boundary.
++    const Time refine = MicroSeconds(1);
++    const Time prepareAt = arrival - d - refine;
++    if (prepareAt <= Simulator::Now())
++    {
++        return false;
++    }
++    if (dci->m_type != DciInfoElementTdma::CTRL)
++    {
++        m_ulTaAllocSyms[sfn.Normalize()].emplace_back(dci->m_symStart, dci->m_numSym);
++    }
++    Simulator::Schedule(prepareAt - Simulator::Now(),
++                        &NrUePhy::UlTaPrepare,
++                        this,
++                        sfn,
++                        dci,
++                        arrival);
++    return true;
++}
++
++void
++NrUePhy::ScheduleAdvancedUlCtrl()
++{
++    const uint64_t current = m_currentSlot.Normalize();
++    // Forget bookkeeping of slots that are over.
++    m_ulTaCtrlSlots.erase(m_ulTaCtrlSlots.begin(), m_ulTaCtrlSlots.lower_bound(current));
++    m_ulTaAllocSyms.erase(m_ulTaAllocSyms.begin(), m_ulTaAllocSyms.lower_bound(current));
++
++    if (m_tddPattern.empty() || m_ulCtrlSyms == 0)
++    {
++        return;
++    }
++    const Time d = GetServiceLinkDelay();
++    if (!d.IsStrictlyPositive())
++    {
++        return;
++    }
++    const Time slot = GetSlotPeriod();
++    const uint8_t ulCtrlStart = GetSymbolsPerSlot() - m_ulCtrlSyms;
++    // Far enough ahead that the advanced start of each UL CTRL is still to come.
++    const uint64_t horizon = static_cast<uint64_t>(d.GetTimeStep() / slot.GetTimeStep()) + 2;
++    for (uint64_t k = 1; k <= horizon; ++k)
++    {
++        const uint64_t j = current + k;
++        if (m_ulTaCtrlArmed && j <= m_ulTaCtrlHorizon)
++        {
++            continue;
++        }
++        m_ulTaCtrlHorizon = j;
++        m_ulTaCtrlArmed = true;
++        // Same rule as PushCtrlAllocations(): UL CTRL at the end of every non-DL slot.
++        if (m_tddPattern[j % m_tddPattern.size()] <= LteNrTddSlotType::DL)
++        {
++            continue;
++        }
++        SfnSf sfn = m_currentSlot;
++        sfn.Add(static_cast<uint32_t>(k));
++        const Time arrival =
++            m_lastSlotStart + slot * static_cast<int64_t>(k) + GetSymbolPeriod() * ulCtrlStart;
++        std::vector<bool> rbgBitmask(GetRbNum(), true);
++        auto dci = std::make_shared<DciInfoElementTdma>(ulCtrlStart,
++                                                        m_ulCtrlSyms,
++                                                        DciInfoElementTdma::UL,
++                                                        DciInfoElementTdma::CTRL,
++                                                        rbgBitmask);
++        if (ScheduleAdvancedUl(sfn, dci, arrival, d))
++        {
++            m_ulTaCtrlSlots.insert(j);
++        }
++    }
++}
++
++void
++NrUePhy::UlTaPrepare(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival)
++{
++    // Aim 2 ns early; UlTaTransmit() then closes the gap on the nanosecond grid.
++    Time txAt = arrival - GetServiceLinkDelay() - NanoSeconds(2);
++    if (txAt < Simulator::Now())
++    {
++        txAt = Simulator::Now();
++    }
++    Simulator::Schedule(txAt - Simulator::Now(), &NrUePhy::UlTaTransmit, this, sfn, dci, arrival);
++}
++
++void
++NrUePhy::UlTaTransmit(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival)
++{
++    NS_LOG_FUNCTION(this << sfn);
++    const Time d = GetServiceLinkDelay();
++    // The gNB lays its var TTIs back to back with 1 ns guards and checks that simultaneous
++    // receptions start on the same nanosecond, so the arrival has to be exact. The channel
++    // applies the delay of this very instant, so Now + d is the arrival.
++    const Time error = Simulator::Now() + d - arrival;
++    if (error.IsStrictlyNegative())
++    {
++        Simulator::Schedule(arrival - d - Simulator::Now(), &NrUePhy::UlTaTransmit, this, sfn, dci, arrival);
++        return;
++    }
++    if (error.IsStrictlyPositive())
++    {
++        // The delay grew by one rounding step while closing the gap (a few times in 1e5 at
++        // LEO): no instant on the nanosecond grid lands on the boundary. Skip rather than
++        // overlap the neighboring var TTI at the gNB; UL CTRL messages wait for the next
++        // occasion, a PUSCH is recovered by HARQ.
++        ++m_ulTaResidualCount;
++        if (dci->m_type == DciInfoElementTdma::DATA || dci->m_type == DciInfoElementTdma::MSG3)
++        {
++            GetPacketBurst(sfn, dci->m_symStart, dci->m_rnti);
++        }
++        return;
++    }
++
++    bool sent = true;
++    if (dci->m_type == DciInfoElementTdma::CTRL)
++    {
++        // Same overlap rule as PushCtrlAllocations(): no UL CTRL over an uplink allocation.
++        const uint64_t slotN = sfn.Normalize();
++        bool overlap = false;
++        if (auto it = m_ulTaAllocSyms.find(slotN); it != m_ulTaAllocSyms.end())
++        {
++            const uint8_t end = dci->m_symStart + dci->m_numSym;
++            for (const auto& [start, num] : it->second)
++            {
++                overlap = overlap || (start < end && dci->m_symStart < start + num);
++            }
++        }
++        m_ulTaAllocSyms.erase(m_ulTaAllocSyms.begin(), m_ulTaAllocSyms.upper_bound(slotN));
++        if (overlap)
++        {
++            return;
++        }
++        sent = !m_ctrlMsgs.empty();
++        if (sent)
++        {
++            // This uplink can start while a downlink control (sent 2d later on the gNB
++            // clock) is still arriving; the scheduled transmission takes precedence.
++            m_spectrumPhy->AbortDlCtrlRxForUplink();
++            if (m_channelStatus != GRANTED)
++            {
++                RequestAccess();
++            }
++        }
++        (void)UlCtrlForSlot(dci, sfn);
++    }
++    else if (dci->m_type == DciInfoElementTdma::SRS)
++    {
++        m_spectrumPhy->AbortDlCtrlRxForUplink();
++        (void)UlSrsForSlot(dci, sfn);
++    }
++    else
++    {
++        (void)UlDataForSlot(dci, sfn, true);
++    }
++    if (sent)
++    {
++        m_ulTimingAdvance = d * 2;
++        ++m_ulTaTxCount;
++    }
++}
++
+ void
+ NrUePhy::SetCam(const Ptr<NrChAccessManager>& cam)
+ {
+diff --git a/model/nr-ue-phy.h b/model/nr-ue-phy.h
+index 4d43f9e..c65d799 100644
+--- a/model/nr-ue-phy.h
++++ b/model/nr-ue-phy.h
+@@ -16,6 +16,8 @@
+ #include "ns3/traced-callback.h"
+ 
+ #include <deque>
++#include <map>
++#include <set>
+ 
+ namespace ns3
+ {
+@@ -344,6 +346,47 @@ class NR_EXPORT NrUePhy : public NrPhy
+         return m_dlHarqFeedbackSuppressed;
+     }
+ 
++    /**
++     * ntn-patch 27: the uplink timing advance N_TA * Tc this UE applied to its last advanced
++     * uplink transmission (TS 38.213 4.2): twice the one-way propagation delay to its serving
++     * cell, recomputed per transmission from the UE's own slant range. Zero when the channel
++     * carries no propagation delay or NtnUplinkTimingAdvance is false.
++     *
++     * @return N_TA * Tc
++     */
++    Time GetUlTimingAdvance() const
++    {
++        return m_ulTimingAdvance;
++    }
++
++    /**
++     * @return the number of PUSCH, PUCCH and SRS transmissions sent with the timing advance
++     */
++    uint64_t GetUlTimingAdvanceTxCount() const
++    {
++        return m_ulTaTxCount;
++    }
++
++    /**
++     * @return the number of uplink grants that arrived too late to be sent with the timing
++     * advance (K2 + K_offset shorter than the round trip); they are sent unadvanced and miss
++     * their slot at the gNB
++     */
++    uint64_t GetUlTimingAdvanceLateGrantCount() const
++    {
++        return m_ulTaLateCount;
++    }
++
++    /**
++     * @return the number of advanced transmissions skipped because no instant on the simulator
++     * time grid placed their arrival exactly on the symbol boundary (the delay stepped by one
++     * resolution unit while the transmission was being placed; a few in 1e5 at LEO)
++     */
++    uint64_t GetUlTimingAdvanceResidualCount() const
++    {
++        return m_ulTaResidualCount;
++    }
++
+     /// TracedCallback signature for DlHarqFeedbackSuppressed (RNTI, HARQ process ID).
+     typedef void (*DlHarqFeedbackSuppressedTracedCallback)(uint16_t rnti, uint8_t harqProcessId);
+ 
+@@ -1006,6 +1049,75 @@ class NR_EXPORT NrUePhy : public NrPhy
+      */
+     void ProcessRar(const Ptr<NrRarMessage>& rarMsg);
+ 
++    // ntn-patch 27: uplink timing advance (TS 38.213 4.2, TS 38.211 4.3.1).
++    //
++    // The UE slot clock in this model runs on the gNB time base, not on the
++    // downlink reception time. With a propagation delay d on the channel, the
++    // UE receives the gNB's slot n at t_n + d, and TS 38.213 4.2 has it
++    // transmit uplink slot j N_TA * Tc = 2d before its downlink slot j, i.e.
++    // at t_j - d on this clock, so the signal reaches the gNB at t_j. The
++    // methods below count K2 (which includes the cell-specific K_offset) from
++    // the downlink slot that carried the DCI, and send each PUSCH, PUCCH and
++    // SRS d ahead of its slot. With d = 0 none of them changes anything.
++
++    /**
++     * @return the one-way propagation delay to the serving cell from the
++     * channel's delay model and the two mobility models, or zero when the
++     * advance is off, the channel has no delay model or the serving
++     * transmitter is not known yet
++     */
++    Time GetServiceLinkDelay() const;
++
++    /**
++     * @param d the one-way propagation delay
++     * @return the number of slots between the downlink slot that carried the
++     * control just received (sent d ago) and the current slot
++     */
++    uint32_t DlSlotLag(Time d) const;
++
++    /**
++     * Schedule an uplink var TTI to leave the UE d ahead of its slot.
++     * @param sfn the uplink slot
++     * @param dci the allocation (UL DATA, MSG3, SRS or UL CTRL)
++     * @param arrival the gNB time at which the var TTI starts
++     * @param d the current one-way delay
++     * @return false when the advanced start is already in the past
++     */
++    bool ScheduleAdvancedUl(const SfnSf& sfn,
++                            const std::shared_ptr<DciInfoElementTdma>& dci,
++                            Time arrival,
++                            Time d);
++
++    /// Schedule the advanced UL CTRL of the slots that come into reach.
++    void ScheduleAdvancedUlCtrl();
++
++    /// Refine the advance one microsecond before the transmission.
++    void UlTaPrepare(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival);
++
++    /// Send an advanced uplink var TTI.
++    void UlTaTransmit(SfnSf sfn, std::shared_ptr<DciInfoElementTdma> dci, Time arrival);
++
++    /// UlCtrl() for an explicit slot (traces).
++    Time UlCtrlForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot);
++    /// UlSrs() for an explicit slot (traces).
++    Time UlSrsForSlot(const std::shared_ptr<DciInfoElementTdma>& dci, const SfnSf& slot);
++    /// UlData() for an explicit slot (MAC PDU lookup); \p advanced: sent with the timing advance.
++    Time UlDataForSlot(const std::shared_ptr<DciInfoElementTdma>& dci,
++                       const SfnSf& slot,
++                       bool advanced);
++
++    bool m_ntnUlTimingAdvance{true}; //!< attribute NtnUplinkTimingAdvance
++    Time m_ulTimingAdvance{0};       //!< last N_TA * Tc applied
++    uint64_t m_ulTaTxCount{0};       //!< advanced transmissions
++    uint64_t m_ulTaLateCount{0};     //!< grants too late for the advance
++    uint64_t m_ulTaResidualCount{0}; //!< advanced arrivals off the boundary
++    /// Slots (SfnSf::Normalize) whose UL CTRL is sent advanced; the slot loop skips them.
++    std::set<uint64_t> m_ulTaCtrlSlots;
++    uint64_t m_ulTaCtrlHorizon{0}; //!< last slot considered for advanced UL CTRL
++    bool m_ulTaCtrlArmed{false};   //!< m_ulTaCtrlHorizon is valid
++    /// Symbols of advanced UL DATA/SRS per slot, for the UL CTRL overlap rule.
++    std::map<uint64_t, std::vector<std::pair<uint8_t, uint8_t>>> m_ulTaAllocSyms;
++
+     NrUePhySapUser* m_phySapUser;             //!< SAP pointer
+     NrUeCphySapProvider* m_ueCphySapProvider; //!< SAP pointer
+     NrUeCphySapUser* m_ueCphySapUser;         //!< SAP pointer

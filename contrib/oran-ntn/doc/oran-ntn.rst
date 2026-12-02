@@ -20,8 +20,13 @@ conflict manager, cross-domain SMO analytics (NWDAF / transport
 controller / SMO loop), and measurable models for satellite payload
 architectures, fronthaul splits, platform classes, and functional
 role switching. The module links against ``ntn-traffic``, whose
-``NtnRealStackHelper`` provides a real mmwave NR NTN cell; all KPIs
-consumed by the RIC tiers are measured in-band on that stack.
+``NtnRealStackHelper`` provides a real NTN cell (``nr`` by default,
+``mmwave`` optional). KPIs fed by ``OranNtnRealStackBinding`` are
+measured in-band on that stack; KPIs fed by
+``OranNtnHelper::InjectKpmReport`` are caller-supplied or
+link-budget values and carry a provenance flag that says so. The
+library also links ``nr``, ``mmwave``, ``satellite``, ``ns3-ai-ntn``,
+``ntn-slice`` and ``thz-ntn``.
 
 Model description
 -----------------
@@ -81,8 +86,10 @@ The module exposes the following public classes:
   types with versioning and acknowledgement, plus an OSC-aligned
   policy schema registry.
 * Service models behind a plugin ABI: E2SM-KPM, E2SM-RC v1.03
-  (29 action types, Style 3 connected-mode mobility), E2SM-CCC, and
-  an NTN-ephemeris extension. An ASN.1 Aligned-PER codec and an
+  (29 action types; the Style 3 connected-mode mobility control is
+  toolkit framing, not the E2SM-RC ASN.1), E2SM-CCC, and
+  an NTN-ephemeris extension. A hand-written PER subset codec (not
+  bit-conformant Aligned-PER) and an
   SCTP/TCP E2 listener support external (FlexRIC-style) RIC bridging.
 * ``OranNtnConflictManager`` — five resolution strategies
   (PRIORITY, TEMPORAL, MERGE, A1_GUIDED, ML_BASED) over
@@ -114,7 +121,7 @@ Examples
   the first ``--numRealCells`` satellites carry a real measured mmwave
   cell (provenance ``phy-trace``) while scale-out UEs use a
   TR 38.821-style budget over the same live geometry (provenance
-  ``geometry-budget``); 5 live xApps, feeder-outage windows with
+  ``geometry-budget``); the 13 catalogue xApps, feeder-outage windows with
   autonomous Space-RIC decisions; writes ``kpm_feed.csv`` (per-row
   provenance), ``action_log.csv``, ``xapp_metrics.csv``,
   ``space_ric_metrics.csv``, ``conflict_log.csv``,

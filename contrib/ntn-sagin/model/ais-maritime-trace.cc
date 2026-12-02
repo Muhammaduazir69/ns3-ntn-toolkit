@@ -66,7 +66,12 @@ AisMaritimeTrace::InterpolateAt(double time_s) const
     AisSample out{};
     out.time_s = time_s;
     out.lat_deg = lo.lat_deg + f * (hi.lat_deg - lo.lat_deg);
-    out.lon_deg = lo.lon_deg + f * (hi.lon_deg - lo.lon_deg);
+    // Short way across the antimeridian (a +179.9 -> -179.9 step is 0.2 deg,
+    // not 359.8 deg through Greenwich).
+    double dLon = hi.lon_deg - lo.lon_deg;
+    dLon -= 360.0 * std::round(dLon / 360.0);
+    out.lon_deg = lo.lon_deg + f * dLon;
+    out.lon_deg -= 360.0 * std::round(out.lon_deg / 360.0);
     out.sog_knots = lo.sog_knots + f * (hi.sog_knots - lo.sog_knots);
     // Short-arc COG / heading interpolation.
     auto shortArc = [&](double a, double b) {
@@ -306,17 +311,32 @@ AisDanishImporter::LoadCsv(const std::string& path,
             ++m_lastRowsSkipped;
             continue;
         }
+        // ITU-R M.1371-5 Table 50 "not available" values: latitude 91,
+        // longitude 181. Such a row carries no position, so it is skipped
+        // instead of teleporting the vessel.
+        if (std::abs(lat) > 90.0 || std::abs(lon) > 180.0)
+        {
+            ++m_lastRowsSkipped;
+            continue;
+        }
         AisSample s{};
         s.time_s = t;
         s.lat_deg = lat;
         s.lon_deg = lon;
-        if (iSog >= 0 && static_cast<int>(v.size()) > iSog)
+        // SOG 102.3 kn (1023) and COG 360 deg (3600) mean "not available"
+        // (M.1371-5 Table 50); they are kept as NaN, and the mobility model
+        // then derives the velocity from the positions.
+        s.sog_knots = std::numeric_limits<double>::quiet_NaN();
+        s.cog_deg = std::numeric_limits<double>::quiet_NaN();
+        if (iSog >= 0 && static_cast<int>(v.size()) > iSog &&
+            ParseDouble(Trim(v[iSog]), s.sog_knots) && s.sog_knots >= 102.25)
         {
-            ParseDouble(Trim(v[iSog]), s.sog_knots);
+            s.sog_knots = std::numeric_limits<double>::quiet_NaN();
         }
-        if (iCog >= 0 && static_cast<int>(v.size()) > iCog)
+        if (iCog >= 0 && static_cast<int>(v.size()) > iCog &&
+            ParseDouble(Trim(v[iCog]), s.cog_deg) && (s.cog_deg >= 360.0 || s.cog_deg < 0.0))
         {
-            ParseDouble(Trim(v[iCog]), s.cog_deg);
+            s.cog_deg = std::numeric_limits<double>::quiet_NaN();
         }
         if (iHdg >= 0 && static_cast<int>(v.size()) > iHdg)
         {

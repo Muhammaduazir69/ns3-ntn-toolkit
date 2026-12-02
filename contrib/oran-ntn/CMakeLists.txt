@@ -201,8 +201,8 @@ set(oran_ntn_extra_libs "")
 if(${ENABLE_SQLITE})
     list(APPEND oran_ntn_extra_libs ${SQLite3_LIBRARIES})
 endif()
-# T3 — libsctp for SCTP E2 transport (always linked; runtime fallback to TCP
-# when the kernel SCTP module is unavailable).
+# T3: libsctp for SCTP E2 transport (linked when the library is found; runtime
+# fallback to TCP when it or the kernel SCTP module is unavailable).
 find_library(SCTP_LIB sctp)
 if(SCTP_LIB)
     list(APPEND oran_ntn_extra_libs ${SCTP_LIB})

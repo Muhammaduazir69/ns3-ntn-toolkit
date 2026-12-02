@@ -17,6 +17,13 @@
  *   # terminal 2
  *   ./ns3 run "mmimo-vs-codebook-leo --rainMmH=25 --rows=8 --cols=8"
  *
+ * What delta_db is: the server returns minus 10 log10 of the sum of |a|^2 over
+ * all antenna element pairs. On this line-of-sight query (one path) that is the
+ * ideal matched beamforming gain 10 log10(Ntx Nrx) of the full array, with both
+ * polarizations added for a "VH" array. No codebook and no precoder is
+ * evaluated, despite the file name, and the value is an upper bound for any
+ * real beamformer.
+ *
  * Output: per-sample table of (t, elevation, PL_siso, PL_mmimo, delta_db,
  * rain_db, gas_db) followed by aggregate min/max/mean of each column.
  */

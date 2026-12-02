@@ -47,7 +47,9 @@
 #include "ns3/nr-spectrum-phy.h"
 #include "ns3/nr-ue-mac.h"
 #include "ns3/nr-ue-net-device.h"
+#include "ns3/enum.h"
 #include "ns3/nr-gnb-phy.h"
+#include "ns3/nr-spectrum-value-helper.h"
 #include "ns3/nr-ue-phy.h"
 #include "ns3/nr-mac-phr-ce.h"
 #include "ns3/nr-ue-power-control.h"
@@ -4948,7 +4950,6 @@ class RetxBsrTimerTest : public TestCase
                   << sentOff << "\n";
         NS_TEST_ASSERT_MSG_EQ((appliedOn >= MilliSeconds(80)), true, "default retxBSR >= 80 ms");
         NS_TEST_ASSERT_MSG_EQ(appliedOff, Time(0), "retxBSR off when asked");
-        NS_TEST_ASSERT_MSG_EQ(retrigOn + retrigOff, 0u, "v5.1 keeps no retxBSR re-trigger count");
         NS_TEST_ASSERT_MSG_GT(rxOn, sentOn / 4, "native SR re-arming keeps the uplink alive");
         NS_TEST_ASSERT_MSG_GT(rxOff, sentOff / 4, "and without the retxBSR value as well");
     }
@@ -5921,8 +5922,19 @@ class FrequencyReuseTest : public TestCase
         r.txPowerCarrierDbm = rs.GetBwpConductedPowerDbm(0);
         {
             DoubleValue tx;
-            NrHelper::GetGnbPhy(rs.GetEnbDevices().Get(0), 0)->GetAttribute("TxPower", tx);
-            r.txPower0Dbm = tx.Get();
+            Ptr<NrGnbPhy> phy = NrHelper::GetGnbPhy(rs.GetEnbDevices().Get(0), 0);
+            phy->GetAttribute("TxPower", tx);
+            // Radiated power of cell 0: with the bandwidth-uniform allocation (constant EIRP
+            // density) the PHY spreads TxPower over the whole BWP, so a sub-band cell radiates
+            // TxPower x its RB share; with the allocation over the used RBs, TxPower itself.
+            EnumValue<NrSpectrumValueHelper::PowerAllocationType> pa;
+            phy->GetAttribute("PowerAllocationType", pa);
+            const double rbShareDb =
+                (pa.Get() == NrSpectrumValueHelper::UNIFORM_POWER_ALLOCATION_BW &&
+                 r.rb0.second > 0) // no sub-band (FRF 1): the cell uses the whole BWP
+                    ? 10.0 * std::log10(1.0 * r.rb0.second / phy->GetRbNum())
+                    : 0.0;
+            r.txPower0Dbm = tx.Get() + rbShareDb;
         }
         Simulator::Schedule(Seconds(1.5), [&rs]() {
             rs.TakeUeSinrWindowMeanDb(0);

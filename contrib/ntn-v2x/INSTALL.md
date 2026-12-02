@@ -1,4 +1,4 @@
-# Install & run — ntn-v2x
+# Install & run: ntn-v2x
 
 <p align="center">
   <a href="README.md">Module README</a>
@@ -20,9 +20,8 @@
 `ntn-v2x` is an ns-3.49 contributed module. The recommended way to run it is
 inside the [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit)
 tree (branch `ntn-integration-v4`), where every dependency below is already
-present. It also builds on a vanilla ns-3.49 tree, the library links only core
-ns-3 modules; the examples additionally need the sibling toolkit modules listed
-in section 2.
+present. The library links only core ns-3 modules; every example additionally
+needs the sibling toolkit modules listed in section 2.
 
 ---
 
@@ -31,13 +30,14 @@ in section 2.
 | Component | Version |
 |---|---|
 | OS | Linux (Ubuntu 24.04+ / Fedora 39+ recommended; Ubuntu 22.04 needs CMake ≥ 3.25 from pip or Kitware) |
-| C++ compiler | gcc ≥ 11.1 or clang ≥ 17 |
+| C++ compiler | gcc ≥ 11 or clang ≥ 17 |
 | CMake | ≥ 3.25 |
 | Python | ≥ 3.10 |
 | ns-3 | **3.49**, with 5G-LENA v5.2 (`contrib/nr`) in the toolkit tree |
 
-SUMO is **not** required — FCD replay is the supported mobility path (see the
-README). The live SUMO TraCI path uses only standard POSIX sockets.
+SUMO is **not** required: FCD replay is the supported mobility path (see the
+README). Live TraCI co-simulation is not implemented (the bridge opens the socket
+but does not speak the TraCI stepping protocol).
 
 ---
 
@@ -58,22 +58,21 @@ pull in extra siblings:
 
 - `ntn-v2x-edge-urllc` additionally links **`oran-ntn`** (xApp / E2-KPM,
   sat-vs-ground inference placement).
-- `ntn-v2x-maritime-ais` additionally links **`ntn-sagin`** — it reuses
+- `ntn-v2x-maritime-ais` additionally links **`ntn-sagin`**: it reuses
   ntn-sagin's `AisMobilityModel` (`AisDanishImporter`) to replay a real AIS
   trace.
-- The pure-routing example `ntn-v2x-leo-relay-traffic` builds without mmwave
-  (it uses `point-to-point` + IPv4 forwarding) but still needs `ntn-traffic`,
-  `ntn-cho` and `ntn-constellation`.
+- `ntn-v2x-real-stack` and `ntn-v2x-leo-relay-traffic` additionally link **`thz-ntn`**;
+  `ntn-v2x-real-stack`, `ntn-v2x-pc5-sidelink-bsm` and `ntn-v2x-canyon-relay` link
+  5G-LENA **`nr`**.
 
-Inside `ns3-ntn-toolkit` these are already in `contrib/`; on a vanilla tree,
-clone `ntn-traffic`, `ntn-cho`, `ntn-constellation`, and (for the maritime
-example) `ntn-sagin` from the toolkit into `contrib/`, and clone mmwave:
+Inside `ns3-ntn-toolkit` these are already in `contrib/`; on another tree,
+copy `ntn-traffic`, `ntn-cho`, `ntn-constellation`, and (for the maritime
+example) `ntn-sagin` from the toolkit into `contrib/`. For mmwave:
 
-```bash
-cd contrib/
-git clone https://github.com/nyuwireless-unipd/ns3-mmwave.git mmwave
-cd ..
-```
+`contrib/mmwave` in the toolkit is a patched copy that is tied to the toolkit's `src/lte`
+fork. Use that copy (it is part of the toolkit checkout). The upstream
+`nyuwireless-unipd/ns3-mmwave` repository has not been test-built against this tree and
+is not a drop-in replacement.
 
 ---
 
@@ -89,7 +88,7 @@ git clone -b ntn-integration-v4 https://github.com/Muhammaduazir69/ns3-ntn-toolk
 GitLab mirror: `https://gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit`.
 Docker: `uzairdocker69/ns3-ntn-toolkit:latest`.
 
-### Standalone repo (into a vanilla ns-3.49 tree)
+### Standalone repo (into another ns-3.49 tree)
 
 ```bash
 cd contrib/
@@ -116,11 +115,11 @@ module ships its own FCD traces under `traces/` (`rural-highway-fcd.csv`,
 
 ## 5. Run the examples
 
-Six example programs ship under `examples/`:
+Seven example programs ship under `examples/`:
 
 ```bash
-# Direct V2V over NR PC5 sidelink Mode 2 (no gNB); PRR vs distance (TS 38.885).
-# Needs no toolkit siblings — links only core ns-3 + the ntn-v2x library.
+# Direct V2V over NR PC5 sidelink Mode 2 (no gNB); PRR vs distance (TR 37.885).
+# Links nr, ntn-traffic, ntn-cho and ntn-constellation besides the ntn-v2x library.
 ./ns3 run "ntn-v2x-pc5-sidelink-bsm --numVehicles=20 --numSubchannels=5 --duration=4"
 
 # Flagship: V2X platoon URLLC with sat-vs-ground edge-AI inference placement.
@@ -146,7 +145,7 @@ Six example programs ship under `examples/`:
 
 Example target names: `ntn-v2x-pc5-sidelink-bsm`, `ntn-v2x-edge-urllc`,
 `ntn-v2x-rural-highway`, `ntn-v2x-real-stack`, `ntn-v2x-leo-relay-traffic`,
-`ntn-v2x-maritime-ais`.
+`ntn-v2x-maritime-ais`, `ntn-v2x-canyon-relay`.
 Each produces the binary `build/contrib/ntn-v2x/examples/ns3.49-<name>-default`.
 See the README for the full per-example argument list.
 
@@ -164,7 +163,7 @@ Or run the test runner directly:
 ./build/utils/ns3.49-test-runner-default --suite=ntn-v2x
 ```
 
-The suite registers as `TestSuite("ntn-v2x")` and has 7 unit tests:
+Two suites (`ntn-v2x` and `ntn-v2x-indepth`, 24 test cases at the time of writing). They include:
 trace-replay sync jitter under the 100 ms gate, V2X-LEO direct free-space path
 loss within 0.1 dB of the closed form, relay fall-back to a peer when direct
 SNR is below threshold, maritime bounded mobility, a 100-vehicle / 5-min
@@ -177,15 +176,15 @@ pool).
 
 ## 7. Common issues
 
-**Examples missing after configure** — the real-stack examples need
+**Examples missing after configure**: the real-stack examples need
 `ntn-traffic`, `ntn-cho`, `ntn-constellation` and `mmwave` in `contrib/`
 (section 2); `ntn-v2x-edge-urllc` also needs `oran-ntn`, and
 `ntn-v2x-maritime-ais` also needs `ntn-sagin`. The library builds without any
 of them; those examples do not.
 
-**`ntn-v2x-leo-relay-traffic` aborts immediately** — it requires `--fcdTrace`.
+**`ntn-v2x-leo-relay-traffic` aborts immediately**: it requires `--fcdTrace`.
 Pass the shipped `contrib/ntn-v2x/traces/leo-relay-fcd.csv` (a synthetic
-constant-speed FCD-format CSV fixture — not a SUMO microsimulation; the loader
+constant-speed FCD-format CSV fixture, not a SUMO microsimulation; the loader
 reads a CSV dialect, not SUMO's native fcd-output XML) or your own CSV
 converted from a SUMO fcd-export.
 

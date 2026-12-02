@@ -213,37 +213,44 @@ class NtnRealStackHelper
     /// S2: request a REAL ConstantSpeedPropagationDelayModel on the radio
     /// channel (nr backend). DEFAULT OFF.
     ///
-    /// WF-03 (measured 2026-08-25): this does NOT work at LEO altitudes on the
-    /// vendored nr v3.3 stack, and the earlier claim here that consuming the
-    /// SIB19 K_offset unlocked it for a single UE was wrong. Probed with one UE,
-    /// a downlink-dominant profile and K_offset consumption enabled:
+    /// Use it with SetKOffsetConsumption(true). The UE then applies the
+    /// TS 38.213 4.2 uplink timing advance (ntn-patch 27,
+    /// NrUePhy::NtnUplinkTimingAdvance, on by default): N_TA = 2 x its own
+    /// slant / c, recomputed for every PUSCH, PUCCH and SRS from the live
+    /// geometry, with K2 + K_offset counted from the downlink slot that carried
+    /// the DCI, so the uplink of every UE reaches the gNB in the slot it was
+    /// scheduled for (ntn-real-stack-ul-timing-advance: two UEs at 600 and
+    /// 632 km, zero misaligned or orphan receptions, offered load carried).
+    /// Not modeled: N_TA,offset, the TA command granularity, and K_offset on
+    /// the PUCCH HARQ-ACK (the ACK goes out on the first PUCCH occasion K1
+    /// slots after the PDSCH).
     ///
-    ///     50 km OK    200 km OK    250 km OK    300 km ABORT
-    ///    350 km OK    400 km OK    500 km OK    600 km ABORT
+    /// On a TDD carrier the UE is half-duplex: its advanced uplink is on air
+    /// while downlink control sent about one round trip later by the gNB
+    /// reaches it, and it gives that downlink control up (TS 38.213 11.1;
+    /// health row halfduplex_dlctrl_rx_drops). With nr's all-flexible default
+    /// pattern this costs DCIs; a pattern whose period equals the round trip
+    /// in slots (e.g. "DL|DL|DL|DL|UL|UL|UL|UL|" at LEO-600, mu = 1) avoids it.
     ///
-    /// The failures are 'Cannot TX while RX' inside nr-spectrum-phy. Note the
-    /// pattern is not a threshold: 300 km fails while 350 km and 500 km pass.
-    /// The delay interacts with the TDD slot pattern, so whether a given
-    /// geometry survives is not predictable from the slant alone, and LEO-600,
-    /// the toolkit's own reference shell, is among the ones that do not.
-    ///
-    /// Treat this as EXPLORATORY. It is exercised by a test at a geometry known
-    /// to work, so the code path does not rot, but no shipped LEO scenario can
-    /// use it until the ns-3.48 migration brings a stack with real per-UE timing
-    /// advance. When off (the default) the service-link slant is carried on the
+    /// Before ntn-patch 27 (and with NtnUplinkTimingAdvance=false) the UE
+    /// transmitted unadvanced, the uplink landed one round trip late, and runs
+    /// with two UEs at different slants aborted in nr-spectrum-phy (WF-03).
+    /// When off (the default) the service-link slant is carried on the
     /// backhaul, so the measured end-to-end OWD is still physically correct;
     /// what is missing is the delay being borne by the air interface itself.
     void SetAirInterfaceDelay(bool enable) { m_airIfaceDelayRequested = enable; }
 
-    /// R1/R3 CONSUMPTION: consume the SIB19 cell-specific K_offset in the nr
-    /// scheduler's UL timing (TS 38.213 §4.2). The populated K_offset is applied
-    /// as extra NrGnbPhy::N2Delay slots (the DCI->PUSCH gap), pushing the UE's
-    /// uplink grant beyond the round trip so the delayed downlink no longer lands
-    /// in the UE's uplink slot ("Cannot TX while RX"). This is the unlock that
-    /// lets SetAirInterfaceDelay(true) run uplink traffic for a single UE / a
-    /// downlink-heavy scenario. DEFAULT OFF. NOTE: it addresses ONLY the K_offset
-    /// half-duplex conflict; per-UE Timing Advance (multi-UE UL arrival
-    /// alignment, TS 38.213 §4.2) is a separate mechanism still absent in nr v3.3.
+    /// R1/R3 CONSUMPTION: add the SIB19 cell-specific K_offset to every gNB PHY's
+    /// N2Delay (the DCI->PUSCH gap, in slots). DEFAULT OFF.
+    ///
+    /// This is the gNB half of TS 38.213 4.2. The UE half is the timing
+    /// advance of ntn-patch 27 (see SetAirInterfaceDelay): the UE counts
+    /// K2 + K_offset from the downlink slot that carried the DCI and sends the
+    /// PUSCH 2 x slant / c ahead of the downlink frame, so it reaches the gNB
+    /// in the slot the gNB reserved. Misses are counted in sim_health.csv
+    /// (ul_data_rx_no_expected_tb, data_rx_misaligned_drops,
+    /// ul_timing_advance_late_grants). Without the air-interface delay the
+    /// offset only lengthens the grant-to-PUSCH gap.
     void SetKOffsetConsumption(bool enable) { m_kOffsetConsumption = enable; }
 
     /// RRC-4: size the random-access response window for the cell geometry.
@@ -306,6 +313,12 @@ class NtnRealStackHelper
     /// one HARQ round trip for an ACK/NACK, so the process never stalls on the
     /// satellite RTT and is never retransmitted by HARQ (TS 38.321 5.3.2). 0
     /// (default) keeps feedback on every process. Call before Build().
+    ///
+    /// Nothing replaces the lost reliability: nr has no blind retransmission
+    /// or pdsch-AggregationFactor (TS 38.214 5.1.2.1), the outer-loop link
+    /// adaptation receives no ACK/NACK for these processes, and the bearers are
+    /// RLC UM unless SetRlcAmEnabled(true). A TB lost on a disabled process is
+    /// lost end to end, at about the first-transmission BLER (10 % CQI target).
     void SetDlHarqFeedbackDisabled(uint32_t processBitmap) { m_dlHarqFbDisabled = processBitmap; }
     uint32_t GetDlHarqFeedbackDisabled() const { return m_dlHarqFbDisabled; }
     /// DL TBs sent on feedback-disabled processes, summed over gNBs and BWPs.
@@ -313,23 +326,24 @@ class NtnRealStackHelper
     /// Wave 7A (nr patch 15): HARQ-ACK reports the UEs did NOT send on PUCCH
     /// because the process has feedback disabled, summed over UEs and BWPs.
     uint64_t GetDlHarqFeedbackSuppressedCount() const;
-    /// Wave 7A (nr patch 15): TS 38.321 5.4.5 retxBSR-Timer for every UE MAC.
-    /// While UL data waits and no grant has come for this long since the last
-    /// SR or UL grant, the UE triggers a new BSR and so a new SR. Without it a
-    /// single lost SR or a lost PUSCH carrying the BSR stalled the uplink for
-    /// the rest of the run (measured: ntn-v2x-canyon-relay vehicle 0 uplink
-    /// stopped for good after 10 s at the Set-1 handheld budget). Default: on,
-    /// max(80 ms, 2 x the worst-case service-link RTT), so the timer outlasts
-    /// the NTN grant loop; off under the Legacy link-budget profile so the old
-    /// runs reproduce. Time(0) disables it. Call before Build().
+    /// TS 38.321 5.4.5 retxBSR-Timer value. NOT A TIMER on this stack:
+    /// 5G-LENA v5.x has no retxBSR-Timer (the ns-3.43 toolkit patch 15c that
+    /// added one was not ported; the v5.x UE re-arms the SR natively through
+    /// SrProhibitTimer / SrTransMax). The value is only kept and returned by
+    /// GetRetxBsrTimer(). Its one effect: when it is positive (the default
+    /// outside the Legacy link-budget profile, max(80 ms, 2 x the worst-case
+    /// service-link RTT)), Build() sets the UE sr-ProhibitTimer to
+    /// max(10 ms, RTT + 1 ms) per the Rel-17 NTN rule; Time(0) leaves nr's
+    /// sr-ProhibitTimer untouched. Call before Build().
     void SetRetxBsrTimer(Time t)
     {
         m_retxBsrTimer = t;
         m_retxBsrTimerSet = true;
     }
-    /// The retxBSR-Timer programmed at Build() (0 = off).
+    /// The retxBSR-Timer value resolved at Build() (0 = off). No timer runs on it.
     Time GetRetxBsrTimer() const { return m_retxBsrTimerApplied; }
-    /// SRs the UEs re-triggered on retxBSR-Timer expiry, summed over UEs and BWPs.
+    /// Always 0: 5G-LENA v5.x has no retxBSR-Timer and keeps no re-trigger
+    /// counter. Kept for source compatibility only; do not assert on it.
     uint64_t GetBsrRetriggerCount() const;
 
     /// Wave 8 (nr patch 16): uplink power control and power-headroom-aware
@@ -360,9 +374,9 @@ class NtnRealStackHelper
     uint64_t GetPhrSentCount() const;
     /// PHR MAC CEs the gNB schedulers received, summed over gNBs and BWPs.
     uint64_t GetPhrReceivedCount() const;
-    /// Wave 7A (nr patch 15): stale DL soft buffers the UEs flushed when a new
-    /// transmission (rv 0) arrived on a process the gNB never retransmitted
-    /// (TS 38.321 5.3.2.2), summed over UEs and BWPs.
+    /// Always 0: 5G-LENA v5.x flushes a stale DL soft buffer natively when a new
+    /// transmission (rv 0) arrives on the process (TS 38.321 5.3.2.2) and keeps
+    /// no counter. Kept for source compatibility only; do not assert on it.
     uint64_t GetDlSoftBufferFlushCount() const;
 
     /// Wave 9: duplex mode of the nr carrier.
@@ -530,9 +544,10 @@ class NtnRealStackHelper
     }
     /// Whether Build() enabled the handover flush (nr patch 20).
     bool IsHandoverRobustMcsActive() const { return m_hoRobustMcsApplied; }
-    /// Source-cell PDSCH receptions the UEs abandoned at a handover, summed over UEs and BWPs.
+    /// Always 0: the UE-side handover RX flush (toolkit patch 20a) is not ported to
+    /// 5G-LENA v5.x, so nothing is counted. Kept for source compatibility only.
     uint64_t GetHandoverAbortedDlRxCount() const;
-    /// Source-cell DL CQI and HARQ-ACK reports the UEs dropped at a handover.
+    /// Always 0, for the same reason as GetHandoverAbortedDlRxCount().
     uint64_t GetHandoverFlushedReportCount() const;
     /// Handover targets that got an RSRP-derived MCS for the time before the first CSI.
     uint32_t GetHandoverRobustMcsCount() const { return m_hoRobustMcsCount; }
@@ -846,6 +861,13 @@ class NtnRealStackHelper
     /// nr backend carries it on the air interface instead.
     Time ComputeServiceLinkDelay() const;
 
+    /// ntn-patch 27: true when the nr UEs apply the TS 38.213 4.2 uplink timing
+    /// advance (NrUePhy::NtnUplinkTimingAdvance, default true). It only acts
+    /// when the radio channel carries a propagation delay (SetAirInterfaceDelay).
+    bool UeTimingAdvanceOn() const;
+    /// The ntn_timing_model value written to sim_health.csv and the manifest.
+    std::string NtnTimingModelTag() const;
+
     /**
      * \brief CVC-14: one-way feeder-link (satellite to gateway) propagation
      *        delay over the LIVE geometry, or zero if SetFeederGeometry() was
@@ -961,10 +983,14 @@ class NtnRealStackHelper
     /// TR 38.821 Table 6.1.1.1-1/-2 Set-1 terminal and payload:
     ///  - S band (carrier <= 7.125 GHz): handheld, 1T2R (UE panel 1x2 of
     ///    0 dBi isotropic elements, i.e. two receive branches combined by the
-    ///    beamformer), NF 7 dB, Tx 23 dBm; satellite EIRP density 34 dBW/MHz.
+    ///    beamformer), NF 7 dB, Tx 23 dBm; satellite EIRP density 34, 40 or
+    ///    59 dBW/MHz for LEO-600, LEO-1200 or GEO.
     ///  - Ka band: VSAT 39.7 dBi, Tx 33 dBm, G/T 15.9 dB/K expressed as the
     ///    equivalent noise figure 10 log10(T_sys / 290 K) the stack uses;
-    ///    satellite EIRP density 4 dBW/MHz.
+    ///    satellite EIRP density 4, 10 or 40 dBW/MHz for LEO-600, LEO-1200 or
+    ///    GEO.
+    /// The orbit class is read from the lowest gNB altitude at Build() (below
+    /// 900 km: LEO-600; below 20000 km: LEO-1200; else GEO).
     /// Opt-in: the helper defaults are untouched so paper runs reproduce.
     /// Call before Build() and after SetCarrierFrequencyHz()/SetBandwidthHz().
     void ApplyTr38821Set1Defaults();
@@ -1036,6 +1062,10 @@ class NtnRealStackHelper
      *        option, re-evaluated every second. Call after Build().
      */
     void SetFeederGeometry(Ptr<MobilityModel> satMobility, Ptr<MobilityModel> gwMobility);
+    /// HARQ on/off. MMWAVE BACKEND ONLY (default off there, see
+    /// SetNtnHarqProfile). The nr backend ignores this flag: it always runs
+    /// HARQ with retransmissions, on a 16 to 32 process pool sized to the slant
+    /// (GlobalValue NtnRealStackNrHarqProfile).
     void SetHarqEnabled(bool h) { m_harq = h; }
     /**
      * \brief Optional NTN-stretched HARQ profile (call before Build()).
@@ -1059,6 +1089,9 @@ class NtnRealStackHelper
      * but cannot reproduce the full TS 38.331 NTN timing relationships.
      */
     void SetNtnHarqProfile(bool enable);
+    /// RLC AM for the data bearers (default: UM). On mmwave this is
+    /// MmWaveHelper::RlcAmEnabled; on nr it sets NrGnbRrc::QosFlowToRlcMapping to
+    /// RlcAmAlways on every gNB before the UEs attach. Call before Build().
     void SetRlcAmEnabled(bool a) { m_rlcAm = a; }
     void SetUplink(bool u) { m_uplink = u; }
     void SetGates(HealthGates g) { m_gates = g; }
@@ -1996,6 +2029,10 @@ class NtnRealStackHelper
     LinkBudgetProfile m_linkBudgetProfile{LinkBudgetProfile::Tr38821Set1};
     bool m_linkBudgetProfileExplicit{false};
     bool m_defaultSet1Payload{false};
+    /// Density ApplyTr38821Set1Defaults() stored before the orbit was known (NaN: not called).
+    double m_set1DefaultDensityDbwMhz{std::numeric_limits<double>::quiet_NaN()};
+    /// gNB PowerAllocationType set to the bandwidth-uniform mode (constant EIRP density).
+    bool m_constEirpDensityApplied{false};
     void ApplyDefaultLinkBudget();
     bool m_ntnRaWindowOffset{true};
     uint32_t m_rarOutsideWindow{0};

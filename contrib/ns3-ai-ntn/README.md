@@ -50,8 +50,11 @@ structural: the transition is latched inside `GetObservation`.
 
 The C++ and Python sides share a protobuf schema over shared memory, a contract
 that used to be unchecked. The handshake now carries a protocol version, a module
-version and an FNV-1a schema digest, so a mismatch is reported instead of being
-misread as data. Upstream [ns3-ai](https://github.com/hust-diangroup/ns3-ai) also
+version and an FNV-1a schema digest of the observation and action spaces. A
+protocol or digest mismatch aborts the run. The digest is taken over the spaces
+the scenario announces, so an agent written for one fixed layout has to state it
+(`Ns3Env(..., expectedSchemaHash=...)`); only then is a scenario with another
+layout rejected instead of being misread as data. Upstream [ns3-ai](https://github.com/hust-diangroup/ns3-ai) also
 crashed on NumPy 2.0, failed to import on Python 3.13 and lost pybind11 symbols
 under ns-3.43 link-time optimization; this fork fixes those and 8 other issues.
 
@@ -87,8 +90,10 @@ fork.
 
 The Python package's validation gates (PPO against a random policy on
 `HandoverEnv`, GAT next-hop accuracy on a 50-node graph) are listed in
-[python_utils/README.md](python_utils/README.md); their raw outputs are not
-stored in the tree. Rerun with
+`python_utils/README.md`; their raw outputs are not stored in the tree. The
+package is distributed with the standalone `ns3-ai` repository; the integrated
+toolkit tree carries only `python_utils/ns3ai_utils.py` and `setup.py` (see
+Honest scope). Where the package is present, rerun with
 `python -m ns3_ai_ntn.sb3.train_ppo_handover --total-steps 10000 --seed 0 --out ppo_result.json`.
 
 ## Classes
@@ -101,7 +106,7 @@ stored in the tree. Rerun with
 | `AiranInferenceClient`, `AiranInferenceServer` | AI-RAN inference contract, length-prefixed protobuf (`grpc/proto/airan_inference.proto`) | `grpc/cpp/` |
 | `InferenceChannel` (in-process, TCP) | pluggable transport; a native grpc++ transport is planned | `grpc/cpp/inference-channel*.h` |
 | Triton config parser, `AiranMockRuntime` | parses `config.pbtxt`; deterministic mock runtimes for `beam_index_classifier` and `precoder_csi_to_weights` | `grpc/cpp/`, `grpc/triton/` |
-| `ns3_ai_ntn` | Python package: 4 environments, SB3 PPO trainer, PyTorch Geometric GAT, parameter-shared multi-agent wrappers, `ns3gym` shim | `python_utils/ns3_ai_ntn/` |
+| `ns3_ai_ntn` | Python package: 4 synthetic environments, SB3 PPO trainer, PyTorch Geometric GAT, parameter-shared multi-agent wrappers, `ns3gym` shim (standalone repository only) | `python_utils/ns3_ai_ntn/` |
 | `ns3ai_add_pybind_module()` | CMake helper that disables LTO per pybind11 target (the ns-3.43 import failure) | `CMakeLists.txt` |
 
 ## Quick start
@@ -123,6 +128,8 @@ git clone -b ns3-ai-ntn-v4 \
 ./ns3 configure --enable-examples --enable-tests
 ./ns3 build
 pip install -e contrib/ns3-ai-ntn/model/gym-interface/py
+pip install -e contrib/ns3-ai-ntn/python_utils          # ns3ai_utils
+# only where python_utils/pyproject.toml and ns3_ai_ntn/ are present:
 pip install -e "contrib/ns3-ai-ntn/python_utils[all]"
 ```
 
@@ -146,10 +153,14 @@ spawns the matching ns-3 binary.
 
 ```bash
 # C++ AI-RAN inference contract: codec round trips, in-process and TCP channels,
-# Triton config parsing, failure modes, an in-simulator workload (10 cases)
+# Triton config parsing, failure modes, an in-simulator workload (20 cases)
 ./test.py -s oran-ntn-airan-inference
 
-# Python NTN extensions (11 tests: environments, GNN, SB3)
+# Python side of the Gym bridge without an ns-3 process (3 tests: terminated
+# versus truncated, settings and seed kept across reset(), singleton guard)
+pytest contrib/ns3-ai-ntn/model/gym-interface/py/tests
+
+# Python NTN extensions (environments, GNN, SB3), where python_utils/tests exists
 cd contrib/ns3-ai-ntn/python_utils && pip install -e .[test] && pytest tests/ -v
 ```
 
@@ -163,6 +174,16 @@ skipped otherwise. See [INSTALL.md](INSTALL.md).
 
 ## Honest scope
 
+- `python_utils/ns3_ai_ntn`, its `pyproject.toml`, README and tests are not part
+  of the integrated toolkit tree (the toolkit `.gitignore` excludes
+  `contrib/ns3-ai-ntn/python_utils/` apart from `ns3ai_utils.py` and `setup.py`).
+  The commands that import `ns3_ai_ntn` work only in a checkout that has the
+  package.
+- No test starts a real ns-3 process through the shared-memory or Gym path; the
+  C++ suite covers the inference codec, channels and mock runtimes, and the
+  Python tests replace the binding with a stub.
+- A blocked peer is not detected: the semaphore wait has no timeout, so if one
+  process aborts the other waits until it is interrupted.
 - The four NTN environments in `python_utils/ns3_ai_ntn` (`HandoverEnv`,
   `BeamMgmtEnv`, `SliceEnv`, `PowerCtrlEnv`) are synthetic: they do not boot ns-3
   and carry no measured KPI. They exercise the RL tooling. The environment that

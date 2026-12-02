@@ -176,6 +176,7 @@ OranNtnXappBase::Stop()
         }
     }
     m_subscriptionIds.clear();
+    m_subscribedNodes.clear();
 
     NS_LOG_INFO("xApp " << m_xappName << " stopped. Metrics: "
                 << m_metrics.totalDecisions << " decisions, "
@@ -478,7 +479,10 @@ OranNtnXappBase::CheckPolicyCompliance(const E2RcAction& action) const
 
         // (1) SINR-threshold check: reject a HO onto a target below the A1 SINR
         //     floor (would trade a working link for a weaker one).
-        if (candSinrDb < policy.param2)
+        //     Written as !(x >= floor) so a non-finite candidate value (a
+        //     neighbor report with no measurement yet carries NaN) is rejected
+        //     instead of passing: `NaN < floor` is false.
+        if (!(candSinrDb >= policy.param2))
         {
             NS_LOG_INFO("xApp " << m_xappName << ": HANDOVER_TRIGGER rejected -- "
                         "candidate SINR " << candSinrDb << " dB < A1 threshold "
@@ -488,7 +492,7 @@ OranNtnXappBase::CheckPolicyCompliance(const E2RcAction& action) const
 
         // (2) TTE-threshold check: reject a HO onto a target that will not stay
         //     in coverage long enough (candidate TTE below the A1 minimum).
-        if (candTteS < policy.param1)
+        if (!(candTteS >= policy.param1))
         {
             NS_LOG_INFO("xApp " << m_xappName << ": HANDOVER_TRIGGER rejected -- "
                         "candidate TTE " << candTteS << " s < A1 minimum "
@@ -497,29 +501,59 @@ OranNtnXappBase::CheckPolicyCompliance(const E2RcAction& action) const
         }
 
         // (3) HO-rate check: enforce A1NtnPolicy::maxHandoverRate (HO per minute)
-        //     over a sliding 60 s window of previously-accepted HOs.
+        //     over a sliding 60 s window of handovers the RIC actually routed
+        //     (recorded by NoteHandoverRouted, after conflict resolution).
+        //     The cap applies PER UE. GenerateOrbitAwarePolicies derives it as
+        //     60 / beam dwell ("one handover per dwell"), a property of one
+        //     terminal crossing beams. It used to be enforced on ONE window
+        //     shared by every UE of the xApp, so 30 UEs together were allowed
+        //     7.3 handovers per minute: oran-ntn-full-scenario rejected 831
+        //     of 842 ho-predict handovers as "rate cap reached".
         if (policy.maxHandoverRate > 0.0)
         {
             const Time window = Seconds(60.0);
-            while (!m_recentHoTimes.empty() && (now - m_recentHoTimes.front()) > window)
+            auto& times = m_recentHoTimes[action.targetUeId];
+            while (!times.empty() && (now - times.front()) > window)
             {
-                m_recentHoTimes.pop_front();
+                times.pop_front();
             }
-            if (static_cast<double>(m_recentHoTimes.size()) >= policy.maxHandoverRate)
+            if (static_cast<double>(times.size()) >= policy.maxHandoverRate)
             {
                 NS_LOG_INFO("xApp " << m_xappName << ": HANDOVER_TRIGGER rejected -- "
-                            "HO rate " << m_recentHoTimes.size() << "/min reached A1 cap "
-                            << policy.maxHandoverRate << "/min (policy "
-                            << policy.policyId << ")");
+                            "HO rate of UE " << action.targetUeId << " " << times.size()
+                            << "/min reached A1 cap " << policy.maxHandoverRate
+                            << "/min (policy " << policy.policyId << ")");
                 return false;
             }
         }
     }
 
-    // Compliant with every HO_THRESHOLD policy: record this HO so it counts
-    // toward the rate limit for subsequent decisions.
-    m_recentHoTimes.push_back(now);
+    // Compliant with every HO_THRESHOLD policy. The handover is NOT recorded
+    // here: this check runs before conflict resolution and routing, and a
+    // handover the conflict manager then rejects never happened, so it must not
+    // consume the A1 rate budget. The near-RT RIC calls NoteHandoverRouted once
+    // the action is routed.
+    //
+    // Scope note: HO_THRESHOLD policies are applied whatever their scope
+    // ("plane:<n>" from GenerateOrbitAwarePolicies), because an RC action does
+    // not carry the orbital plane of its target. The strictest active policy
+    // therefore governs every handover.
     return true;
+}
+
+void
+OranNtnXappBase::NoteHandoverRouted(uint32_t ueId)
+{
+    // Sliding 60 s window for the A1 maxHandoverRate cap. Pruned on every
+    // routed handover so the deque stays bounded even when no policy carries a
+    // rate cap.
+    const Time now = Simulator::Now();
+    auto& times = m_recentHoTimes[ueId];
+    while (!times.empty() && (now - times.front()) > Seconds(60.0))
+    {
+        times.pop_front();
+    }
+    times.push_back(now);
 }
 
 // ---- RC action submission ----
@@ -601,6 +635,16 @@ OranNtnXappBase::BuildAction(E2RcActionType type, uint32_t targetGnb,
     action.actionType = type;
     action.targetGnbId = targetGnb;
     action.targetUeId = targetUe;
+    // Handover control goes to the E2 node serving the UE (E2SM-RC Style 3),
+    // so carry the serving cell when this xApp knows it.
+    if (type == E2RcActionType::HANDOVER_TRIGGER || type == E2RcActionType::HANDOVER_CANCEL)
+    {
+        uint32_t serving = 0;
+        if (targetUe != 0 && GetUeServingCell(targetUe, serving))
+        {
+            action.servingGnbId = serving;
+        }
+    }
     action.targetBeamId = 0;
     action.targetSliceId = 0;
     action.confidence = confidence;
@@ -659,27 +703,44 @@ OranNtnXappBase::SetupSubscriptions()
     }
 
     auto e2term = m_ric->GetE2Termination();
-    E2Subscription sub = GetRequiredSubscription();
 
-    // Subscribe to all connected E2 nodes
+    // Subscribe to all connected E2 nodes. Nodes that register later are
+    // subscribed through SubscribeToNode, called by the near-RT RIC.
     auto nodeIds = e2term->GetConnectedNodeIds();
     for (uint32_t gnbId : nodeIds)
     {
-        uint32_t subId = e2term->CreateSubscription(gnbId, sub);
-        if (subId > 0)
-        {
-            m_subscriptionIds.push_back(subId);
-
-            // Register callback so E2 indications route to this xApp
-            e2term->RegisterXappCallback(
-                subId,
-                m_xappId,
-                MakeCallback(&OranNtnXappBase::HandleIndicationFromE2, this));
-        }
+        SubscribeToNode(gnbId);
     }
 
     NS_LOG_INFO("xApp " << m_xappName << ": Created " << m_subscriptionIds.size()
                 << " E2 subscriptions across " << nodeIds.size() << " nodes");
+}
+
+void
+OranNtnXappBase::SubscribeToNode(uint32_t gnbId)
+{
+    if (!m_ric || m_state != XappState::RUNNING)
+    {
+        return;
+    }
+    auto e2term = m_ric->GetE2Termination();
+    auto known = m_subscribedNodes.find(gnbId);
+    if (known != m_subscribedNodes.end() && e2term->HasSubscription(known->second))
+    {
+        return; // already subscribed (a removed node's subscription is gone)
+    }
+    E2Subscription sub = GetRequiredSubscription();
+    uint32_t subId = e2term->CreateSubscription(gnbId, sub);
+    if (subId > 0)
+    {
+        m_subscriptionIds.push_back(subId);
+        m_subscribedNodes[gnbId] = subId;
+
+        // Register callback so E2 indications route to this xApp
+        e2term->RegisterXappCallback(subId,
+                                     m_xappId,
+                                     MakeCallback(&OranNtnXappBase::HandleIndicationFromE2, this));
+    }
 }
 
 void

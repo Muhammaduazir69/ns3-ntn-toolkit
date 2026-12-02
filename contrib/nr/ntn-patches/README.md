@@ -6,13 +6,18 @@ toolkit's NTN changes applied.
 - `ntn-toolkit-on-5g-lena-v5.2.patch` is the complete, current delta: `git diff v5.2` of
   this directory against an upstream `cttc-lena/nr` checkout of tag `v5.2`. Applying it to
   a clean v5.2 checkout reproduces the shipped `contrib/nr` (checked 27 Nov 2026 against a
-  fresh clone of tag v5.2: identical trees). The copy shipped before 27 Nov missed later changes
+  fresh clone of tag v5.2: identical trees; regenerated with patch 27 and checked again on
+  2 Dec 2026, same result). The copy shipped before 27 Nov missed later changes
   to `nr-rlc-um`, `nr-ue-mac` and `nr-ue-rrc` and no longer applied in reverse; it was
   regenerated from upstream.
-- The numbered files (`05-...` to `22-...`) are the historical series, one patch per
-  change, as each was first written against the earlier bases (v3.3.1 on ns-3.43, then
-  v5.1 on ns-3.48). They document what each change does and why; they do not apply
-  directly to v5.2.
+- The 18 numbered files (`05-...` to `22-...`, `26-...` and `27-...`) are the historical
+  series, one patch per change. Files 05 to 22 were first written against the earlier bases
+  (v3.3.1 on ns-3.43, then v5.1 on ns-3.48); they document what each change does and why, and
+  they do not apply directly to v5.2. Files 26 and 27 were written against v5.2 (27 on top of
+  the toolkit tree, i.e. after the complete patch minus 27 itself). Numbers 06 and 10 were
+  never used, and patches 23, 24 and 25 have no numbered file of their own: they exist
+  only inside the complete patch above and are described below and in the top-level
+  `CHANGELOG.md`.
 
 Changes in the move to v5.2:
 
@@ -35,3 +40,31 @@ Changes in the move to v5.2:
   `--NtnRealStackPdcpDiscardTimerMs=<ms>`; measured under a 200 Mb/s overload with a 100 ms timer:
   delivered mean one-way delay 107.6 ms per SDU against 176.4 ms with the v5.2 rule, 63 vs 60
   Mb/s delivered (test PdcpDiscardTimerPerSduTest).
+- Patch 27 (new, `27-nr-ntn-ue-uplink-timing-advance.patch`): UE uplink timing advance
+  (TS 38.213 4.2, TS 38.211 4.3.1), closing audit item C1. Before it the UE counted K2 +
+  K_offset from the slot in which the delayed DCI reached it and transmitted with no advance,
+  so with a propagation delay on the channel its PUSCH, PUCCH and SRS reached the gNB about one
+  round trip after the slot the gNB had prepared, and two UEs at different slant ranges aborted
+  the run in nr-spectrum-phy ("Cannot RX SRS while receiving DATA", "Cannot RX UL CTRL while
+  receiving DATA"). With `NrUePhy::NtnUplinkTimingAdvance` (default true):
+  - the UE takes the one-way delay d to its serving cell from the channel's propagation delay
+    model and the two mobility models (its own and that of the transmitter of the serving
+    cell's downlink control, recorded by NrSpectrumPhy), recomputed for every transmission, so
+    each UE uses its own slant range;
+  - K2 of a UL DCI and of a RAR (Msg3) counts from the downlink slot that carried it: the slots
+    the DCI spent in flight are taken off for PHY and MAC alike;
+  - each PUSCH, PUCCH and SRS leaves d ahead of its slot on the UE clock, which in this model
+    runs on the gNB time base, i.e. N_TA * Tc = 2d ahead of the UE's downlink frame. The start
+    is placed on the nanosecond grid so the arrival is exact (the gNB checks simultaneous
+    receptions to the nanosecond); a transmission that cannot be placed exactly because the
+    delay stepped by one resolution unit is skipped and counted
+    (`GetUlTimingAdvanceResidualCount`); the UL CTRL of each slot is scheduled from an earlier
+    slot and the slot loop skips its own copy;
+  - on a TDD carrier a half-duplex UE whose advanced uplink starts while a downlink control is
+    arriving transmits and gives up that PDCCH occasion (TS 38.213 11.1), counted in
+    `GetDlCtrlRxDropCount`.
+  With no propagation delay on the channel d is zero and every path is the v5.2 one. Not
+  modeled: N_TA,offset, TA command granularity, and K_offset on the PUCCH HARQ-ACK. Test:
+  `ntn-real-stack-ul-timing-advance` (two UEs at 600 and 632 km slant, zero misaligned or
+  orphan receptions, offered uplink carried; with `NtnUplinkTimingAdvance=false` the same run
+  aborts at 1.14 s).

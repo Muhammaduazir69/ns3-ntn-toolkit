@@ -1,4 +1,4 @@
-# Scope & Limitations — ns3-ntn-toolkit
+# Scope & Limitations: ns3-ntn-toolkit
 
 > **Base versions.** The current toolkit is ns-3.49 with 5G-LENA v5.2 (release v3.0.1, November
 > 2026). Entries below that carry a date before November 2026 describe the state on the earlier
@@ -14,7 +14,7 @@ produced them are internal engineering notes and are not published with the
 toolkit. Anything a reader needs in order to judge a result is stated here rather
 than left to a citation of a document they cannot open.
 
-The items below (A1–A5) are **architectural boundaries**, not bugs: the underlying
+The items below (A1 to A5) are **architectural boundaries**, not bugs: the underlying
 models are real and correct in isolation, but they are either computed *outside* the
 measured packet path or constrained by the vendored PHY. They are listed so that
 papers, READMEs, and reviewers can rely on an explicit scope rather than an inferred one.
@@ -24,10 +24,10 @@ what closing it would require.**
 
 ---
 
-> **STATUS 2026-06-27 — A1 & A5(ii) largely CLOSED on the mmwave spine; A5(i)/A3/A4 unblocked by the nr integration.**
-> A1: the model now uses the **real TR 38.811 §6.6.2 σ_SF tables** (per scenario, elevation-interpolated), **CL=0 for LOS** (spec-correct), and a **Rician small-scale fading term** with the §6.7.2 elevation-dependent K-factor. **NT-07 correction:** that term defaults to OFF and is not executing on the measured plane, deliberately: both radio backends already apply small-scale fading through the 3GPP phased-array spectrum model, and running the Rician process as well would multiply two independent fading realizations onto one link. Enable it only for a link with no 3GPP spectrum model in the path. Its normalization (unit mean power) and its elevation dependence are covered by `Tr38811FastFadingStatisticsTest`; before that they were asserted only by the comment above the code. *Remaining:* the full multi-tap frequency-selective NTN-TDL (§6.9.2). A5(ii): the **TR 38.811 §6.4.1 J1-Airy satellite beam pattern** is implemented (`NtnSatBeamGainModel`, opt-in via `NtnRealStackHelper::SetSatelliteBeam`) and verified (0 dB boresight, −3.01 dB at the half-beamwidth). **NT-07:** that setter had no callers anywhere in the tree. The pattern was still exercised on the measured plane by `ntn-tr38821-array-gain-calibration`, which constructs the model directly, but no scenario reached it through the helper, so no run assembled it into a helper-built propagation chain. `ntn-real-stack-smoke` now exposes `--satBeam`, `--beamwidthDeg` and `--beamCenterXKm`, and a fixed beam centre 300 km off the terminal costs a measured 11.07 dB (16.20 → 5.13 dB SINR) while a tracking beam costs 0 dB, which is the same reason a steered-beam calibration reports a constant offset. `NtnChannelExtrasReachTheChainTest` asserts the model is in the chain rather than merely constructible. `SetNtnScenario` had no callers either, so every run used the Suburban shadow-fading bins; it is now `--ntnScenario`. A2 (THz pointing) is wired into the measured path. **5G-LENA `nr` is now in the tree** (see A5), so A5(i)/A3/A4 are reachable on an nr spine.
+> **STATUS 2026-06-27, A1 & A5(ii) largely CLOSED on the mmwave spine; A5(i)/A3/A4 unblocked by the nr integration.**
+> A1: the model now uses the **real TR 38.811 §6.6.2 σ_SF tables** (per scenario, elevation-interpolated), **CL=0 for LOS** (spec-correct), and a **Rician small-scale fading term** with the §6.7.2 elevation-dependent K-factor. **NT-07 correction:** that term defaults to OFF and is not executing on the measured plane, deliberately: both radio backends already apply small-scale fading through the 3GPP phased-array spectrum model, and running the Rician process as well would multiply two independent fading realizations onto one link. Enable it only for a link with no 3GPP spectrum model in the path. Its normalization (unit mean power) and its elevation dependence are covered by `Tr38811FastFadingStatisticsTest`; before that they were asserted only by the comment above the code. *Remaining:* the full multi-tap frequency-selective NTN-TDL (§6.9.2). A5(ii): the **TR 38.811 §6.4.1 J1-Airy satellite beam pattern** is implemented (`NtnSatBeamGainModel`, opt-in via `NtnRealStackHelper::SetSatelliteBeam`) and verified (0 dB boresight, −3.01 dB at the half-beamwidth). **NT-07:** that setter had no callers anywhere in the tree. The pattern was still exercised on the measured plane by `ntn-tr38821-array-gain-calibration`, which constructs the model directly, but no scenario reached it through the helper, so no run assembled it into a helper-built propagation chain. `ntn-real-stack-smoke` now exposes `--satBeam`, `--beamwidthDeg` and `--beamCenterXKm`, and a fixed beam center 300 km off the terminal costs a measured 11.07 dB (16.20 → 5.13 dB SINR) while a tracking beam costs 0 dB, which is the same reason a steered-beam calibration reports a constant offset. `NtnChannelExtrasReachTheChainTest` asserts the model is in the chain rather than merely constructible. `SetNtnScenario` had no callers either, so every run used the Suburban shadow-fading bins; it is now `--ntnScenario`. A2 (THz pointing) is wired into the measured path. **5G-LENA `nr` is now in the tree** (see A5), so A5(i)/A3/A4 are reachable on an nr spine.
 
-## A12 — The S-band scenarios now sit inside a legal n256 downlink channel
+## A12: The S-band scenarios now sit inside a legal n256 downlink channel
 
 **What was wrong.** The helper defaulted to a 2.0 GHz carrier in a 30 MHz channel,
 and roughly forty examples inherited or restated it. Neither value is legal for a
@@ -40,7 +40,7 @@ Every run said so in its own health record, `air_interface` with `pass=0`, which
 how it was found. It had been reported honestly and left unfixed, across about
 forty-five examples, which is not a corner case.
 
-**Fixed.** The helper now defaults to **2185 MHz**, the centre of the n256 downlink
+**Fixed.** The helper now defaults to **2185 MHz**, the center of the n256 downlink
 block, in a **20 MHz** channel, the widest legal one. Fourteen examples carrying a
 hardcoded 2.0 GHz and four carrying 30 or 50 MHz were moved with it. The health tag
 changes from `nr-fr1-n256-uplinkcarrier` to `nr-fr1-ntn-n256` and `pass` goes to 1.
@@ -78,10 +78,10 @@ tamper-tested.
 
 **Consequence for existing results.** Any figure measured before 2026-09-01 was
 taken at 2.0 GHz in a 30 MHz channel and is not band-conformant. Numbers move by
-about a decibel, in the favourable direction, and need re-running before they can
+about a decibel, in the favorable direction, and need re-running before they can
 be described as NTN FR1 results.
 
-## A20 — The CHO success rate is sampled before the handover can have completed
+## A20: The CHO success rate is sampled before the handover can have completed
 
 `ntn-cho-full-constellation` decides a handover, actuates it, and grades it in
 three consecutive statements:
@@ -94,7 +94,7 @@ const bool success = requested && (completions > g_hoCompletionsSeen);
 
 `GetHandoverCount()` counts `NrGnbRrc` **HandoverEndOk** events. It is read on the
 statement after the request is issued. An RRC reconfiguration-with-sync cannot
-complete in zero simulated time: it is signalling across an X2 and an air
+complete in zero simulated time: it is signaling across an X2 and an air
 interface with propagation delay. The counter therefore cannot have advanced, and
 `success` is false by construction.
 
@@ -135,7 +135,7 @@ Note the history: this line replaced `const bool success = true;`, which made th
 rate 100 percent by construction. The current form makes it 0 percent by
 construction. The measurement has never been of the radio.
 
-## A21 — The campaign scenario actuates the radio behind its own algorithm's back
+## A21: The campaign scenario actuates the radio behind its own algorithm's back
 
 `ntn-cho-full-constellation` calls `NtnRealStackHelper::TriggerHandover` directly
 from its decision tick and never registers
@@ -178,7 +178,7 @@ The lesson worth keeping: a plausible mechanism written into a boundary document
 is still a guess until something measures it. Two attempts were spent on a
 re-entrancy theory that a thirty-second backtrace refuted.
 
-## A19 — TTE-aware selection never compares against the serving cell it is leaving
+## A19: TTE-aware selection never compares against the serving cell it is leaving
 
 The module describes the novelty as admitting "a target beam only when it will
 stay in coverage long enough to be **worth the switch**". The implementation has
@@ -244,7 +244,7 @@ The handover gained exactly nothing in predicted time-of-stay, and the artifact
 now says so on the row rather than leaving it to be inferred. Deciding the policy
 needs that number; producing it does not require deciding the policy.
 
-## A18 — The DRX duty cycle is a function of the poll cadence, not of the terminal
+## A18: The DRX duty cycle is a function of the poll cadence, not of the terminal
 
 `ntn-rrc-drx-data-traffic` reports a DRX duty cycle and a power saving derived
 from it. The gate itself is real: when the state machine says asleep the example
@@ -255,7 +255,7 @@ fraction afterwards and called that an effect.
 What is not real is the sleep schedule driving the gate. The state machine learns
 about traffic from `DrxPoll`, which samples the sink's byte counter and calls
 `NotifyDataActivity()` when it has grown. That is sampling, not reacting to
-packets, so the inactivity timer's behaviour follows the poll cadence. Measured
+packets, so the inactivity timer's behavior follows the poll cadence. Measured
 by changing only that cadence and nothing else:
 
 | poll interval | reported awake fraction | measured goodput |
@@ -278,7 +278,7 @@ sleeps and there is no power saving to demonstrate without a bursty profile.
 The poll cadence is deliberately left where it was. Swapping one arbitrary
 sampling rate for another would replace a known artifact with an unknown one.
 
-## A17 — Several advertised stack features are available but off by default
+## A17: Several advertised stack features are available but off by default
 
 `NtnRealStackHelper` carries the features the documentation lists, and most of
 them are opt-in. Counted over the NTN example sources (186 `.cc` files across the
@@ -305,10 +305,10 @@ README said "real HARQ with an NTN-stretched process pool" in its overview and
 
 The practical consequence worth stating: **every shipped run carries RLC UM, not
 AM**, on both backends, because `SetRlcAmEnabled` has no callers. A study that
-needs acknowledged-mode retransmission behaviour has to turn it on, and none of
+needs acknowledged-mode retransmission behavior has to turn it on, and none of
 the committed results were produced with it.
 
-## A16 — The band-conformance gate covers the FR1 spine, not the whole tree
+## A16: The band-conformance gate covers the FR1 spine, not the whole tree
 
 `tools/check_band_conformance.py` runs six scenarios. Its verdict line used to
 read "6 scenario(s) inside a legal NTN band", which is true and reads like a
@@ -319,9 +319,9 @@ the full sweep, 66 examples write a band row.
 |---|---|---|
 | conformant, inside an n256 downlink channel | 45 | |
 | outside any FR1 NTN band, by design | 21 | |
-| — `thz-ntn` at 100 GHz | 8 | no FR1 band applies to a terahertz carrier |
-| — Ku/Ka scenarios at 12, 20, 28 GHz | 11 | `ntn-sionna` ray tracing, `oran-ntn` RIC placement, `ntn-sagin` flight links, `ntn-observability` |
-| — TR 38.821 calibration pair at 2.000 GHz | 2 | see below |
+| &nbsp;&nbsp;of which: `thz-ntn` at 100 GHz | 8 | no FR1 band applies to a terahertz carrier |
+| &nbsp;&nbsp;of which: Ku/Ka scenarios at 12, 20, 28 GHz | 11 | `ntn-sionna` ray tracing, `oran-ntn` RIC placement, `ntn-sagin` flight links, `ntn-observability` |
+| &nbsp;&nbsp;of which: TR 38.821 calibration pair at 2.000 GHz | 2 | see below |
 
 The last pair is a real standards tension rather than an oversight.
 `ntn-tr38821-calibration` and `ntn-tr38821-array-gain-calibration` sit at
@@ -335,7 +335,7 @@ n256 would make them conformant and meaningless.
 What the gate does not do is catch a NEW example hardcoding an illegal S-band
 carrier outside its six-scenario list. The gate's own output now says so.
 
-## A15 — `dl_sinr_db` is a decibel-domain mean, and it is only safe on a tight distribution
+## A15: `dl_sinr_db` is a decibel-domain mean, and it is only safe on a tight distribution
 
 The reported mean SINR is the arithmetic mean of the per-transport-block SINRs
 *in decibels*, which is the geometric mean of the linear values, taken with a
@@ -366,7 +366,7 @@ now ships beside it, so a bimodal run announces itself rather than presenting on
 misleading figure, and any scenario quoting SINR near a noise floor should use
 the linear-mean row.
 
-## A13 — A CHO trigger that fires is not always the thing that moves the terminal
+## A13: A CHO trigger that fires is not always the thing that moves the terminal
 
 Until 2026-09-01 none of the six standardized handover trigger classes was
 running at all. Four independent defects each made that certain: the radio's own
@@ -392,7 +392,7 @@ suppress or widen the underlying A3 hysteresis (`--hoHystDb`) so the radio stops
 pre-empting it. That is a scenario design choice, not something the module can
 decide, so it is left explicit here.
 
-## A14 — The flagship CHO campaign does not reproduce on the current code
+## A14: The flagship CHO campaign does not reproduce on the current code
 
 `ntn-cho-full-constellation` produces the manuscript's CHO table. Run today at
 the campaign's own settings (600 s, seed 1) it produces **zero** CHO handovers,
@@ -400,7 +400,7 @@ against 137 in the committed April 2026 data. Two separate reasons, both
 measured rather than inferred.
 
 First, `tte_computations.csv`, the file that documents the TTE-aware admission
-behaviour, did not record the algorithm. Its `admitted` column was computed by
+behavior, did not record the algorithm. Its `admitted` column was computed by
 the example from a parallel GEO oracle, and an oracle cannot disagree with the
 rule that produced it. Logging the algorithm's own verdict beside it, over a
 120 s pass: the oracle admitted on 46 of 46 evaluations, and the algorithm had
@@ -433,9 +433,10 @@ Re-running the campaign is priced in A11. This boundary is the reason it needs
 re-running, and it stands independently of the stale-binary problem the
 `run_mc_sweep.sh` guard already covers.
 
-## A11 — The published Monte Carlo campaign is no longer affordable as configured
+## A11: The published Monte Carlo campaign is no longer affordable as configured
 
-`papers/sim_runs/run_mc_sweep.sh` runs four algorithms across ten seeds, 600 s of
+The campaign script `papers/sim_runs/run_mc_sweep.sh` (kept in the author's workspace, not shipped
+in this repository) runs four algorithms across ten seeds, 600 s of
 simulated time each, 30 UEs. Forty runs.
 
 That configuration was affordable in April 2026 because the binary it used was the
@@ -468,7 +469,7 @@ cheaper and also exercises the real trigger set.
 The staleness guard now in both sweep scripts refuses to run against a binary older
 than its sources, so the specific mistake that produced them cannot recur silently.
 
-## A10 — One shipped example exits non-zero, by design
+## A10: One shipped example exits non-zero, by design
 
 Measured by executing all 93 buildable examples. Two of the three that failed when
 this audit started are fixed; the third is deliberate.
@@ -494,7 +495,7 @@ against its own listener and completes the real exchange over loopback SCTP.
 **What a paper may claim.** Results from the examples that run. A figure sourced
 from the array-gain calibration must carry its failing gate.
 
-## A9 — Half-duplex collisions are dropped and counted, not fatal
+## A9: Half-duplex collisions are dropped and counted, not fatal
 
 **What was bounded.** Scenarios on the 5G-LENA `nr` backend aborted above a UE
 count that depended on the scenario: `ntn-real-stack-smoke` at 30,
@@ -502,7 +503,7 @@ count that depended on the scenario: `ntn-real-stack-smoke` at 30,
 
 **Capacity, closed.** `NrGnbRrc::SrsPeriodicity` defaults to 40 and the toolkit
 never set it, so once SRS configuration indices ran out
-`DoAllocateTemporaryCellRnti` returned 0 and that refusal was not honoured
+`DoAllocateTemporaryCellRnti` returned 0 and that refusal was not honored
 downstream: several refused UEs collided on RNTI 0 and a UE received two
 random-access responses matching its own preamble. A probe caught it exactly, IMSI
 22 processing preamble 40 twice at one instant. The helper sizes the periodicity to
@@ -512,11 +513,11 @@ the UE count now, never below the default of 40, and the spine carries 100 UEs.
 node was asked to transmit while receiving, or to receive an SRS while
 transmitting. That is not a physical impossibility; it is the absence of a
 scheduling rule. A real half-duplex radio simply does not perform the
-transmission, and TS 38.213 defines the prioritisation. Three sites now drop and
+transmission, and TS 38.213 defines the prioritization. Three sites now drop and
 count instead of aborting.
 
 Reached over NTN because the cell-specific K_offset widens the gap between an
-uplink grant and the transmission it authorises from about 2 slots to about 13 at
+uplink grant and the transmission it authorizes from about 2 slots to about 13 at
 780 km and 30 kHz SCS, and the vendored scheduler does not reserve the target slot
 when it issues the grant. Terrestrial spacing hides this.
 
@@ -535,12 +536,12 @@ The count is not monotonic in load, which is expected: a collision needs a grant
 and a downlink to land on the same slot for the same UE, and that depends on the
 scheduling pattern rather than simply on how busy the cell is.
 
-30 UEs is the configuration the Monte Carlo campaign under `papers/sim_runs/` uses,
+30 UEs is the configuration the Monte Carlo campaign (author's workspace, `papers/sim_runs/`, not shipped) uses,
 so that campaign is runnable on this example again. Read its results knowing the
 cell is heavily loaded at that size: mean DL SINR over 20 s falls 28.45, 23.77,
 10.76, 2.61 dB across 4, 8, 16 and 30 UEs on one beam, while aggregate throughput
 rises 20.0, 37.9, 48.9, 54.0 Mbps. That is ordinary multi-user sharing, not an
-artefact of the drops, which are four orders of magnitude too rare to explain it.
+artifact of the drops, which are four orders of magnitude too rare to explain it.
 
 **The patch is inert where the fault does not occur.** `ntn-real-stack-smoke` at
 60 s with 4 UEs still gives `dl_sinr_db` 27.8332, bit-identical to before, with all
@@ -557,10 +558,10 @@ time, so the collision does not arise at all. `NtnRealStackHelper::SetTddPattern
 offers an explicit DL/UL pattern as a partial mitigation, deliberately not the
 default because the slot pattern changes how every scenario schedules.
 
-## A8 — Most shipped scenarios propagate with Kepler + J2, not SGP4
+## A8: Most shipped scenarios propagate with Kepler + J2, not SGP4
 
 **What is bounded.** `Sgp4MobilityModel` has two propagation paths and picks one
-from how it was initialised. Given a two-line element it runs the full Vallado
+from how it was initialized. Given a two-line element it runs the full Vallado
 SGP4, drag and B* included. Given Keplerian elements it runs a Kepler propagator
 with J2 secular rates instead, because a generated shell has no TLE for SGP4 to
 consume.
@@ -610,16 +611,16 @@ generated elements and feeding SGP4, which the constellation README already
 claims the presets can do. That is a real change to the geometry every scenario
 sees, so it belongs behind a flag and a re-run, not a silent default flip.
 
-## A1 — The measured channel carries TR 38.811 *large-scale* loss only (no fast fading)
+## A1: The measured channel carries TR 38.811 *large-scale* loss only (no fast fading)
 
 - **Bounded:** the G1 `Ntn38811ExcessLossModel` adds elevation-dependent gaseous
   absorption (P.676), tropospheric scintillation (P.618), a scenario clutter
   constant, and elevation-binned shadow fading on top of Friis FSPL. It does **not**
   add NTN-TDL multipath or a Rician-K small-scale fading process (TR 38.811 §6.9),
-  and its clutter (0.5–4 dB) and shadow-fading σ (3/2/1 dB) are tractable
+  and its clutter (0.5 to 4 dB) and shadow-fading σ (3/2/1 dB) are tractable
   approximations, **not** the verbatim TR 38.811 Table 6.6.2-x values.
 - **Why:** wiring the full NTN-TDL tapped-delay-line into the mmwave spectrum channel
-  is net-new channel modelling; the large-scale terms were the high-value, low-risk
+  is net-new channel modeling; the large-scale terms were the high-value, low-risk
   re-use of the existing oracle math.
 - **Effect:** measured SINR now varies correctly with elevation and scenario (verified),
   but it does not exhibit small-scale fast-fading variance; BLER/throughput reflect a
@@ -649,7 +650,7 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
 > frequency-selective channel with a stated delay spread. It still may not claim
 > "NTN-TDL".
 
-## A2 — THz antenna / pointing / beam physics is offline, not in the measured packet path
+## A2: THz antenna / pointing / beam physics is offline, not in the measured packet path
 
 - **Bounded:** the (genuinely strong) THz array-factor, beamforming codebook, and
   pointing-error models live in the standalone `ThzNtnLinkBudget` calculator. The
@@ -678,7 +679,7 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
   THz traffic path; add a frequency-dependent (true-time-delay vs phase-shifter) array
   factor for squint. Code: `contrib/thz-ntn/model/thz-ntn-{antenna-array,pointing-error,propagation-loss-model}.*`.
 
-## A3 — DRX, Timing-Advance and SIB19 are correct *oracles* not bound to the mmwave MAC/RRC
+## A3: DRX, Timing-Advance and SIB19 are correct *oracles* not bound to the mmwave MAC/RRC
 
 - **Bounded:** the NTN DRX state machine (+ HARQ-RTT-NTN timers), the common/UE-specific
   Timing-Advance model, and the SIB19 content/codec are each spec-faithful in isolation,
@@ -700,15 +701,15 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
 - **Why:** the vendored mmwave UE-MAC/RRC (forced `UseIdealRrc=true`) exposes no hooks to
   drive DRX active-time, UL timing, or SI acquisition from these external objects.
 - **Effect:** DRX awake-fraction, TA, and SIB19 are reported as analytic/structural
-  results, not as behaviours the data plane experienced.
+  results, not as behaviors the data plane experienced.
 - **May claim:** "an NTN DRX/TA/SIB19 model (TS 38.321/38.213/38.331-faithful) evaluated
   alongside the measured data plane." **May not claim:** "DRX-gated PDCCH," "TA-corrected
   UL scheduling," or "UE acquires SIB19 over the air."
 - **To close:** bind the DRX FSM to the mmwave UE-MAC PDCCH-monitoring gate, feed TA into
-  the UL allocation timing, and deliver SIB19 on a modelled BCCH. Code: `contrib/ntn-rrc/`,
+  the UL allocation timing, and deliver SIB19 on a modeled BCCH. Code: `contrib/ntn-rrc/`,
   `contrib/ntn-cho/model/ntn-timing-advance.*`.
 
-## A4 — Slice and RIC decisions are computed but do not actuate the scheduler
+## A4: Slice and RIC decisions are computed but do not actuate the scheduler
 
 - **Bounded:** the slice orchestrator's per-slice PRB split and the O-RAN xApps'
   E2SM-RC decisions are real algorithms on measured (or honestly-tagged geometry-budget)
@@ -732,7 +733,7 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
   and a generic RC-action→RRC/MAC actuation path. Code: `contrib/ntn-slice/model/slice-orchestrator-xapp.*`,
   `contrib/oran-ntn/` (RC action handler).
 
-## A5 — Vendored mmwave PHY ceiling: FR2 numerology and no satellite-antenna pattern
+## A5: Vendored mmwave PHY ceiling: FR2 numerology and no satellite-antenna pattern
 
 - **Bounded:** the shared spine reuses the NYU `mmwave` PHY, which supports only 60/120 kHz
   SCS (FR2 numerology) and models the gNB as a terrestrial UniformPlanarArray with SVD
@@ -767,17 +768,17 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
   (μ0=15 kHz / μ1=30 kHz) at S-band** with real measured KPIs (`RxPacketTraceUe` SINR/TBLER
   + FlowMonitor). Demo `ntn-nr-fr1-demo`: μ1 → 22.96 dB SINR / 73.8 Mbps; μ0 → 22.97 dB /
   73.7 Mbps. **First flagship migrated:** `ntn-cho-nr-real-stack` (non-destructive sibling of
-  `ntn-cho-real-stack`) runs the full CHO trigger set on the FR1 plane — 60 s pcho pass:
+  `ntn-cho-real-stack`) runs the full CHO trigger set on the FR1 plane, 60 s pcho pass:
   measured SINR 23.4→15.6 dB tracking the 551→673 km slant, 1 RACH-less handover (cell 1→101
   at t=42 s, pre-computed TA). This concretely closes **A5(i)**.
   - **Random access over the NTN round trip (RRC-4, 2026-08):** handovers remain RACH-less as
     above, but the RAR window is no longer unexamined. `NtnRachWindow` (contrib/ntn-rrc) sizes
     `ra-ResponseWindow` from the real service-link round trip, and
-    `NtnRealStackHelper::SetNtnRachWindow(true)` writes it onto every live `NrGnbMac` — the
+    `NtnRealStackHelper::SetNtnRachWindow(true)` writes it onto every live `NrGnbMac`, the
     value the UE receives via `GetRachConfig`, so it reaches the UE's own timeout. nr arms that
     timeout at `slotPeriod × (6 + N)` from the preamble (TS 38.321 §5.1.4), which makes the
     question purely arithmetic. **LEO-600 at 30 kHz needs N=4; nr's default of 3 buys 4.500 ms
-    against a 4.5036 ms requirement and misses by 3 µs** — so the default really does fail, and
+    against a 4.5036 ms requirement and misses by 3 µs**, so the default really does fail, and
     it fails in a way that would read as an unexplained attach failure. **The cap is the real
     limit:** the attribute is bounded at 10, so the same orbit at 60 kHz (N=12), LEO-1200
     (N=12) and GEO (N=473) **cannot complete random access on this stack at all**. That is a
@@ -786,13 +787,13 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
     shortfall via `GetRachWindowVerdict()` rather than clamping silently.
   - **NTN gotcha for nr-spine modules:** the in-tree 3GPP UMi pathloss assumes a local-ENU
     frame; modules feeding ECEF (SGP4/TR 38.811) coordinates must override the BWP
-    large-scale loss with `FriisPropagationLossModel` (3D slant-range, frame-independent) —
-    as the spine now does — while keeping the 3GPP spatial model for array gain.
+    large-scale loss with `FriisPropagationLossModel` (3D slant-range, frame-independent),
+    as the spine now does, while keeping the 3GPP spatial model for array gain.
 - **FULL IN-PLACE ROLLOUT DONE 2026-06-27:** `NtnRealStackHelper` itself is now **dual-backend**
   (`SetRadioBackend(Mmwave|Nr)` + `SetNumerology`, radio-agnostic `GetServingCellId()`); the nr
   RxPacketTraceUe feeds the *same* accumulators, so per-UE SINR, health gates, ORAN flows and the
   AI flow monitor work on nr unchanged. The **existing** real-stack examples were migrated **in
-  place** (no siblings) to a `--radio` flag **defaulting to nr** — **~54 of ~58 now run on FR1 nr
+  place** (no siblings) to a `--radio` flag **defaulting to nr**, **~54 of ~58 now run on FR1 nr
   by default**, mmwave preserved via `--radio=mmwave` (verified zero-regression). Verified: full
   tree builds; nr smoke sweep PASS across every distinct path (smoke 24.9 dB, slice+ORAN 26.0,
   oran E2/RIC 25.4, thz-chain 1.76, observability/scene 18.5, constellation multi-UE 23.4 dB);
@@ -807,7 +808,7 @@ sees, so it belongs behind a flag and a re-run, not a silent default flip.
   bind DRX (A3) and per-5QI QoS scheduling (A4) via nr's native support. The numerology ceiling
   (A5(i)) is closed and nr is now the default radio across the toolkit.
 
-## A6 — The air-interface propagation delay cannot be enabled at LEO altitudes
+## A6: The air-interface propagation delay cannot be enabled at LEO altitudes
 
 `NtnRealStackHelper::SetAirInterfaceDelay(true)` puts a real
 `ConstantSpeedPropagationDelayModel` on the radio channel, so the service-link slant is borne
@@ -874,7 +875,7 @@ That was wrong, and it has been corrected in the header.
 **What this means in practice.** No shipped LEO scenario carries the slant on the air interface;
 every one folds it into the backhaul, where the measured end-to-end one-way delay is still
 physically correct. What is missing is the delay being borne by the air interface itself, which
-matters for HARQ timing, scheduler behaviour and anything sensitive to where in the stack the
+matters for HARQ timing, scheduler behavior and anything sensitive to where in the stack the
 latency appears. A regression test now exercises the path at 350 km so the code does not rot,
 and that is the honest extent of the capability until the ns-3.48 migration brings a stack with
 real per-UE timing advance.
@@ -884,15 +885,15 @@ real per-UE timing advance.
 ## One-line guidance for a manuscript
 
 Frame the toolkit as **"a real link-level NR data plane and real orbital/array physics, with
-an NTN large-scale channel on the measured plane"** — and state A1–A6 as explicit scope. The
+an NTN large-scale channel on the measured plane"**, and state A1 to A6 as explicit scope. The
 genuinely-defensible headline claims are the measured KPI provenance (PHY-trace SINR/TBLER +
 in-band OWD/jitter/loss), the SGP4/Doppler/WGS-84 geometry, the THz/array physics (as an
-offline study), and the honest sim-health gating — not end-to-end 3GPP-NTN protocol/PHY
+offline study), and the honest sim-health gating, not end-to-end 3GPP-NTN protocol/PHY
 conformance, enforced slicing/RIC control, Sionna-RT multipath, or a deep-learning RIC.
 
 ---
 
-## A7 — No 3GPP Rel-19 AI/ML life-cycle management anywhere (AI-12)
+## A7: No 3GPP Rel-19 AI/ML life-cycle management anywhere (AI-12)
 
 **Stated because it is absent, not because it is partial.** A grep across
 `contrib/ns3-ai-ntn` and `contrib/ntn-digital-twin` for the vocabulary of TR 38.843

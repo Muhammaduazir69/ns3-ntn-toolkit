@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -124,14 +125,15 @@ LinkProbe()
     Simulator::Schedule(Seconds(5.0), &LinkProbe);
 }
 
-/// Resolve a bundled data file, trying the in-tree relative path first then the
-/// absolute fallback (mirrors the test suite's candidate-path pattern).
+/// Resolve a bundled data file: the path relative to the ns-3 root first (the
+/// usual working directory of ./ns3 run), then the data directory next to this
+/// source file, so the example also runs from another working directory.
 std::string
 ResolveData(const std::string& leaf)
 {
     const std::string candidates[] = {
         "contrib/ntn-sagin/data/" + leaf,
-        "/home/uzair/6g_ntn_ns3/ns-3-dev/contrib/ntn-sagin/data/" + leaf,
+        (std::filesystem::path(__FILE__).parent_path().parent_path() / "data" / leaf).string(),
     };
     for (const auto& p : candidates)
     {

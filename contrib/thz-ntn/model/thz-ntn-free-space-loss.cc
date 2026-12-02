@@ -9,6 +9,7 @@
 
 #include "thz-ntn-free-space-loss.h"
 
+#include "thz-ntn-link-geometry.h"
 #include "thz-ntn-molecular-absorption.h"
 #include "thz-ntn-pointing-error.h"
 #include "thz-ntn-scintillation.h"
@@ -151,6 +152,32 @@ ThzNtnFreeSpaceLoss::GetFsldB(Ptr<MobilityModel> a,
 
         double totalLoss_dB = baseFspl_dB + pointing_dB;
 
+        // Earth and atmosphere check for ECEF endpoints (both beyond half an
+        // Earth radius from the origin): the tangent height
+        // of the straight ray (closest approach to the geocenter, against a
+        // sphere of the WGS-84 equatorial radius). Two satellites above
+        // 100 km on opposite sides of the Earth used to get a clear 0 dB path.
+        const Vector pa = a->GetPosition();
+        const Vector pb = b->GetPosition();
+        if (pa.GetLength() > 0.5 * EARTH_RADIUS_KM * 1e3 && pb.GetLength() > 0.5 * EARTH_RADIUS_KM * 1e3)
+        {
+            const Vector ab(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
+            const double seg2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+            double tt = (seg2 > 0.0) ? -(pa.x * ab.x + pa.y * ab.y + pa.z * ab.z) / seg2 : 0.0;
+            tt = std::max(0.0, std::min(1.0, tt));
+            const Vector c(pa.x + tt * ab.x, pa.y + tt * ab.y, pa.z + tt * ab.z);
+            const double tangentKm = (c.GetLength() - 6378137.0) / 1000.0;
+            if (tangentKm < 0.0)
+            {
+                ++m_islBlocked;
+                totalLoss_dB += kIslBlockedLossDb;
+            }
+            else if (tangentKm < ISL_ALTITUDE_THRESHOLD_KM)
+            {
+                ++m_islGrazing;
+            }
+        }
+
         m_thzLossBreakdown(baseFspl_dB, 0.0, 0.0, 0.0, pointing_dB);
 
         NS_LOG_INFO("THz-NTN ISL: baseFSPL=" << baseFspl_dB
@@ -205,8 +232,10 @@ ThzNtnFreeSpaceLoss::GetFsldB(Ptr<MobilityModel> a,
     double weather_dB = 0.0;
     if (m_enableWeather && m_weatherModel)
     {
+        // The lower-end altitude bounds the rain column and removes the
+        // near-surface layers for an elevated platform.
         weather_dB = m_weatherModel->ComputeTotalWeatherLoss_dB(
-            frequencyHz, elevForAtmospheric);
+            frequencyHz, elevForAtmospheric, std::max(0.0, groundAlt_km));
     }
 
     // --- 8. Scintillation ---
@@ -218,9 +247,12 @@ ThzNtnFreeSpaceLoss::GetFsldB(Ptr<MobilityModel> a,
         scintillation_dB = const_cast<ThzNtnScintillation*>(
             PeekPointer(m_scintillationModel))->GetScintillationSample_dB(
                 frequencyHz, elevForAtmospheric);
-        // Scintillation can be negative (enhancement) or positive (fade);
-        // we take the absolute value as a loss contribution
-        scintillation_dB = std::abs(scintillation_dB);
+        // The sample is a zero-mean level fluctuation in dB, positive for an
+        // enhancement (the convention ThzNtnPacketLink uses), so the loss
+        // contribution is its negative and may be below zero. Taking the
+        // absolute value, as before, turned the fluctuation into a bias of
+        // about 0.8 sigma and discarded every enhancement.
+        scintillation_dB = -scintillation_dB;
     }
 
     // --- 9. Pointing error ---
@@ -475,8 +507,11 @@ ThzNtnFreeSpaceLoss::ComputeAltitude(Ptr<MobilityModel> node) const
     double r = std::sqrt(pos.x * pos.x + pos.y * pos.y + pos.z * pos.z);
     if (r > EARTH_RADIUS_M * 0.5)
     {
-        // Geocentric: altitude = distance from Earth center minus Earth radius
-        return (r - EARTH_RADIUS_M) / 1000.0;
+        // Geocentric (ECEF): WGS-84 geodetic altitude. A spherical
+        // |r| - 6371 km put a sea-level site on the equator at +7.14 km
+        // (|r| = 6378.137 km), so the absorption integral started above most
+        // of the water vapor.
+        return ThzNtnLinkGeometry::EcefToGeodetic(pos).z / 1000.0;
     }
     // Local coordinate system: Z = altitude in metres
     return pos.z / 1000.0;

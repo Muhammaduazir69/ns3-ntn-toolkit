@@ -238,6 +238,22 @@ NtnSliceQuotaScheduler::AssignDLRBG(uint32_t symAvail, const ActiveUeMap& active
                 break;
             }
             const uint32_t s = sliceOf(*it);
+            // RBGs the other slices are still owed in this slot. Growing a TB to the 10-byte
+            // minimum used to ignore the slice limit, so a slice with a poor MCS could take
+            // RBGs out of another slice's floor. Past its own limit a slice now grows only
+            // into RBGs nobody is owed; what an idle slice leaves is still lent, one RBG per
+            // pass of the outer loop (work conservation).
+            auto owedToOthers = [&]() {
+                uint32_t owed = 0;
+                for (size_t t = 0; t < nSlices; ++t)
+                {
+                    if (t != s && limit[t] > used[t])
+                    {
+                        owed += limit[t] - used[t];
+                    }
+                }
+                return owed;
+            };
             do
             {
                 const uint32_t rbg = *remainingRbgSet.begin();
@@ -254,7 +270,8 @@ NtnSliceQuotaScheduler::AssignDLRBG(uint32_t symAvail, const ActiveUeMap& active
                 resources -= 1;
                 used[s] += 1;
                 AssignedDlResources(*it, FTResources(beamSym, beamSym), assigned);
-            } while (GetUe(*it)->m_dlTbSize < 10 && resources > 0); // the minimum TB, as the base scheduler
+            } while (GetUe(*it)->m_dlTbSize < 10 && resources > 0 &&
+                     (used[s] < limit[s] || resources > owedToOthers())); // the minimum TB
             for (auto& ue : ueVector)
             {
                 if (GetUe(ue)->m_rnti != GetUe(*it)->m_rnti)

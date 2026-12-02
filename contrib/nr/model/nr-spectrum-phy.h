@@ -731,8 +731,8 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
 
     /**
      * NTN patch: number of uplink-control receptions a gNB dropped because it was transmitting
-     * on the carrier when they arrived (TDD half-duplex; over NTN without Timing Advance the
-     * arrival is shifted by the round trip).
+     * on the carrier when they arrived (TDD half-duplex; over NTN with the UE timing advance
+     * off, NrUePhy::NtnUplinkTimingAdvance, the arrival is shifted by the round trip).
      *
      * @return the count
      */
@@ -740,13 +740,58 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
 
     /**
      * NTN patch: number of downlink-control receptions a UE dropped because it was transmitting
-     * when they arrived (half-duplex; over NTN the timing drifts without Timing Advance).
+     * when they arrived, or abandoned because its timing-advanced uplink started during them
+     * (half-duplex TDD: over NTN the UE's uplink leaves 2 x slant / c ahead of its downlink
+     * frame, see AbortDlCtrlRxForUplink()).
      *
      * @return the count
      */
     uint64_t GetDlCtrlRxDropCount() const { return m_dlCtrlRxDroppedHalfDuplex; }
 
+    /**
+     * NTN patch: number of data signals declined in StartRxData because a reception was already
+     * open with a different start time or duration. Over NTN with a real propagation delay and
+     * the UE timing advance off, the PUSCH of two UEs at different slant ranges reaches the gNB
+     * misaligned, and the later one is not decoded.
+     *
+     * @return the count
+     */
+    uint64_t GetDataRxMisalignedDropCount() const { return m_dataRxDroppedMisaligned; }
+
+    /**
+     * NTN patch: number of non-empty uplink data packets a gNB received for which it held no
+     * expected transport block at the end of the reception, so they were skipped. With the UE
+     * timing advance off a PUSCH arrives after the slot the gNB prepared for it; the expected
+     * TB may have been cleared by another reception in between.
+     *
+     * @return the count
+     */
+    uint64_t GetUlDataRxNoExpectedTbCount() const { return m_ulDataRxNoExpectedTb; }
+
+    /**
+     * ntn-patch 27: mobility of the node whose downlink control this UE last received from its
+     * serving cell (the cell's transmitter, e.g. the satellite carrying the gNB). The UE uses it
+     * with the channel's propagation delay model to compute its uplink timing advance
+     * (TS 38.213 4.2). Null at a gNB and before the first serving-cell DL CTRL.
+     *
+     * @return the serving transmitter's mobility, or nullptr
+     */
+    Ptr<MobilityModel> GetServingCellTxMobility() const { return m_servingCellTxMobility; }
+
+    /**
+     * ntn-patch 27: called by a UE PHY right before a timing-advanced uplink transmission. If a
+     * downlink control reception is still in progress, it is abandoned (the UE transmits and
+     * skips that PDCCH occasion, TS 38.213 11.1) and counted in GetDlCtrlRxDropCount().
+     *
+     * @return true when a reception was abandoned
+     */
+    bool AbortDlCtrlRxForUplink();
+
   private:
+    /// ntn-patch 27: see GetServingCellTxMobility().
+    Ptr<MobilityModel> m_servingCellTxMobility;
+    /// ntn-patch 27: end of the DL CTRL reception in progress at a UE.
+    EventId m_endRxDlCtrlEvent;
     /// NTN patch: half-duplex uplink-control drops, see GetUlCtrlDropCount().
     uint64_t m_ulCtrlDroppedHalfDuplex{0};
     /// NTN patch: half-duplex data drops, see GetDataDropCount().
@@ -759,6 +804,10 @@ class NR_EXPORT NrSpectrumPhy : public SpectrumPhy
     uint64_t m_ulCtrlRxDroppedHalfDuplex{0};
     /// NTN patch: downlink-control receptions dropped at a transmitting UE, see GetDlCtrlRxDropCount().
     uint64_t m_dlCtrlRxDroppedHalfDuplex{0};
+    /// NTN patch: misaligned data receptions declined, see GetDataRxMisalignedDropCount().
+    uint64_t m_dataRxDroppedMisaligned{0};
+    /// NTN patch: UL data packets with no expected TB at a gNB, see GetUlDataRxNoExpectedTbCount().
+    uint64_t m_ulDataRxNoExpectedTb{0};
 
     std::vector<MimoSinrChunk>
         m_mimoSinrPerceived; //!< received SINR values during data reception for TB decoding, to

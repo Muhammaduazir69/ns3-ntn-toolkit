@@ -20,15 +20,20 @@ import json
 import struct
 from typing import Any
 
-# E2AP procedure codes per O-RAN.WG3.E2AP-v01.01, table 9.1.4-1.
+# E2AP procedure codes per the O-RAN.WG3.E2AP ASN.1 constants (E2AP-Constants:
+# id-E2setup 1, id-Reset 3, id-RICcontrol 4, id-RICindication 5,
+# id-RICserviceUpdate 7, id-RICsubscription 8, id-RICsubscriptionDelete 9,
+# id-E2nodeConfigurationUpdate 10, id-E2connectionUpdate 11). RESET was 7
+# (RIC Service Update) and E2_CONNECTION_UPDATE was 10 (E2 Node Configuration
+# Update); neither is sent by the stub, so no frame on the loopback changes.
 class ProcedureCode(enum.IntEnum):
     E2_SETUP = 1
     RIC_SUBSCRIPTION = 8
     RIC_SUBSCRIPTION_DELETE = 9
     RIC_INDICATION = 5
     RIC_CONTROL = 4
-    E2_CONNECTION_UPDATE = 10
-    RESET = 7
+    E2_CONNECTION_UPDATE = 11
+    RESET = 3
 
 
 class Criticality(enum.IntEnum):

@@ -85,6 +85,8 @@ class SaginCustodyQueue : public Object
 
     /// Maximum bytes held. Beyond this the OLDEST item is dropped, because in a
     /// store-and-forward queue the oldest is the closest to expiry anyway.
+    /// With custody transfer on, nothing held is dropped: the new bundle is
+    /// refused instead (RFC 5050 5.10.1, depleted storage) and Offer() returns false.
     void SetCapacityBytes(uint64_t bytes) { m_capacityBytes = bytes; }
     uint64_t GetCapacityBytes() const { return m_capacityBytes; }
 
@@ -175,6 +177,10 @@ class SaginCustodyQueue : public Object
     uint64_t GetExpiredInStorage() const { return m_expiredInStorage; }
     uint64_t GetMalformed() const { return m_malformed; }
     uint64_t GetDroppedForSpace() const { return m_droppedSpace; }
+    /// Bundles refused for lack of storage while custody transfer is on
+    /// (RFC 5050 6.3 reason 4); also counted in GetDroppedForSpace(). With
+    /// custody on, held bundles are never evicted to make room.
+    uint64_t GetRefusedForSpace() const { return m_refusedForSpace; }
     uint64_t GetInCustody() const { return m_queue.size(); }
     uint64_t GetBytesInCustody() const { return m_bytes; }
     /// Longest time any delivered item spent in custody.
@@ -244,6 +250,7 @@ class SaginCustodyQueue : public Object
     uint64_t m_fwdCustody{0};
     uint64_t m_expired{0};
     uint64_t m_droppedSpace{0};
+    uint64_t m_refusedForSpace{0};
     Time m_maxCustody{};
     KeyFunction m_key;
     uint64_t m_replaced{0};

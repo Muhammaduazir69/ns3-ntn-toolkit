@@ -3,7 +3,7 @@
 All notable changes to this module are documented here. The format
 follows Keep a Changelog and the project uses semantic versioning.
 
-## [2.0.0] — 2026-06
+## [2.0.0] - 2026-06
 
 ### Changed (v2 realism release)
 - RSRQ clamped to the 3GPP reporting range [-19.5, -3] dB.
@@ -15,7 +15,7 @@ follows Keep a Changelog and the project uses semantic versioning.
 - `oran-ntn-full-scenario` installs a real ns-3 traffic plane and
   emits `sim_health.csv` realism gates.
 
-## [1.0.0] — 2026-04
+## [1.0.0] - 2026-04
 
 ### Added
 - **Near-RT RIC** (`OranNtnNearRtRic`) with E2 node management,

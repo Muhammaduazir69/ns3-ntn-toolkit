@@ -59,7 +59,11 @@ class Ns3Env(gym.Env):
             elif mtype == pb.DOUBLE:
                 mtype = np.float64
             else:
-                mtype = np.float64
+                # pb.FLOAT: keep single precision so that _pack_data can tell a
+                # float space from a double one. The C++ side builds
+                # OpenGymBoxContainer<float> or <double> from the dtype on the
+                # wire, and a scenario casts to the one it declared.
+                mtype = np.float32
 
             space = spaces.Box(low=low, high=high, shape=shape, dtype=mtype)
 
@@ -110,7 +114,10 @@ class Ns3Env(gym.Env):
                 data = boxContainerPb.floatData
 
             # TODO: reshape using shape info
-            data = np.array(data)
+            if boxContainerPb.dtype == pb.FLOAT:
+                data = np.array(data, dtype=np.float32)
+            else:
+                data = np.array(data)
             return data
 
         elif dataContainerPb.type == pb.Tuple:
@@ -149,16 +156,14 @@ class Ns3Env(gym.Env):
 
         # AI-11: check the peer, and say who we are.
         #
-        # This handshake used to carry only the two spaces one way and
-        # done/stopSimReq back, so neither side ever verified it was talking to
-        # a compatible peer. A Python agent built against one observation layout
-        # and a C++ scenario built against another would connect, exchange bytes
-        # and produce silently meaningless numbers.
-        #
         # The schema hash is computed the same way the C++ side computes it:
         # FNV-1a over the serialised obs space followed by the serialised act
-        # space, so it moves exactly when the layout the two sides must agree on
-        # moves.
+        # space. Both digests are taken over the spaces C++ just sent, so on
+        # their own they only catch a protocol-version or digest-algorithm
+        # difference. An agent written for a specific layout must state it:
+        # pass expectedSchemaHash (the digest printed by a known-good run, or
+        # env.schema_hash) and a scenario with another layout is rejected here
+        # instead of being indexed wrongly.
         peer_proto = simInitMsg.protocolVersion
         peer_schema = simInitMsg.schemaHash
         local_schema = _schema_hash(simInitMsg)
@@ -174,13 +179,20 @@ class Ns3Env(gym.Env):
             elif peer_schema and peer_schema != local_schema:
                 incompatible = (f"observation/action schema mismatch: C++ sent '{peer_schema}', "
                                 f"this agent computes '{local_schema}' from the same spaces")
+        self.schema_hash = local_schema
+        if not incompatible and self.expectedSchemaHash and \
+                self.expectedSchemaHash != local_schema:
+            incompatible = (f"observation/action schema mismatch: the agent expects "
+                            f"'{self.expectedSchemaHash}', the scenario has '{local_schema}'")
 
         reply = pb.SimInitAck()
         reply.done = True
         reply.stopSimReq = False
         reply.protocolVersion = NS3AI_HANDSHAKE_VERSION
         reply.moduleVersion = NS3AI_MODULE_VERSION
-        reply.schemaHash = local_schema
+        # State the layout the agent expects when it gave one: the C++ side
+        # compares this field with its own digest and aborts on a difference.
+        reply.schemaHash = self.expectedSchemaHash or local_schema
         reply.compatible = not incompatible
         if incompatible:
             reply.incompatibleReason = incompatible
@@ -191,6 +203,8 @@ class Ns3Env(gym.Env):
         self.msgInterface.GetPy2CppStruct().size = len(reply_str)
         self.msgInterface.GetPy2CppStruct().get_buffer_full()[:len(reply_str)] = reply_str
         self.msgInterface.PySendEnd()
+        if incompatible:
+            raise RuntimeError("ns3-ai handshake failed: " + incompatible)
         return True
 
     def send_close_command(self):
@@ -268,11 +282,14 @@ class Ns3Env(gym.Env):
                 boxContainerPb.dtype = pb.UINT
                 boxContainerPb.uintData.extend(actions)
 
-            elif spaceDesc.dtype in ['float', 'float32', 'float64']:
+            elif spaceDesc.dtype in ['float32']:
                 boxContainerPb.dtype = pb.FLOAT
                 boxContainerPb.floatData.extend(actions)
 
-            elif spaceDesc.dtype in ['double']:
+            # 'float' and 'double' are float64 in NumPy. They were matched as
+            # FLOAT before, so a double action space reached C++ as a float
+            # container.
+            elif spaceDesc.dtype in ['float', 'float64', 'double']:
                 boxContainerPb.dtype = pb.DOUBLE
                 boxContainerPb.doubleData.extend(actions)
 
@@ -330,10 +347,24 @@ class Ns3Env(gym.Env):
         obs = self.get_obs()
         reward = self.get_reward()
         done = self.is_game_over()
+        # Gymnasium semantics: `terminated` is an end state of the task (the
+        # C++ env reported game over); `truncated` is the time limit (the
+        # simulation reached its stop time). A learner must keep bootstrapping
+        # from the value of the last state in the second case.
+        truncated = bool(done and self.gameOverReason == pb.EnvStateMsg.SimulationEnd)
+        terminated = bool(done and not truncated)
         extraInfo = {"info": self.get_extra_info()}
-        return obs, reward, done, False, extraInfo
+        return obs, reward, terminated, truncated, extraInfo
 
-    def __init__(self, targetName, ns3Path, ns3Settings=None, shmSize=32768):
+    def __init__(self, targetName, ns3Path, ns3Settings=None, shmSize=32768,
+                 expectedSchemaHash=None, seedSetting="RngRun"):
+        """
+        :param expectedSchemaHash: optional digest of the observation/action
+            layout this agent was written for; a scenario with another layout
+            fails the handshake.
+        :param seedSetting: name of the ns-3 command-line setting that
+            reset(seed=...) writes. The default is the ns-3 global RngRun.
+        """
         with Ns3Env._lock:
             if Ns3Env._created:
                 raise RuntimeError(
@@ -342,6 +373,9 @@ class Ns3Env(gym.Env):
             Ns3Env._created = True
         self.exp = Experiment(targetName, ns3Path, py_binding, shmSize=shmSize)
         self.ns3Settings = ns3Settings
+        self.expectedSchemaHash = expectedSchemaHash
+        self.seedSetting = seedSetting
+        self.schema_hash = None
 
         self.newStateRx = False
         self.obsData = None
@@ -351,7 +385,11 @@ class Ns3Env(gym.Env):
         self.extraInfo = None
 
         self.msgInterface = self.exp.run(setting=self.ns3Settings, show_output=True)
-        self.initialize_env()
+        try:
+            self.initialize_env()
+        except RuntimeError:
+            self.close()
+            raise
         # get first observations
         self.rx_env_state()
         self.envDirty = False
@@ -363,9 +401,16 @@ class Ns3Env(gym.Env):
         return self.get_state()
 
     def reset(self, seed=None, options=None):
-        if not self.envDirty:
+        super().reset(seed=seed)
+        if not self.envDirty and seed is None:
             obs = self.get_obs()
             return obs, {}
+
+        # A seed is carried to ns-3 as a command-line setting and kept for the
+        # following episodes, as Gymnasium specifies for reset(seed=...).
+        if seed is not None and self.seedSetting:
+            self.ns3Settings = dict(self.ns3Settings or {})
+            self.ns3Settings[self.seedSetting] = int(seed)
 
         # not using self.exp.kill() here in order for semaphores to reset to initial state
         if not self.gameOver:
@@ -380,7 +425,9 @@ class Ns3Env(gym.Env):
         self.gameOverReason = None
         self.extraInfo = None
 
-        self.msgInterface = self.exp.run(show_output=True)
+        # Relaunch with the settings of the first episode. Without them every
+        # episode after the first ran the C++ defaults of the scenario.
+        self.msgInterface = self.exp.run(setting=self.ns3Settings, show_output=True)
         self.initialize_env()
         # get first observations
         self.rx_env_state()

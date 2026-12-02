@@ -864,12 +864,16 @@ class ConTleFailurePathsTest : public TestCase
         inc.line2 = "2 25544 251.6447  91.8123 0007381 152.7392 207.3922 15.50284294192054";
         NS_TEST_ASSERT_MSG_EQ(inc.ToKeplerian(el), false, "inclination above 180 deg");
 
-        TleRecord flip = iss;
+        // The circulated ISS copy above carries stale checksum digits, so the
+        // one-digit check runs on a set with valid ones (it used to sit behind
+        // "if (iss.ChecksumOk())" and never executed).
+        NS_TEST_ASSERT_MSG_EQ(iss.ChecksumOk(), false, "stale checksum digits are detected");
+        TleRecord valid;
+        NS_TEST_ASSERT_MSG_EQ(MakeTleFromElements(el, valid), true, "TLE with valid checksums");
+        NS_TEST_ASSERT_MSG_EQ(valid.ChecksumOk(), true, "synthesized checksums pass");
+        TleRecord flip = valid;
         flip.line2[30] = flip.line2[30] == '1' ? '2' : '1'; // one eccentricity digit
-        if (iss.ChecksumOk())
-        {
-            NS_TEST_ASSERT_MSG_EQ(flip.ChecksumOk(), false, "modulo-10 checksum catches one digit");
-        }
+        NS_TEST_ASSERT_MSG_EQ(flip.ChecksumOk(), false, "modulo-10 checksum catches one digit");
 
         Ptr<Sgp4MobilityModel> m = CreateObject<Sgp4MobilityModel>();
         Ptr<Sgp4MobilityModel> ref = CreateObject<Sgp4MobilityModel>();

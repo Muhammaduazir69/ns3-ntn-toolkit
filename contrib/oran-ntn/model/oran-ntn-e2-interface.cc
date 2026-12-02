@@ -61,6 +61,13 @@ OranNtnE2Node::GetTypeId()
                           "AlignToControlLoop is enabled.",
                           TimeValue(MilliSeconds(100)),
                           MakeTimeAccessor(&OranNtnE2Node::m_controlLoopPeriod),
+                          MakeTimeChecker(MilliSeconds(1)))
+            .AddAttribute("PeriodicReportMaxAge",
+                          "With periodic reporting on, a UE whose latest measurement is "
+                          "older than this is no longer republished and is forgotten "
+                          "(a UE that left the cell stops being reported). 0 = no limit.",
+                          TimeValue(Seconds(10)),
+                          MakeTimeAccessor(&OranNtnE2Node::m_periodicReportMaxAge),
                           MakeTimeChecker())
             .AddAttribute("UnixEpochOffset",
                           "Offset (seconds) added to indication timestamps. 0 keeps "
@@ -121,6 +128,13 @@ OranNtnE2Node::DoDispose()
     Simulator::Cancel(m_bufferCheckEvent);
     Simulator::Cancel(m_alignedDispatchEvent);
     m_alignedQueue.clear();
+    for (auto& ev : m_pendingEvents)
+    {
+        Simulator::Cancel(ev);
+    }
+    m_pendingEvents.clear();
+    m_latestReport.clear();
+    m_latestReportAt.clear();
     m_subscriptions.clear();
     m_reportBuffer.clear();
     m_ranFunctions.clear();
@@ -259,6 +273,7 @@ OranNtnE2Node::SubmitKpmMeasurement(const E2KpmReport& report)
     // something to publish at the subscription cadence. Keyed per UE, because a
     // node serves several and the last one to arrive is not the whole picture.
     m_latestReport[report.ueId] = report;
+    m_latestReportAt[report.ueId] = Simulator::Now();
     m_haveLatestReport = true;
 
     // Create indication for each active KPM subscription
@@ -308,6 +323,9 @@ OranNtnE2Node::EmitIndication(const E2Subscription& sub, const E2KpmReport& repo
     // stamps so an external RIC (FlexRIC bridge) accepts the indication.
     indication.timestamp = m_unixEpochOffset + Simulator::Now().GetSeconds();
     indication.kpmReport = report;
+    // originalTimestamp is when this indication was produced (the feeder and
+    // tick-alignment stages are measured from it). The measurement time stays
+    // in kpmReport.timestamp, so a republished periodic report shows its age.
     indication.originalTimestamp = Simulator::Now();
 
     if (m_feederLinkAvailable)
@@ -322,10 +340,10 @@ OranNtnE2Node::EmitIndication(const E2Subscription& sub, const E2KpmReport& repo
             return;
         }
         // Schedule delivery with feeder link delay
-        Simulator::Schedule(m_feederLinkDelay,
-                            &OranNtnE2Node::DeliverReport,
-                            this,
-                            indication);
+        TrackEvent(Simulator::Schedule(m_feederLinkDelay,
+                                       &OranNtnE2Node::DeliverReport,
+                                       this,
+                                       indication));
     }
     else if (sub.batchOnVisibility)
     {
@@ -343,6 +361,8 @@ OranNtnE2Node::EmitIndication(const E2Subscription& sub, const E2KpmReport& repo
             m_reportBuffer.push_back(indication);
             m_totalReportsDropped++;
             m_reportDropped(m_gnbId, m_totalReportsDropped);
+            // The new report WAS buffered, so the buffer trace fires for it too.
+            m_reportBuffered(m_gnbId, static_cast<uint32_t>(m_reportBuffer.size()));
         }
     }
     else
@@ -378,10 +398,10 @@ OranNtnE2Node::FlushBufferedReports()
             m_transport->SendIndication(this, ind);
             continue;
         }
-        Simulator::Schedule(m_feederLinkDelay,
-                            &OranNtnE2Node::DeliverReport,
-                            this,
-                            ind);
+        TrackEvent(Simulator::Schedule(m_feederLinkDelay,
+                                       &OranNtnE2Node::DeliverReport,
+                                       this,
+                                       ind));
     }
 }
 
@@ -472,9 +492,44 @@ OranNtnE2Node::GetFeederLinkDelay() const
 }
 
 void
+OranNtnE2Node::TrackEvent(EventId ev)
+{
+    // Delivery events run on a raw `this`; keep them so DoDispose can cancel
+    // the ones still pending. Expired ids are dropped from the front (events
+    // are scheduled with the same feeder delay, so they expire roughly in
+    // order) to keep the deque short.
+    while (!m_pendingEvents.empty() && !m_pendingEvents.front().IsPending())
+    {
+        m_pendingEvents.pop_front();
+    }
+    m_pendingEvents.push_back(ev);
+}
+
+void
+OranNtnE2Node::ForgetUe(uint32_t ueId)
+{
+    m_latestReport.erase(ueId);
+    m_latestReportAt.erase(ueId);
+    m_haveLatestReport = !m_latestReport.empty();
+}
+
+bool
 OranNtnE2Node::ReceiveRcAction(const E2RcAction& action)
 {
     NS_LOG_FUNCTION(this << static_cast<uint8_t>(action.actionType));
+    // The command crosses the same feeder link as the indications. While the
+    // link is down it cannot reach the node: the indication path buffers or
+    // drops in that state, and letting control through would have ground xApps
+    // actuate on a satellite they cannot reach, next to the on-board Space RIC.
+    // RIC Control is not stored and forwarded (it would be stale on arrival),
+    // so the action fails and the failure is traced.
+    if (!m_feederLinkAvailable)
+    {
+        NS_LOG_INFO("E2Node " << m_gnbId << ": feeder link down, RC action not delivered");
+        ++m_rcActionsLostToOutage;
+        m_rcActionExecuted(m_gnbId, action, false);
+        return false;
+    }
     // Return feeder path: the RIC's command crosses the feeder link too, so a
     // full control loop costs one feeder delay in EACH direction (E2AP/SCTP
     // itself is not simulated; see the class doc).
@@ -484,13 +539,14 @@ OranNtnE2Node::ReceiveRcAction(const E2RcAction& action)
     {
         // Wave 2 M2: RIC Control as a packet over the feeder.
         m_transport->SendControl(this, action);
-        return;
+        return true;
     }
-    Simulator::Schedule(m_feederLinkDelay,
-                        &OranNtnE2Node::ExecuteRcActionEvent,
-                        this,
-                        action,
-                        Simulator::Now());
+    TrackEvent(Simulator::Schedule(m_feederLinkDelay,
+                                   &OranNtnE2Node::ExecuteRcActionEvent,
+                                   this,
+                                   action,
+                                   Simulator::Now()));
+    return true;
 }
 
 void
@@ -667,12 +723,26 @@ OranNtnE2Node::PeriodicReportTimer(uint32_t subscriptionId)
     if (m_periodicReporting && !it->second.eventTrigger && it->second.ranFunctionId == 2 &&
         m_haveLatestReport)
     {
-        for (const auto& [ueId, rep] : m_latestReport)
+        // A UE whose measurement has not been refreshed for PeriodicReportMaxAge
+        // has left this cell (handover, detach): stop republishing its last
+        // report and forget it, so it is not reported by two cells forever and
+        // the map stays bounded.
+        const Time now = Simulator::Now();
+        for (auto ueIt = m_latestReport.begin(); ueIt != m_latestReport.end();)
         {
-            (void)ueId;
-            EmitIndication(it->second, rep);
+            auto at = m_latestReportAt.find(ueIt->first);
+            if (m_periodicReportMaxAge.IsStrictlyPositive() && at != m_latestReportAt.end() &&
+                now - at->second > m_periodicReportMaxAge)
+            {
+                m_latestReportAt.erase(at);
+                ueIt = m_latestReport.erase(ueIt);
+                continue;
+            }
+            EmitIndication(it->second, ueIt->second);
             ++m_periodicIndications;
+            ++ueIt;
         }
+        m_haveLatestReport = !m_latestReport.empty();
     }
 
     // Re-schedule next report
@@ -772,13 +842,38 @@ OranNtnE2Termination::RegisterE2Node(Ptr<OranNtnE2Node> node)
 
     NS_LOG_INFO("E2 Termination: Registered E2 node " << gnbId
                 << (node->IsNtn() ? " (NTN)" : " (TN)"));
+    // Lets the near-RT RIC subscribe xApps that are already running to a node
+    // that joins after they started.
+    m_nodeRegistered(gnbId);
 }
 
 void
 OranNtnE2Termination::DeregisterE2Node(uint32_t gnbId)
 {
     NS_LOG_FUNCTION(this << gnbId);
-    m_e2Nodes.erase(gnbId);
+    auto nodeIt = m_e2Nodes.find(gnbId);
+    if (nodeIt == m_e2Nodes.end())
+    {
+        return;
+    }
+    // E2 Removal releases everything the node holds for this RIC: its
+    // subscriptions (and their report timers), the routes to xApps, and the
+    // indication path. Erasing only the map entry left the node delivering
+    // indications to xApps while RC actions to it failed "not found".
+    for (auto it = m_subscriptionRoutes.begin(); it != m_subscriptionRoutes.end();)
+    {
+        if (it->second.gnbId == gnbId)
+        {
+            nodeIt->second->HandleSubscriptionDelete(it->first);
+            it = m_subscriptionRoutes.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    nodeIt->second->SetIndicationCallback(MakeNullCallback<void, E2Indication>());
+    m_e2Nodes.erase(nodeIt);
 }
 
 Ptr<OranNtnE2Node>
@@ -910,10 +1005,23 @@ OranNtnE2Termination::RouteRcAction(const E2RcAction& inAction)
         }
     }
 
+    // E2SM-RC Control Style 3 Action 1 (Handover Control) is addressed to the
+    // E2 node SERVING the UE; the target cell travels inside the message. Route
+    // handover actions on servingGnbId when the xApp knows it, so the downlink
+    // feeder delay and feeder state charged to the loop are the serving node's.
+    // Without a serving id the action falls back to the target node, as before.
+    const bool isHo = action.actionType == E2RcActionType::HANDOVER_TRIGGER ||
+                      action.actionType == E2RcActionType::HANDOVER_CANCEL;
+    uint32_t routeGnbId = action.targetGnbId;
+    if (isHo && action.servingGnbId != 0 && m_e2Nodes.count(action.servingGnbId) > 0)
+    {
+        routeGnbId = action.servingGnbId;
+    }
+
     // Cell-wide actions (targetGnbId=0) fan out to every registered E2 node.
     // E2AP (O-RAN.WG3.E2AP §8.4) has no "accept and discard" outcome: an RC
     // Control Request either reaches E2 nodes or it fails.
-    if (action.targetGnbId == 0)
+    if (routeGnbId == 0)
     {
         if (m_e2Nodes.empty())
         {
@@ -923,11 +1031,20 @@ OranNtnE2Termination::RouteRcAction(const E2RcAction& inAction)
             return false;
         }
 
+        uint32_t reached = 0;
         for (const auto& [gnbId, node] : m_e2Nodes)
         {
             // Delivery crosses the downlink feeder link; execution is deferred
-            // by FeederLinkDelay inside ReceiveRcAction().
-            node->ReceiveRcAction(action);
+            // by FeederLinkDelay inside ReceiveRcAction(). A node whose feeder
+            // link is down does not receive the action.
+            reached += node->ReceiveRcAction(action) ? 1 : 0;
+        }
+        if (reached == 0)
+        {
+            NS_LOG_WARN("E2 Termination: Cell-wide RC action reached no E2 node "
+                        "(every feeder link is down)");
+            m_actionRouted(action, false);
+            return false;
         }
 
         m_totalActions++;
@@ -938,10 +1055,10 @@ OranNtnE2Termination::RouteRcAction(const E2RcAction& inAction)
         return true;
     }
 
-    auto it = m_e2Nodes.find(action.targetGnbId);
+    auto it = m_e2Nodes.find(routeGnbId);
     if (it == m_e2Nodes.end())
     {
-        NS_LOG_WARN("E2 Termination: Target E2 node " << action.targetGnbId
+        NS_LOG_WARN("E2 Termination: Target E2 node " << routeGnbId
                      << " not found for RC action");
         m_actionRouted(action, false);
         return false;
@@ -950,7 +1067,13 @@ OranNtnE2Termination::RouteRcAction(const E2RcAction& inAction)
     // Route over the RETURN feeder path rather than calling ExecuteRcAction()
     // inline: the RIC's command physically crosses the feeder link (2-15 ms for
     // LEO), so it must not actuate at the instant it is decided.
-    it->second->ReceiveRcAction(action);
+    if (!it->second->ReceiveRcAction(action))
+    {
+        NS_LOG_INFO("E2 Termination: feeder link of E2 node " << routeGnbId
+                                                             << " is down; RC action not routed");
+        m_actionRouted(action, false);
+        return false;
+    }
     m_totalActions++;
 
     // The outcome is unknowable here -- execution happens one FeederLinkDelay
@@ -971,7 +1094,10 @@ OranNtnE2Termination::HandleIndication(E2Indication indication)
     auto it = m_subscriptionRoutes.find(indication.subscriptionId);
     if (it != m_subscriptionRoutes.end())
     {
-        for (const auto& [xappId, cb] : it->second.xappCallbacks)
+        // Iterate a copy: an xApp callback may create or delete subscriptions,
+        // which would invalidate iterators into the route map.
+        const auto callbacks = it->second.xappCallbacks;
+        for (const auto& [xappId, cb] : callbacks)
         {
             cb(xappId, indication);
         }

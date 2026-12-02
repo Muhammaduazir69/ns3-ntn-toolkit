@@ -7,8 +7,9 @@
  * plane. Each 3GPP TR 38.811 §6.1.1.1 UE class is installed as a genuine
  * ns-3 node carrying a NtnTr38811MobilityModel (ECEF), under a real
  * Kepler+J2-secular propagated LEO serving satellite (Vallado SGP4 available
- * via SetUseVallado) with a real mmwave NR NTN cell
- * (NtnRealStackHelper: SpectrumPhy + MAC + HARQ + RLC/PDCP + RRC + EPC) and
+ * via SetUseVallado) with a real NR NTN cell (NtnRealStackHelper; 5G-LENA nr
+ * FR1 by default, mmwave FR2 with --radio=mmwave: SpectrumPhy + MAC + HARQ +
+ * RLC/PDCP + RRC + core) and
  * a measured UDP downlink. The UE trajectory written to mobility_trace.csv
  * is sampled from the REAL MobilityModel::GetPosition() on a Simulator tick
  * (no bare AdvanceUe loop), and the run drives Simulator::Run() so the radio

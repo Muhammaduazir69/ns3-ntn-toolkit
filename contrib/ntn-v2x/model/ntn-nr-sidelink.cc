@@ -130,10 +130,11 @@ NtnSlUeMac::SelectResourceAt(uint64_t nowSlot, uint64_t arrivalSlot)
     const uint32_t total = windowSlots * C;
     NS_ASSERT_MSG(total > 0, "empty selection window");
 
-    // TS 38.321 §5.22.1.2: build candidate single-slot resources S_A, then exclude
+    // TS 38.214 clause 8.1.4: build candidate single-slot resources S_A, then exclude
     // any resource a sensed neighbour has RESERVED (periodically, mod Prsvp) with
     // SL-RSRP above the threshold. If < 20% remain, raise the threshold by 3 dB
-    // and repeat. Then pick uniformly at random from the remaining set S_B.
+    // and repeat. Then pick uniformly at random from the remaining set S_B
+    // (the random pick is the MAC step of TS 38.321 clause 5.22.1.1).
     double thresh = m_rsrpThreshDbm;
     std::vector<NtnSlGrant> candidates;
     for (int guard = 0; guard < 40; ++guard) // threshold can climb at most 40*3 dB
@@ -171,7 +172,7 @@ NtnSlUeMac::SelectResourceAt(uint64_t nowSlot, uint64_t arrivalSlot)
         {
             break;
         }
-        thresh += 3.0; // TS 38.321 step 7-8
+        thresh += 3.0; // TS 38.214 clause 8.1.4, step 7
     }
 
     if (candidates.empty())
@@ -228,6 +229,88 @@ NtnSlChannel::~NtnSlChannel()
 {
 }
 
+int64_t
+NtnSlChannel::AssignStreams(int64_t stream)
+{
+    m_streamBase = stream;
+    m_shadowRv->SetStream(stream);
+    m_nlosvRv->SetStream(stream + 1);
+    if (m_condRv)
+    {
+        m_condRv->SetStream(stream + 2);
+        m_stdNormal->SetStream(stream + 3);
+    }
+    return 4;
+}
+
+double
+NtnSlChannel::SlRsrpPerReDbm(double subchannelPowerDbm) const
+{
+    // TS 38.215 clause 5.1.22: SL-RSRP is the average power PER RESOURCE
+    // ELEMENT. SlRsrpDbm() is the power over the whole subchannel.
+    const double nRe = 12.0 * std::max<uint32_t>(1, m_pool.subchannelSizeRb);
+    return subchannelPowerDbm - 10.0 * std::log10(nRe);
+}
+
+NtnSlChannel::LinkState&
+NtnSlChannel::LinkStateOf(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx, double dcorrM) const
+{
+    // One shadowing process per link (unordered pair), as in TR 37.885 clause
+    // 6.2.3, not one draw per call: the wanted signal, the sensing of the same
+    // transmission and its use as interference must all see the same value.
+    // The value follows a first-order process with correlation
+    // exp(-moved / dcorr), where "moved" is the larger displacement of the two
+    // ends since the last update.
+    const void* pa = PeekPointer(tx);
+    const void* pb = PeekPointer(rx);
+    const bool swapped = pb < pa;
+    const auto key = swapped ? std::make_pair(pb, pa) : std::make_pair(pa, pb);
+    const Vector p0 = (swapped ? rx : tx)->GetPosition();
+    const Vector p1 = (swapped ? tx : rx)->GetPosition();
+    auto it = m_link.find(key);
+    if (it == m_link.end())
+    {
+        LinkState s;
+        s.shadowDb = m_shadowRv->GetValue();
+        s.nlosvDevDb = m_nlosvRv->GetValue() - m_nlosvMeanDb;
+        s.p0 = p0;
+        s.p1 = p1;
+        return m_link.emplace(key, s).first->second;
+    }
+    LinkState& s = it->second;
+    const double moved = std::max(CalculateDistance(p0, s.p0), CalculateDistance(p1, s.p1));
+    if (moved >= kShadowUpdateStepM)
+    {
+        const double rho = std::exp(-moved / dcorrM);
+        const double w = std::sqrt(1.0 - rho * rho);
+        s.shadowDb = rho * s.shadowDb + w * m_shadowRv->GetValue();
+        s.nlosvDevDb = rho * s.nlosvDevDb + w * (m_nlosvRv->GetValue() - m_nlosvMeanDb);
+        s.p0 = p0;
+        s.p1 = p1;
+    }
+    return s;
+}
+
+int32_t
+NtnSlChannel::DrawReselectionCounter(Ptr<NtnSlUeMac> ue) const
+{
+    // TS 38.321 clause 5.22.1.1: uniform in [5, 15] for a reservation interval
+    // of 100 ms or more, and in [5 x 100 / max(20, P_rsvp), 15 x 100 /
+    // max(20, P_rsvp)] (P_rsvp in ms) for a shorter one, so that a resource is
+    // kept for about the same time. The scale 100 / max(20, P) need not be an
+    // integer (P = 30 ms gives 3.33): the bounds are rounded inward.
+    const int64_t periodNs = m_pool.slotDuration.GetNanoSeconds() * ue->m_prsvpSlots;
+    uint32_t lo = 5;
+    uint32_t hi = 15;
+    if (periodNs > 0 && periodNs < 100'000'000)
+    {
+        const int64_t den = std::max<int64_t>(20'000'000, periodNs);
+        lo = static_cast<uint32_t>((5 * 100'000'000LL + den - 1) / den); // ceil
+        hi = static_cast<uint32_t>((15 * 100'000'000LL) / den);          // floor
+    }
+    return static_cast<int32_t>(ue->m_rand->GetInteger(lo, hi));
+}
+
 void
 NtnSlChannel::AddUe(Ptr<NtnSlUeMac> ue)
 {
@@ -244,6 +327,11 @@ NtnSlChannel::SetUrbanChannel(bool on, double nlosP)
     {
         m_condRv = CreateObject<UniformRandomVariable>();
         m_stdNormal = CreateObject<NormalRandomVariable>();
+        if (m_streamBase >= 0)
+        {
+            m_condRv->SetStream(m_streamBase + 2);
+            m_stdNormal->SetStream(m_streamBase + 3);
+        }
     }
 }
 
@@ -264,22 +352,26 @@ NtnSlChannel::UrbanLossDb(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx) const
         const double pLos = std::min(1.0, 1.05 * std::exp(-0.0114 * d));
         const double stress = m_condRv->GetValue();
         const int cond = stress < m_nlosP ? 2 : (m_condRv->GetValue() < pLos ? 0 : 1);
-        m_pair[key] = {cond, d};
+        // The shadowing and blockage draws belong to the link state: they are
+        // drawn with the condition and kept with it, not redrawn on every call.
+        const double shadowZ = m_stdNormal->GetValue();
+        const double blockZ = m_stdNormal->GetValue();
+        m_pair[key] = {cond, d, shadowZ, blockZ};
         it = m_pair.find(key);
     }
     const double fc = m_carrierHz / 1e9;
     double pl;
     if (it->second.cond == 2)
     {
-        pl = 36.85 + 30.0 * std::log10(d) + 18.9 * std::log10(fc) + 4.0 * m_stdNormal->GetValue();
+        pl = 36.85 + 30.0 * std::log10(d) + 18.9 * std::log10(fc) + 4.0 * it->second.shadowZ;
     }
     else
     {
-        pl = 38.77 + 16.7 * std::log10(d) + 18.2 * std::log10(fc) + 3.0 * m_stdNormal->GetValue();
+        pl = 38.77 + 16.7 * std::log10(d) + 18.2 * std::log10(fc) + 3.0 * it->second.shadowZ;
         if (it->second.cond == 1)
         {
             // antenna heights equal: case 3 of TR 37.885 clause 6.2.1
-            pl += std::max(0.0, 5.0 + std::max(0.0, 15.0 * std::log10(d) - 41.0) + 4.0 * m_stdNormal->GetValue());
+            pl += std::max(0.0, 5.0 + std::max(0.0, 15.0 * std::log10(d) - 41.0) + 4.0 * it->second.blockZ);
         }
     }
     return pl;
@@ -362,18 +454,25 @@ NtnSlChannel::Tr37885PathLossDb(Ptr<MobilityModel> tx, Ptr<MobilityModel> rx) co
     const double fcGhz = m_carrierHz / 1e9;
     double pl = 32.4 + 20.0 * std::log10(d) + 20.0 * std::log10(fcGhz);
 
-    // Log-normal shadowing, sigma 3 dB in LOS.
-    if (m_shadowSigmaDb > 0.0 && m_shadowRv)
+    // Log-normal shadowing, sigma 3 dB in LOS, one correlated process per
+    // link with the 25 m highway decorrelation distance of TR 37.885 Table
+    // 6.2.3-1. sigma == 0 contributes nothing, which keeps the closed form
+    // checkable.
+    const LinkState& link = LinkStateOf(tx, rx, kHighwayDecorrM);
+    if (m_shadowSigmaDb > 0.0)
     {
-        pl += m_shadowRv->GetValue();
+        pl += link.shadowDb;
     }
-    // sigma == 0 contributes nothing, which keeps the closed form checkable.
 
-    // NLOSv: an additional blockage loss when a vehicle obstructs the path.
-    // Clamped at zero because blockage cannot improve the link.
-    if (IsNlosv(tx, rx) && m_nlosvRv)
+    // NLOSv: an additional blockage loss when a vehicle obstructs the path
+    // (TR 37.885 clause 6.2.1: mean 5 + max(0, 15 log10(d) - 41) dB for equal
+    // antenna heights, the same law the urban branch uses). Clamped at zero
+    // because blockage cannot improve the link.
+    if (IsNlosv(tx, rx))
     {
-        pl += std::max(0.0, m_nlosvRv->GetValue());
+        pl += std::max(0.0,
+                       m_nlosvMeanDb + std::max(0.0, 15.0 * std::log10(d) - 41.0) +
+                           link.nlosvDevDb);
     }
     return pl;
 }
@@ -442,10 +541,11 @@ NtnSlChannel::Start(Time firstTx, Time stop)
         }
         // Offset the first transmission into the selection window.
         m_grants[ue->GetUeId()] = g;
-        m_reselCounter[ue->GetUeId()] =
-            static_cast<int32_t>(ue->m_rand->GetInteger(5, 15)); // SL_RESOURCE_RESELECTION_COUNTER
+        m_reselCounter[ue->GetUeId()] = DrawReselectionCounter(ue); // SL_RESOURCE_RESELECTION_COUNTER
     }
-    Simulator::Schedule(firstTx, &NtnSlChannel::SlotTick, this);
+    // The event holds a reference: a scenario that drops its last pointer to
+    // the channel before the stop time must not leave an event on a freed object.
+    Simulator::Schedule(firstTx, &NtnSlChannel::SlotTick, Ptr<NtnSlChannel>(this));
 }
 
 void
@@ -477,6 +577,24 @@ NtnSlChannel::SlotTick()
             txs.push_back({ue, it->second.startSubch, ue->BuildTxPacket()});
         }
     }
+
+    // SINR of transmission t at a receiver, given its received power: thermal
+    // noise plus every other transmitter on the same subchannel, in linear power.
+    auto sinrDbOf = [&](const Tx& t, const Ptr<NtnSlUeMac>& rxUe, double rsrp) {
+        const double noiseMw = std::pow(10.0, NoiseFloorDbm() / 10.0);
+        double interfMw = 0.0;
+        for (const auto& other : txs)
+        {
+            if (other.ue == t.ue || other.subch != t.subch || other.ue == rxUe)
+            {
+                continue;
+            }
+            const double rsrpOther = SlRsrpDbm(other.ue->GetMobility(), rxUe->GetMobility());
+            interfMw += std::pow(10.0, rsrpOther / 10.0);
+        }
+        const double sigMw = std::pow(10.0, rsrp / 10.0);
+        return 10.0 * std::log10(sigMw / (noiseMw + interfMw));
+    };
 
     // 2. Deliver: for each receiver NOT transmitting this slot (half-duplex),
     //    attempt every transmitter; a co-channel neighbour within the collision
@@ -521,21 +639,7 @@ NtnSlChannel::SlotTick()
                 // one at a time against a margin, so two weak interferers can
                 // jointly break a link that neither breaks alone - which is the
                 // behaviour that produces a real PRR-vs-distance curve.
-                const double noiseMw = std::pow(10.0, NoiseFloorDbm() / 10.0);
-                double interfMw = 0.0;
-                for (const auto& other : txs)
-                {
-                    if (other.ue == t.ue || other.subch != t.subch)
-                    {
-                        continue;
-                    }
-                    const double rsrpOther =
-                        SlRsrpDbm(other.ue->GetMobility(), rxUe->GetMobility());
-                    interfMw += std::pow(10.0, rsrpOther / 10.0);
-                }
-                const double sigMw = std::pow(10.0, rsrp / 10.0);
-                const double sinrDb = 10.0 * std::log10(sigMw / (noiseMw + interfMw));
-                decodable = (sinrDb > m_decodeSinrDb);
+                decodable = (sinrDbOf(t, rxUe, rsrp) > m_decodeSinrDb);
             }
             else
             {
@@ -616,8 +720,25 @@ NtnSlChannel::SlotTick()
                 continue;
             }
             double rsrp = SlRsrpDbm(t.ue->GetMobility(), peer->GetMobility());
-            if (rsrp > m_decodeThreshDbm)
+            if (m_useTr37885)
             {
+                // TS 38.214 clause 8.1.4: a UE does not monitor a slot in which
+                // it transmits, so it learns nothing about that slot.
+                const bool peerTransmits = std::any_of(txs.begin(), txs.end(), [&](const Tx& o) {
+                    return o.ue == peer;
+                });
+                // The SCI rides in the same subchannel as the data: it is
+                // decoded under the same SINR test, so a collided SCI is not
+                // sensed. The exclusion threshold is an SL-RSRP per resource
+                // element (TS 38.215), not the power of the whole subchannel.
+                if (!peerTransmits && sinrDbOf(t, peer, rsrp) > m_decodeSinrDb)
+                {
+                    peer->SenseReservation(nextSlot, t.subch, SlRsrpPerReDbm(rsrp));
+                }
+            }
+            else if (rsrp > m_decodeThreshDbm)
+            {
+                // Legacy log-distance mode: thresholds are on subchannel power.
                 peer->SenseReservation(nextSlot, t.subch, rsrp);
             }
         }
@@ -645,12 +766,12 @@ NtnSlChannel::SlotTick()
                 g = t.ue->SelectResource(m_slot);
             }
             m_grants[uid] = g;
-            m_reselCounter[uid] = static_cast<int32_t>(t.ue->m_rand->GetInteger(5, 15));
+            m_reselCounter[uid] = DrawReselectionCounter(t.ue);
         }
     }
 
     ++m_slot;
-    Simulator::Schedule(m_pool.slotDuration, &NtnSlChannel::SlotTick, this);
+    Simulator::Schedule(m_pool.slotDuration, &NtnSlChannel::SlotTick, Ptr<NtnSlChannel>(this));
 }
 
 NtnSlChannel::RangeBucket&

@@ -25,10 +25,10 @@ HapsMobilityModel::GetTypeId()
             .SetGroupName("NtnSagin")
             .AddConstructor<HapsMobilityModel>()
             .AddAttribute("Altitude",
-                          "Nominal HAPS altitude (m); ITU-R F.1500 typical 20 km",
+                          "Nominal HAPS altitude (m), default 20 km; TR 38.811 places HAPS at 8 to 50 km",
                           DoubleValue(20000.0),
                           MakeDoubleAccessor(&HapsMobilityModel::m_altitudeM),
-                          MakeDoubleChecker<double>(15000.0, 50000.0))
+                          MakeDoubleChecker<double>(8000.0, 50000.0))
             .AddAttribute("StationKeepRadius",
                           "Horizontal station-keeping radius (m)",
                           DoubleValue(5000.0),
@@ -40,7 +40,7 @@ HapsMobilityModel::GetTypeId()
                           MakeDoubleAccessor(&HapsMobilityModel::m_speedMps),
                           MakeDoubleChecker<double>(0.0, 100.0))
             .AddAttribute("MaxVerticalDeviation",
-                          "Vertical envelope (m); ITU-R F.1500 typical ±50 m",
+                          "Vertical envelope (m) of the bounded altitude walk; the 50 m default is a modeling choice",
                           DoubleValue(50.0),
                           MakeDoubleAccessor(&HapsMobilityModel::m_maxVerticalDeviationM),
                           MakeDoubleChecker<double>(1.0, 1000.0))
@@ -96,7 +96,16 @@ void
 HapsMobilityModel::DoSetPosition(const Vector& position)
 {
     m_currentPosition = position;
-    m_center = Vector(position.x, position.y, position.z - m_altitudeM);
+    // Place the pattern so that the track passes through `position` at the
+    // current phase. Taking `position` as the pattern center made the first
+    // Tick move the platform by StationKeepRadius (5 km) in one step and
+    // report radius / dt as its velocity.
+    const double s = std::sin(m_phase);
+    const double c = std::cos(m_phase);
+    const double denom = 1.0 + s * s;
+    m_center = Vector(position.x - m_radiusM * c / denom,
+                      position.y - m_radiusM * s * c / denom,
+                      position.z - m_altitudeM - m_verticalOffset);
     NotifyCourseChange();
     if (!m_tickEvent.IsPending())
     {
@@ -142,7 +151,9 @@ HapsMobilityModel::Tick()
     double yOff = m_radiusM * s * c / denom;
 
     // Vertical envelope: bounded random walk via tanh-clamped accumulator.
-    double rawZ = m_verticalOffset + 0.05 * m_verticalNoise->GetValue() * dt;
+    // Random-walk increment scales with sqrt(dt), so the vertical statistics
+    // do not depend on TickInterval (identical to the former rule at 1 s).
+    double rawZ = m_verticalOffset + 0.05 * m_verticalNoise->GetValue() * std::sqrt(dt);
     m_verticalOffset = m_maxVerticalDeviationM *
                        std::tanh(rawZ / m_maxVerticalDeviationM);
     double zOff = m_altitudeM + m_verticalOffset;
@@ -160,6 +171,13 @@ HapsMobilityModel::Tick()
     NotifyCourseChange();
     m_tickEvent = Simulator::Schedule(m_tickInterval,
                                       &HapsMobilityModel::Tick, this);
+}
+
+int64_t
+HapsMobilityModel::DoAssignStreams(int64_t stream)
+{
+    m_verticalNoise->SetStream(stream);
+    return 1;
 }
 
 } // namespace ns3

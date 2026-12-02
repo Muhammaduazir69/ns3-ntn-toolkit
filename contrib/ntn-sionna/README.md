@@ -106,7 +106,7 @@ python3 contrib/ntn-sionna/bridge/sionna-server.py --port 8765 &
 | `NtnSionnaChannel` | `ns3-sionna-channel.h` | Opt-in `PropagationLossModel`; FSPL fallback on timeout, counted and optionally fatal (`SetRequireLiveTransport`) |
 | `SionnaTransport`, `SionnaNoneTransport` | `sionna-transport.h` | Transport contract; request carries optional array and RIS configuration and `los_only` |
 | `SionnaUdpTransport` | `sionna-udp-transport.h` | UDP client of a live `sionna-server.py` |
-| `SionnaPybindTransport` | `sionna-pybind-transport.h` | In-process transport (built with `ENABLE_SIONNA_PYBIND11`) |
+| `SionnaPybindTransport` | `sionna-pybind-transport.h` | Stub of an in-process transport: the build never defines `ENABLE_SIONNA_PYBIND11` and no `sionna_bridge` Python module ships, so it always reports unavailable |
 | `SionnaCachingTransport` | `sionna-caching-transport.h` | 4-D LRU decorator; array, RIS and `los_only` are part of the key |
 | `SionnaReplayTransport` (`SionnaReplayWriter`, `SionnaReplayReader`) | `sionna-replay-transport.h` | Record once, replay without a GPU |
 | `SionnaBatchClient` | `sionna-batch-client.h` | Synchronous and asynchronous batched queries |
@@ -117,7 +117,7 @@ python3 contrib/ntn-sionna/bridge/sionna-server.py --port 8765 &
 | `CirDopplerSynthesizer` | `cir-doppler-synth.h` | Advances a CIR snapshot by Doppler rotation |
 | `SionnaCalibrator` | `sionna-calibrator.h` | Residual of traced loss against a reference model, with a declared LOS mode and reach |
 
-Python side: `bridge/sionna-server.py` (scene loaded once, JSON over UDP, default port 8765, LOS-only or full multipath), `tools/` (`osm_to_sionna_scene.py`, `lidar_dem_ingest.py`, `probe_sionna_env.py`), `test/sionna-stub-server.py` (same protocol, closed-form FSPL).
+Python side: `bridge/sionna-server.py` (scene loaded once, JSON over UDP, default port 8765, LOS-only, or multipath to depth 3 with specular reflection, refraction and diffraction but no diffuse scattering), `tools/` (`osm_to_sionna_scene.py`, `lidar_dem_ingest.py`, `probe_sionna_env.py`), `test/sionna-stub-server.py` (same protocol, closed-form FSPL).
 
 ## Quick start
 
@@ -169,7 +169,7 @@ Channel examples (no data plane):
 |---|---|---|
 | `sionna-calibration-harness` | `SionnaCalibrator` residual against TR 38.811 | `./ns3 run "sionna-calibration-harness --host=127.0.0.1 --port=8765"` |
 | `mmimo-vs-codebook-leo` | SISO against N x N cross-pol array under the cascade | `./ns3 run mmimo-vs-codebook-leo` |
-| `ris-assisted-leo-link` | Before and after a RIS focused at the UE | `./ns3 run ris-assisted-leo-link` |
+| `ris-assisted-leo-link` | RIS probe beside a measured link; Sionna RT 1.x/2.x has no RIS model, so the server refuses the RIS query (`ris_applied=0`) and the column is not a RIS gain | `./ns3 run ris-assisted-leo-link` |
 | `city-block-4ue-cache` | Four UEs over `SionnaCachingTransport`; hit, miss and eviction counts | `./ns3 run "city-block-4ue-cache --spatialResM=50"` |
 
 ## Tests
@@ -192,6 +192,9 @@ ns-3.49 core, network, mobility and propagation; `ntn-traffic`, `ntn-constellati
 - The closed-form TR 38.811 channel remains the default; tracing happens only where a transport is installed and a server answers.
 - The Results were produced with Sionna RT directly, not through this bridge, and in four shipped scenes with idealized materials; they are not field measurements.
 - Sionna RT does not model the atmosphere; the cascade adds it from the ITU-R chain.
+- No RIS is ray traced with the pinned Sionna RT 2.0.1: it has no `rt.RIS`, and the server refuses a query that carries a RIS. The RIS results of this module come from `ThzNtnRisSpectrumModel` (`ntn-sionna-ris-relay-traffic`), not from Sionna.
+- With antenna arrays the returned value is minus 10 log10 of the sum of |a|^2 over all element pairs and paths: for one path, the single-element loss minus the ideal matched gain 10 log10(Ntx Nrx); no codebook or precoder is evaluated (`mmimo-vs-codebook-leo`).
+- A reply in which the server found no path and answered free space (`fspl_fallback`), an error reply and a late reply to an earlier query are all counted as fallbacks, never as ray traced.
 
 ## Standards
 

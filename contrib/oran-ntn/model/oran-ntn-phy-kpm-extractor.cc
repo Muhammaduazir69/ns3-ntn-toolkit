@@ -257,7 +257,9 @@ OranNtnPhyKpmExtractor::IngestMeasuredSample(uint16_t rnti, double sinrDb,
     state.haveCumulativeBaseline = true;
 
     // Measured DL TBLER (block error rate).
-    if (!std::isnan(tbler))
+    // A block error rate is a fraction: NaN and out-of-range values (callers
+    // pass -1 for "no measurement") are not samples.
+    if (!std::isnan(tbler) && tbler >= 0.0 && tbler <= 1.0)
     {
         state.latestTbler = tbler;
         state.haveTbler = true;
@@ -519,6 +521,7 @@ OranNtnPhyKpmExtractor::GetAvgThroughput(uint32_t ueId, double windowSec) const
     double windowStart = now - windowSec;
 
     uint64_t totalBytes = 0;
+    uint64_t earliestBytes = 0;
     double earliestTime = now;
     double latestTime = 0.0;
 
@@ -527,6 +530,10 @@ OranNtnPhyKpmExtractor::GetAvgThroughput(uint32_t ueId, double windowSec) const
         if (entry.first >= windowStart)
         {
             totalBytes += entry.second;
+            if (entry.first < earliestTime)
+            {
+                earliestBytes = entry.second;
+            }
             earliestTime = std::min(earliestTime, entry.first);
             latestTime = std::max(latestTime, entry.first);
         }
@@ -548,7 +555,11 @@ OranNtnPhyKpmExtractor::GetAvgThroughput(uint32_t ueId, double windowSec) const
         duration = windowSec; // fallback
     }
 
-    double throughput_Mbps = (totalBytes * 8.0) / (duration * 1e6);
+    // Each entry holds the bytes received in the interval ENDING at its time
+    // stamp. The earliest in-window entry therefore belongs to the interval
+    // before earliestTime, outside the span the sum is divided by; counting it
+    // overstated the rate by N/(N-1) for N samples (2x with two samples).
+    double throughput_Mbps = ((totalBytes - earliestBytes) * 8.0) / (duration * 1e6);
     return throughput_Mbps;
 }
 

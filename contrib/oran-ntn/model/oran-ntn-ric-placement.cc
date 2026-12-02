@@ -61,8 +61,21 @@ OranNtnRicPlacement::BindToGeometry(Ptr<MobilityModel> duMobility,
     m_du = duMobility;
     m_ricSite = ricSiteMobility;
     m_e2 = e2;
+    NS_ABORT_MSG_IF(!period.IsStrictlyPositive(), "BindToGeometry: period must be positive");
     m_period = period;
+    // A second bind replaces the first instead of running two tick chains.
+    Simulator::Cancel(m_tickEvent);
     GeometryTick();
+}
+
+void
+OranNtnRicPlacement::DoDispose()
+{
+    Simulator::Cancel(m_tickEvent);
+    m_du = nullptr;
+    m_ricSite = nullptr;
+    m_e2 = nullptr;
+    Object::DoDispose();
 }
 
 void
@@ -75,7 +88,7 @@ OranNtnRicPlacement::GeometryTick()
     }
     m_lastApplied = ComputeE2Delay(slantM);
     m_e2->SetFeederLinkDelay(m_lastApplied);
-    Simulator::Schedule(m_period, &OranNtnRicPlacement::GeometryTick, this);
+    m_tickEvent = Simulator::Schedule(m_period, &OranNtnRicPlacement::GeometryTick, this);
 }
 
 } // namespace ns3

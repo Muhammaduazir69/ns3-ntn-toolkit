@@ -286,11 +286,55 @@ QciAttrName(uint8_t fiveQi)
     case 1:  return "GBR_CONV_VOICE";          // conversational voice
     case 2:  return "GBR_CONV_VIDEO";          // conversational / live video (eMBB)
     case 9:  return "NGBR_VIDEO_TCP_DEFAULT";  // default non-GBR (mMTC / background)
+    case 10: return "NGBR_SATELLITE";          // non-GBR over satellite access (PDB 1100 ms)
     case 79: return "NGBR_V2X";                // non-GBR V2X
     case 80: return "NGBR_LOW_LAT_EMBB";       // low-latency eMBB
     case 82: return "DGBR_DISCRETE_AUT_SMALL"; // delay-critical GBR (URLLC)
     default: return "";
     }
+}
+
+// Lowest gNB altitude (m) above the WGS-84 equatorial radius; NaN when no gNB has a usable
+// position. Same frame rule as ComputeOwdFloorMs: ECEF when |r| is beyond 6000 km, else z.
+double
+LowestGnbAltitudeM(const NodeContainer& gnb)
+{
+    double altM = std::numeric_limits<double>::infinity();
+    for (uint32_t g = 0; g < gnb.GetN(); ++g)
+    {
+        Ptr<MobilityModel> gm = gnb.Get(g)->GetObject<MobilityModel>();
+        if (!gm)
+        {
+            continue;
+        }
+        const Vector p = gm->GetPosition();
+        const double r = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        const double a = (r > 6.0e6) ? (r - 6378137.0) : p.z;
+        if (a > 0.0 && std::isfinite(a))
+        {
+            altM = std::min(altM, a);
+        }
+    }
+    return std::isfinite(altM) ? altM : std::numeric_limits<double>::quiet_NaN();
+}
+
+// TR 38.821 V16.2.0 Table 6.1.1.1-1 (Set-1) satellite EIRP density in dBW/MHz:
+//   S band: GEO 59, LEO-1200 40, LEO-600 34;  Ka band: GEO 40, LEO-1200 10, LEO-600 4.
+// The table has three orbit classes only. An altitude below 900 km (or unknown) takes the
+// LEO-600 row, up to 20000 km the LEO-1200 row (the nearest defined class for MEO), above
+// that the GEO row.
+double
+Tr38821Set1EirpDensityDbwMhz(bool sBand, double altitudeM)
+{
+    if (!std::isfinite(altitudeM) || altitudeM < 900.0e3)
+    {
+        return sBand ? 34.0 : 4.0;
+    }
+    if (altitudeM < 20000.0e3)
+    {
+        return sBand ? 40.0 : 10.0;
+    }
+    return sBand ? 59.0 : 40.0;
 }
 } // namespace
 
@@ -370,6 +414,12 @@ NtnRealStackHelper::ConfigureNtnRlcRrcTimers()
     const double reorderMs = std::max(10.0, 2.0 * rttMs + 10.0);
     // t-StatusProhibit must exceed one RTT so status PDUs are not over-sent.
     const double statusMs = std::max(10.0, rttMs + 5.0);
+    // RLC UM t-Reassembly (the ns-3 ReorderingTimer, 100 ms by default) has to
+    // outlast a HARQ retransmission over the slant, or a segment still in HARQ
+    // is given up as lost (TS 38.322 5.2.2.2.4). The shipped runs use UM, and
+    // only the AM timers used to be scaled. 100 ms covers every LEO geometry;
+    // a GEO round trip of about 0.5 s needs about 1.1 s.
+    const double umReassemblyMs = std::max(100.0, 2.0 * rttMs + 10.0);
     // RRC connection (T300) must survive the setup round trip over the slant.
     //
     // Wave 2 core: clamped at 2000 ms, the largest value TS 38.331
@@ -413,8 +463,11 @@ NtnRealStackHelper::ConfigureNtnRlcRrcTimers()
     setIfPresent("ns3::NrRlcAm::ReorderingTimer", TimeValue(MilliSeconds(reorderMs)));
     setIfPresent("ns3::NrRlcAm::StatusProhibitTimer", TimeValue(MilliSeconds(statusMs)));
     setIfPresent("ns3::NrUeRrc::T300", TimeValue(MilliSeconds(t300Ms)));
+    setIfPresent("ns3::LteRlcUm::ReorderingTimer", TimeValue(MilliSeconds(umReassemblyMs)));
+    setIfPresent("ns3::NrRlcUm::ReorderingTimer", TimeValue(MilliSeconds(umReassemblyMs)));
     NS_LOG_INFO("NTN RLC/RRC timers: rtt=" << rttMs << " ms -> poll=" << pollMs
                                            << " reorder=" << reorderMs << " status=" << statusMs
+                                           << " um-reassembly=" << umReassemblyMs
                                            << " T300=" << t300Ms << " ms");
 }
 
@@ -882,6 +935,16 @@ NtnRealStackHelper::PairedUlCarrierHz(double dlHz)
     {
         return dlHz + 101.5e6;
     }
+    // n254 (Rel-18): UL 1610-1626.5 MHz / DL 2483.5-2500 MHz (UL = DL - 873.5 MHz).
+    if (dlHz >= 2483.5e6 && dlHz <= 2500.0e6)
+    {
+        return dlHz - 873.5e6;
+    }
+    // The Ka bands n510, n511 and n512 (Rel-18, Table 5.2.3-1) are FDD as well, but all three
+    // share the 17.3-20.2 GHz downlink with different uplink ranges, so the uplink carrier
+    // cannot be derived from the downlink one: the scenario states it with
+    // SetUlCarrierFrequencyHz(). Without it Auto keeps the shared-slot carrier and the health
+    // record says so (row "duplex").
     return 0.0;
 }
 
@@ -1177,8 +1240,9 @@ NtnRealStackHelper::BuildNrRadio()
         {
             NS_ABORT_MSG_IF(ulHz <= 0.0,
                             "SetDuplexMode(Fdd): carrier " << m_freqHz / 1e6
-                                                           << " MHz is not the downlink of n255 or "
-                                                              "n256; call SetUlCarrierFrequencyHz");
+                                                           << " MHz is not the downlink of n254, "
+                                                              "n255 or n256; call "
+                                                              "SetUlCarrierFrequencyHz");
             NS_ABORT_MSG_IF(!fitsRouting, "SetDuplexMode(Fdd): at most 2 slices (nr allows 5 BWPs)");
             NS_ABORT_MSG_IF(!m_tddPattern.empty(),
                             "SetDuplexMode(Fdd) and SetTddPattern() exclude each other");
@@ -1470,13 +1534,15 @@ NtnRealStackHelper::BuildNrRadio()
     //     exactly to push the UL grant beyond the round trip. This bites even a
     //     SINGLE UE as soon as the scenario has uplink traffic.
     //
-    // So the air-interface delay is OPT-IN and OFF by default on this stack: it
-    // is not a knob we can flip until K_offset/TA exist (gap R1/R3, plan phase
-    // P3.16) or the toolkit moves to a stack that has them (nr v5.0/ns-3.48,
-    // W-0). What we CAN do honestly today is carry the service-link slant on the
-    // backhaul leg (the mmwave treatment), so the end-to-end user-plane delay is
-    // physically correct on every path even though the air interface does not
-    // experience it. The OWD-floor health gate then still has teeth.
+    // So the air-interface delay was OPT-IN and OFF by default on this stack.
+    // Both halves now exist: K_offset on the gNB N2Delay (below) and, since
+    // ntn-patch 27, the UE timing advance (NrUePhy::NtnUplinkTimingAdvance,
+    // N_TA = 2 x the UE's own slant / c, PUSCH/PUCCH/SRS sent ahead of their
+    // slot, K2 counted from the DCI's downlink slot). The mode stays opt-in so
+    // committed results keep their configuration; by default the service-link
+    // slant is carried on the backhaul leg (the mmwave treatment), so the
+    // end-to-end user-plane delay is physically correct on every path. The
+    // OWD-floor health gate then still has teeth.
     m_airIfaceDelayActive = false;
     if (m_airIfaceDelayRequested)
     {
@@ -1492,20 +1558,21 @@ NtnRealStackHelper::BuildNrRadio()
         }
         if (m_kOffsetConsumption)
         {
-            NS_LOG_WARN("nr backend: real air-interface propagation delay ACTIVE + K_offset "
-                        "CONSUMPTION on. The geometry-derived K_offset is applied to N2Delay "
-                        "(TS 38.213 §4.2), pushing the UL grant past the round trip — this "
-                        "resolves the 'Cannot TX while RX' half-duplex conflict, so single-UE "
-                        "uplink now runs. Multi-UE uplink still needs per-UE Timing Advance "
-                        "(separate mechanism, not yet in nr v3.3). See gap R1/R3.");
+            NS_LOG_INFO("nr backend: real air-interface propagation delay ACTIVE, K_offset "
+                        "added to the gNB N2Delay, UE timing advance N_TA = 2 x slant / c per "
+                        "UE (ntn-patch 27, NrUePhy::NtnUplinkTimingAdvance). On a TDD carrier a "
+                        "half-duplex UE gives up the downlink control that reaches it while its "
+                        "advanced uplink is on air (health row halfduplex_dlctrl_rx_drops); a "
+                        "pattern whose period equals the round trip in slots avoids it.");
         }
         else
         {
-            NS_LOG_WARN("nr backend: real air-interface propagation delay ACTIVE by request, but "
-                        "K_offset consumption is OFF. The vendored 5G-LENA v3.3 has no K_offset/TA, "
-                        "so this is only safe for a single UE with downlink-only traffic; uplink "
-                        "will abort with 'Cannot TX while RX'. Call SetKOffsetConsumption(true) to "
-                        "consume the SIB19 K_offset and unlock single-UE uplink. See gap R1/R3.");
+            NS_LOG_WARN("nr backend: real air-interface propagation delay ACTIVE by request, "
+                        "K_offset consumption OFF. The UE timing advance aligns the uplink at "
+                        "the gNB, but without K_offset a grant of N2 slots is shorter than the "
+                        "round trip: it reaches the UE after its slot has begun at the gNB and "
+                        "is sent unadvanced (health row ul_timing_advance_late_grants), and the "
+                        "PUSCH misses its slot. Enable SetKOffsetConsumption(true).");
         }
     }
 
@@ -1608,7 +1675,25 @@ NtnRealStackHelper::BuildNrRadio()
         m_nr->SetupMimoPmi(mp);
     }
 
-    // Wave 6A: Rel-17 downlinkHARQ-FeedbackDisabled-r17 bitmap (nr patch 14).
+    // Constant EIRP density. TR 38.821 Table 6.1.1.1-1 states the payload in dBW/MHz, and the
+    // per-BWP split below relies on it. nr's default (UNIFORM_POWER_ALLOCATION_USED) puts the
+    // whole conducted power on the RBs a slot allocates, so an OFDMA slot that used 5 of 51
+    // RBs radiated 10log10(51/5) = 10.1 dB above the declared density and the PDSCH SINR fell
+    // as the load rose. Spread the power over the BWP instead; a fully allocated slot (every
+    // TDMA slot, the control region) radiates exactly as before. The Legacy profile keeps
+    // nr's default so the old runs reproduce.
+    m_constEirpDensityApplied = GetLinkBudgetProfile() != LinkBudgetProfile::Legacy;
+    if (m_constEirpDensityApplied)
+    {
+        m_nr->SetGnbPhyAttribute("PowerAllocationType",
+                                 EnumValue(NrSpectrumValueHelper::UNIFORM_POWER_ALLOCATION_BW));
+    }
+
+    // Wave 6A: Rel-17 downlinkHARQ-FeedbackDisabled-r17 bitmap (nr patch 14). A process in
+    // the bitmap is sent once: nr has no blind retransmission or PDSCH aggregation
+    // (TS 38.214 5.1.2.1 pdsch-AggregationFactor), the outer-loop link adaptation gets no
+    // ACK/NACK for it, and the bearers are RLC UM unless SetRlcAmEnabled(true), so a TB lost
+    // on such a process is lost end to end (about the 10 % CQI BLER target).
     if (m_dlHarqFbDisabled != 0)
     {
         m_nr->SetSchedulerAttribute("DlHarqFeedbackDisabled", UintegerValue(m_dlHarqFbDisabled));
@@ -1617,6 +1702,13 @@ NtnRealStackHelper::BuildNrRadio()
         m_nr->SetUePhyAttribute("DlHarqFeedbackDisabled", UintegerValue(m_dlHarqFbDisabled));
         NS_LOG_INFO("NtnRealStackHelper: DL HARQ feedback disabled on process bitmap 0x"
                     << std::hex << m_dlHarqFbDisabled << std::dec);
+        if (!m_rlcAm)
+        {
+            NS_LOG_WARN("NtnRealStackHelper: DL HARQ feedback is disabled on some processes and "
+                        "the bearers are RLC UM; nothing retransmits a TB lost on them (no blind "
+                        "retransmission or PDSCH aggregation in nr). Expect a residual loss near "
+                        "the first-transmission BLER, or call SetRlcAmEnabled(true).");
+        }
     }
 
     // Wave 7A (nr patch 15): TS 38.321 5.4.5 retxBSR-Timer.
@@ -1633,7 +1725,8 @@ NtnRealStackHelper::BuildNrRadio()
         m_retxBsrTimerApplied = t;
         // ns-3.48 port: 5G-LENA v5.1 has no separate retxBSR-Timer. Its UE re-arms the SR on every
         // buffer status report while backlogged (TS 38.321 5.4.4/5.4.5), which keeps a starved
-        // uplink asking, so the value above is reported (manifest) but drives nothing. It used to
+        // uplink asking, so the value above programs no timer: GetRetxBsrTimer() returns it, and
+        // a positive value only switches on the sr-ProhibitTimer rule below. It used to
         // be copied into sr-ProhibitTimer, which is a different timer (TS 38.331: the minimum
         // spacing of SR transmissions, not a BSR re-trigger). sr-ProhibitTimer follows the Rel-17
         // NTN rule instead
@@ -1725,6 +1818,22 @@ NtnRealStackHelper::BuildNrRadio()
 
     // Install devices on the caller's mobility-carrying nodes.
     m_enbDevs = m_nr->InstallGnbDevice(m_gnb, allBwps);
+    // SetRlcAmEnabled(true) on this backend: nr chooses the RLC entity of a data bearer from
+    // NrGnbRrc::QosFlowToRlcMapping when the bearer is set up (after attach), and NrHelper
+    // leaves it at RLC UM. Set on each gNB RRC, not as a Config default, so the choice does
+    // not leak into another helper built in the same process.
+    if (m_rlcAm)
+    {
+        for (uint32_t i = 0; i < m_enbDevs.GetN(); ++i)
+        {
+            Ptr<NrGnbNetDevice> gnbDev = DynamicCast<NrGnbNetDevice>(m_enbDevs.Get(i));
+            if (gnbDev && gnbDev->GetRrc())
+            {
+                gnbDev->GetRrc()->SetAttribute("QosFlowToRlcMapping",
+                                               EnumValue(NrGnbRrc::RLC_AM_ALWAYS));
+            }
+        }
+    }
     // ns-3.48 / 5G-LENA v5.1: a UE searches for its cell on a 6-RB initial bandwidth at the
     // carrier centre, which misses a cell whose SSB sits in a reuse sub-band away from the
     // centre (nr patch 19), so it never decodes that cell's MIB. With frequency reuse, open
@@ -3367,6 +3476,34 @@ NtnRealStackHelper::ComputeFeederLinkDelay() const
     return Seconds(m_feederSat->GetDistanceFrom(m_feederGw) / kC);
 }
 
+bool
+NtnRealStackHelper::UeTimingAdvanceOn() const
+{
+    if (m_backend != RadioBackend::Nr || !m_nr || m_ueDevs.GetN() == 0)
+    {
+        return false;
+    }
+    Ptr<NrUePhy> phy = m_nr->GetUePhy(m_ueDevs.Get(0), 0);
+    if (!phy)
+    {
+        return false;
+    }
+    BooleanValue on;
+    phy->GetAttribute("NtnUplinkTimingAdvance", on);
+    return on.Get();
+}
+
+std::string
+NtnRealStackHelper::NtnTimingModelTag() const
+{
+    if (!m_airIfaceDelayActive)
+    {
+        return "folded-into-backhaul";
+    }
+    return UeTimingAdvanceOn() ? "air-interface-delay-ue-timing-advance"
+                               : "air-interface-delay-no-timing-advance";
+}
+
 Time
 NtnRealStackHelper::ComputeServiceLinkDelay() const
 {
@@ -4105,7 +4242,8 @@ NtnRealStackHelper::EvaluateEirpGate(double& budgetOut, double& toleranceOut) co
              m_bwHz > 0.0)
     {
         const double bwMhz = m_bwHz / 1e6;
-        budgetOut = kTr38821Set1SBandEirpDensityDbwMhz + 10.0 * std::log10(bwMhz) + 30.0;
+        budgetOut = Tr38821Set1EirpDensityDbwMhz(true, LowestGnbAltitudeM(m_gnb)) +
+                    10.0 * std::log10(bwMhz) + 30.0;
     }
     else
     {
@@ -4141,7 +4279,8 @@ NtnRealStackHelper::EvaluateEirpPlausibility(double& referenceDbm, double& exces
     }
 
     const double bwMhz = m_bwHz / 1e6;
-    referenceDbm = kTr38821Set1SBandEirpDensityDbwMhz + 10.0 * std::log10(bwMhz) + 30.0;
+    referenceDbm = Tr38821Set1EirpDensityDbwMhz(true, LowestGnbAltitudeM(m_gnb)) +
+                   10.0 * std::log10(bwMhz) + 30.0;
     const double eff = GetEffectiveEirpDbm();
     if (!std::isfinite(eff) || !std::isfinite(referenceDbm))
     {
@@ -5068,6 +5207,8 @@ NtnRealStackHelper::WriteHealthReport()
         uint64_t dlCtrlDrops = 0;
         uint64_t ulCtrlRxDrops = 0;
         uint64_t dlCtrlRxDrops = 0;
+        uint64_t misalignedDrops = 0;
+        uint64_t ulNoExpectedTb = 0;
         const uint8_t nBwpHealth = GetNrBwpCount();
         for (uint32_t i = 0; i < m_enbDevs.GetN(); ++i)
         {
@@ -5081,6 +5222,8 @@ NtnRealStackHelper::WriteHealthReport()
                     dlCtrlDrops += sp->GetDlCtrlDropCount();
                     ulCtrlRxDrops += sp->GetUlCtrlRxDropCount();
                     dlCtrlRxDrops += sp->GetDlCtrlRxDropCount();
+                    misalignedDrops += sp->GetDataRxMisalignedDropCount();
+                    ulNoExpectedTb += sp->GetUlDataRxNoExpectedTbCount();
                 }
             }
         }
@@ -5096,6 +5239,7 @@ NtnRealStackHelper::WriteHealthReport()
                     dlCtrlDrops += sp->GetDlCtrlDropCount();
                     ulCtrlRxDrops += sp->GetUlCtrlRxDropCount();
                     dlCtrlRxDrops += sp->GetDlCtrlRxDropCount();
+                    misalignedDrops += sp->GetDataRxMisalignedDropCount();
                 }
             }
         }
@@ -5107,6 +5251,57 @@ NtnRealStackHelper::WriteHealthReport()
         // a transmitting UE (no Timing Advance over NTN, see nr-spectrum-phy.cc).
         out << "halfduplex_ulctrl_rx_drops," << ulCtrlRxDrops << ",-,-,measured\n";
         out << "halfduplex_dlctrl_rx_drops," << dlCtrlRxDrops << ",-,-,measured\n";
+        // Data receptions declined because another reception with a different start or
+        // duration was open (two UEs at different slant ranges without timing advance), and
+        // PUSCH packets that reached a gNB holding no expected TB for them (the PUSCH arrived
+        // outside the slot it was granted for). Both were log lines only.
+        out << "data_rx_misaligned_drops," << misalignedDrops << ",-,-,measured\n";
+        out << "ul_data_rx_no_expected_tb," << ulNoExpectedTb << ",-,-,measured\n";
+        // ntn-patch 27: uplink timing advance at the UEs (BWP 0 of each UE): transmissions
+        // sent ahead of their slot, grants too late for it (sent unadvanced, they miss their
+        // slot), and advanced transmissions skipped because no instant on the time grid put
+        // their arrival exactly on the symbol boundary.
+        uint64_t taTx = 0;
+        uint64_t taLate = 0;
+        uint64_t taSkipped = 0;
+        for (uint32_t i = 0; i < m_ueDevs.GetN(); ++i)
+        {
+            for (uint8_t b = 0; b < nBwpHealth; ++b)
+            {
+                if (Ptr<NrUePhy> up = m_nr->GetUePhy(m_ueDevs.Get(i), b))
+                {
+                    taTx += up->GetUlTimingAdvanceTxCount();
+                    taLate += up->GetUlTimingAdvanceLateGrantCount();
+                    taSkipped += up->GetUlTimingAdvanceResidualCount();
+                }
+            }
+        }
+        out << "ul_timing_advance_tx," << taTx << ",-,-,measured\n";
+        out << "ul_timing_advance_late_grants," << taLate << ",-,-,measured\n";
+        out << "ul_timing_advance_skipped," << taSkipped << ",-,-,measured\n";
+        // Where the service-link delay enters, and what that means for the MAC. With the
+        // delay folded into the backhaul the radio is zero-delay: HARQ round trip, CQI aging,
+        // random access and SR-to-grant timing are terrestrial, and only the application delay
+        // carries the slant. With the delay on the radio the UE applies the TS 38.213 4.2
+        // timing advance (ntn-patch 27) unless NrUePhy::NtnUplinkTimingAdvance was turned off.
+        out << "ntn_timing_model," << NtnTimingModelTag() << ",-,-,"
+            << (!m_airIfaceDelayActive
+                    ? "radio is zero-delay: HARQ RTT; CQI aging; RACH and SR timing are "
+                      "terrestrial"
+                    : (UeTimingAdvanceOn()
+                           ? "delay on the radio; UE N_TA = 2 x slant / c per UE and K2 + K_offset "
+                             "from the DCI slot (ts38213-4.2; N_TA_offset and TA command "
+                             "granularity not modeled)"
+                           : "delay on the radio; UE timing advance OFF: UL not ts38213-4.2 "
+                             "conformant (PUSCH lands one RTT after the granted slot)"))
+            << "\n";
+        out << "dl_power_allocation,"
+            << (m_constEirpDensityApplied ? "uniform-over-bwp" : "uniform-over-used-rbs") << ",-,-,"
+            << (m_constEirpDensityApplied ? "constant EIRP density (tr38821-table-6.1.1.1-1)"
+                                          : "nr default: density rises when few RBs are allocated")
+            << "\n";
+        // nr always runs HARQ; SetHarqEnabled() acts on the mmwave backend only.
+        out << "rlc_mode," << (m_rlcAm ? "am" : "um") << ",-,-,config\n";
     }
     out << "carrier_hz," << m_freqHz << ",-,-,config\n";
     // Wave 9: the duplex the nr carrier ran, and the paired UL carrier.
@@ -5244,7 +5439,9 @@ NtnRealStackHelper::WriteHealthReport()
         const Time svc = ComputeServiceLinkDelay();
         out << "service_link_delay_ms," << svc.GetSeconds() * 1e3 << ",-,-,"
             << (m_airIfaceDelayActive ? "air-interface (real per-distance propagation)"
-                                      : "folded-onto-backhaul (air interface is zero-delay)")
+                                      : "folded-onto-backhaul (air interface is zero-delay; one "
+                                        "mean over all UEs; so per-UE delay differs from rtt_ms/2 "
+                                        "in ue_kpi.csv)")
             << "\n";
     }
     out << "app_jitter_ms," << m_meanJitterMs << ",-,-,inband-timestamp\n";
@@ -5487,6 +5684,13 @@ NtnRealStackHelper::WriteHealthReport()
             .AddExtra("mean_dl_tbler", std::to_string(m_dlTblerMean))
             .AddExtra("phy_rx_tb", std::to_string(m_phyRxTb))
             .AddExtra("air_interface", airTag)
+            .AddExtra("ntn_timing_model",
+                      m_airIfaceDelayActive ? NtnTimingModelTag()
+                                            : "folded-into-backhaul (one mean over all UEs)")
+            .AddExtra("ue_kpi_rtt_ms_doppler_hz",
+                      "geometry of the serving link (2 x range / c; range rate x fc / c); "
+                      "reported only: no frequency offset or inter-carrier interference enters "
+                      "the PHY (ideal pre-compensation assumed)")
             // ntn-dataset@1 (plan/MASTER_PLAN_GLOBE_DATASET_E2E_2026-11.md): the standard
             // release and the specifications the data plane follows, recorded per run.
             .AddExtra("dataset_schema", "ntn-dataset@1")
@@ -5595,8 +5799,10 @@ NtnRealStackHelper::ApplyTr38821Set1Defaults()
         m_ueAntennaGainDbi = 0.0;
         m_ueNoiseFigureDb = 7.0;
         m_ueTxDbm = 23.0;
-        // Table 6.1.1.1-1, Set-1 LEO-600 S band: 34 dBW/MHz.
+        // Table 6.1.1.1-1, Set-1 LEO-600 S band: 34 dBW/MHz. Build() replaces it with the
+        // LEO-1200 or GEO row once the satellite altitude is known (ApplyDefaultLinkBudget).
         SetSatEirpDensityDbwMhz(kTr38821Set1SBandEirpDensityDbwMhz);
+        m_set1DefaultDensityDbwMhz = kTr38821Set1SBandEirpDensityDbwMhz;
     }
     else
     {
@@ -5609,8 +5815,9 @@ NtnRealStackHelper::ApplyTr38821Set1Defaults()
         const double tSysDbK = 39.7 - 15.9;
         m_ueNoiseFigureDb = tSysDbK - 10.0 * std::log10(290.0);
         m_ueTxDbm = 33.0;
-        // Table 6.1.1.1-1, Set-1 LEO-600 Ka band: 4 dBW/MHz.
+        // Table 6.1.1.1-1, Set-1 LEO-600 Ka band: 4 dBW/MHz (orbit class resolved in Build()).
         SetSatEirpDensityDbwMhz(4.0);
+        m_set1DefaultDensityDbwMhz = 4.0;
     }
 }
 
@@ -5900,8 +6107,12 @@ NtnRealStackHelper::SampleUeKpi()
     const double dt = m_ueKpiPeriod.GetSeconds();
     // Available DL PRB-slots in one period: PRBs of the BWP x slots per second x period.
     // PRB usage is counted by the nr scheduler traces only; on mmwave the column stays empty.
+    // The used PRBs are summed over the DL BWPs (one per slice), so the capacity is too: with
+    // one BWP's PRBs as the denominator a three-slice cell could read 300 %.
     const double prbCapacity = (m_backend == RadioBackend::Nr)
-                                   ? static_cast<double>(m_nrBandRb) * (1000.0 * (1 << m_numerology)) * dt
+                                   ? static_cast<double>(m_nrBandRb) *
+                                         std::max<uint8_t>(1, m_nrDlBwpCount) *
+                                         (1000.0 * (1 << m_numerology)) * dt
                                    : 0.0;
     auto field = [](double v, int prec = 3) {
         std::ostringstream f;
@@ -6369,7 +6580,13 @@ NtnRealStackHelper::ApplyFrequencyReuse()
             // payload as dBW/MHz): the cell radiates the carrier's power times
             // its share of the RBs. With nr's power over the used RBs this keeps
             // the energy per RE of the PDSCH and of the SSB equal to FRF 1.
-            const double share = static_cast<double>(rbCount) / static_cast<double>(nRb);
+            // With the bandwidth-uniform allocation (m_constEirpDensityApplied) the PHY
+            // already spreads TxPower over all RBs of the BWP, so the sub-band radiates its
+            // share without lowering TxPower; lowering it again would put the cell
+            // 10log10(k) dB under the declared density.
+            const double share = m_constEirpDensityApplied
+                                     ? 1.0
+                                     : static_cast<double>(rbCount) / static_cast<double>(nRb);
             phy->SetAttribute("TxPower",
                               DoubleValue(m_bwpPowerApplied[b % m_nrDlBwpCount] +
                                           10.0 * std::log10(share)));
@@ -6552,12 +6769,27 @@ NtnRealStackHelper::ApplyDefaultLinkBudget()
     //   TR 38.811 excess terms), Set-1: 64 - 154.8 + 3 + 107 = 19.2 dB, and
     //   at 30 deg elevation (FSPL 159.1 dB) with the TR 38.821 Table
     //   6.1.3.3-1 margins (shadow 3, scintillation 2.2, gas 0.1) about 9 dB.
-    if (m_backend != RadioBackend::Nr || m_set1Applied ||
-        GetLinkBudgetProfile() != LinkBudgetProfile::Tr38821Set1)
+    const bool sBand = m_freqHz <= 7.125e9;
+    // TR 38.821 Table 6.1.1.1-1 gives the Set-1 density per orbit class (S band 34/40/59,
+    // Ka band 4/10/40 dBW/MHz for LEO-600/LEO-1200/GEO). The LEO-600 value used to be applied
+    // at every altitude, which left a GEO S-band run 25 dB under its Set-1 payload.
+    const double set1Density = Tr38821Set1EirpDensityDbwMhz(sBand, LowestGnbAltitudeM(m_gnb));
+    if (m_set1Applied)
+    {
+        // ApplyTr38821Set1Defaults() ran before the nodes were known and stored the LEO-600
+        // row. Replace it with the row of the actual orbit unless the scenario declared
+        // another density since.
+        if (std::isfinite(m_set1DefaultDensityDbwMhz) &&
+            m_eirpDensityDbwMhz == m_set1DefaultDensityDbwMhz)
+        {
+            m_eirpDensityDbwMhz = set1Density;
+        }
+        return;
+    }
+    if (m_backend != RadioBackend::Nr || GetLinkBudgetProfile() != LinkBudgetProfile::Tr38821Set1)
     {
         return;
     }
-    const bool sBand = m_freqHz <= 7.125e9;
     if (sBand)
     {
         // TR 38.821 Table 6.1.1.1-3 handheld; m_ueRows x m_ueCols is already the
@@ -6572,7 +6804,7 @@ NtnRealStackHelper::ApplyDefaultLinkBudget()
         }
         if (!m_satPowerExplicit)
         {
-            SetSatEirpDensityDbwMhz(kTr38821Set1SBandEirpDensityDbwMhz);
+            SetSatEirpDensityDbwMhz(set1Density);
             m_defaultSet1Payload = true;
         }
     }
@@ -6593,12 +6825,13 @@ NtnRealStackHelper::ApplyDefaultLinkBudget()
         {
             m_ueTxDbm = 33.0;
         }
-        SetSatEirpDensityDbwMhz(4.0);
+        SetSatEirpDensityDbwMhz(set1Density);
         m_defaultSet1Payload = true;
     }
     NS_LOG_INFO("NtnRealStackHelper: default TR 38.821 Set-1 link budget ("
                 << (sBand ? "S-band handheld" : "Ka VSAT") << "), payload "
-                << (m_defaultSet1Payload ? "Set-1 density" : "declared by the scenario")
+                << (m_defaultSet1Payload ? "Set-1 density " + std::to_string(set1Density) + " dBW/MHz"
+                                         : std::string("declared by the scenario"))
                 << ", UE NF " << m_ueNoiseFigureDb << " dB, UE Tx " << m_ueTxDbm << " dBm");
 }
 
@@ -6754,8 +6987,9 @@ NtnRealStackHelper::GetDlHarqFeedbackSuppressedCount() const
 uint64_t
 NtnRealStackHelper::GetDlSoftBufferFlushCount() const
 {
-    // ns-3.48 port: 5G-LENA v5.1 flushes the DL soft buffer on new data natively (NrSpectrumPhy,
-    // nr-test-harq-flush); ntn-patch 15b is obsolete and v5.1 keeps no counter.
+    // Always 0, kept for source compatibility. 5G-LENA v5.x flushes the DL soft buffer on new
+    // data natively (NrSpectrumPhy, nr-test-harq-flush) and keeps no counter; ntn-patch 15b is
+    // obsolete. Do not assert on this value.
     return 0;
 }
 
@@ -6956,8 +7190,9 @@ NtnRealStackHelper::GetPhrReceivedCount() const
 uint64_t
 NtnRealStackHelper::GetBsrRetriggerCount() const
 {
-    // ns-3.48 port: 5G-LENA v5.1 re-arms the SR natively (SrProhibitTimer / SrTransMax); ntn-patch 15c
-    // (retxBSR-Timer counter) is obsolete and v5.1 keeps no counter.
+    // Always 0, kept for source compatibility. 5G-LENA v5.x has no retxBSR-Timer; it re-arms
+    // the SR natively (SrProhibitTimer / SrTransMax) and keeps no counter. Do not assert on
+    // this value.
     return 0;
 }
 

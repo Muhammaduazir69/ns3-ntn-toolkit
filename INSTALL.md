@@ -44,7 +44,7 @@ artifact statement rather than citing `latest`, which moves.
 | Component | Version |
 |---|---|
 | OS | Linux. Ubuntu 24.04 or later, Fedora 39 or later (Ubuntu 22.04 works with CMake 3.25 or newer from pip or Kitware) |
-| C++ compiler | gcc 11.1 or newer, or clang 17 or newer |
+| C++ compiler | gcc 11 or newer, or clang 17 or newer (C++23 is the language standard) |
 | CMake | 3.25 or newer |
 | Python | 3.10 or newer, tested through 3.13 |
 | Boost | 1.74 or newer, for interprocess |
@@ -94,16 +94,20 @@ same branch: <https://gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit>.
 
 The SNS3 satellite module is not bundled, because its data corpus (TLEs, antenna
 patterns, link results) is large. Fetch it with the script in this repository,
-which checks out the exact upstream commit the toolkit is built against and applies
-the toolkit patch (see [contrib/sns3-patches/README.md](contrib/sns3-patches/README.md)):
+which checks out the exact upstream commit the toolkit is built against
+(sns3-satellite tag 3.48, commit `2c0c6d4d`, the base validated with this ns-3.49
+tree) and applies the toolkit patch (see
+[contrib/sns3-patches/README.md](contrib/sns3-patches/README.md)):
 
 ```bash
 contrib/sns3-patches/fetch-sns3.sh            # code + data (about 2 GB)
 contrib/sns3-patches/fetch-sns3.sh --no-data  # code only, enough to build
 ```
 
-Do not clone upstream `sns3-satellite` HEAD: it is newer than the pinned base and
-links SNS3's own `traffic` module, where the toolkit provides `ntn-traffic`.
+Do not clone upstream `sns3-satellite` HEAD: it can be newer than the pinned base and
+links SNS3's own `traffic` module, where the toolkit provides `ntn-traffic`. This is
+the one supported way to obtain SNS3 for a source build; the module `INSTALL.md`
+files point back here.
 
 Without the module, `ntn-cho`, `ntn-constellation`, `oran-ntn` and `thz-ntn` do not
 build: their sources include SNS3 headers, so the build stops with a missing
@@ -157,11 +161,12 @@ vendored `mmwave` and `satellite` stacks in one binary.
 
 Twelve of the fourteen modules are also published standalone. Drop one into your
 own `contrib/` and reconfigure. Each carries its own `README.md` and `INSTALL.md`
-listing what else it needs.
+listing what else it needs. The tree must be ns-3.49 with the toolkit's core and
+`nr` patches, and most modules need sibling modules (see the note under the table).
 
 | Module | Standalone repository | Branch |
 |---|---|---|
-| `ntn-cho` | `Muhammaduazir69/ntn-cho-framework` | `main` |
+| `ntn-cho` | `Muhammaduazir69/ntn-cho-framework` | `ntn-cho-v4` |
 | `oran-ntn` | `Muhammaduazir69/oran-ntn` | `oran-ntn-v4` |
 | `thz-ntn` | `Muhammaduazir69/ns3-thz-ntn` | `thz-ntn-v4` |
 | `ntn-constellation` | `Muhammaduazir69/ntn-constellation` | `ntn-constellation-v4` |
@@ -200,8 +205,9 @@ module usually needs this toolkit rather than a bare ns-3.
 python3 tools/check_ntn_standards.py
 ```
 
-Seventeen gates: the TR 38.821 Set-1 LEO-600 link-budget calibration, orbital
-geometry, the published platform-latency bands, all six NTN handover trigger
+It runs 22 NTN test suites, each as its own check, and 12 further gates: the
+TR 38.821 Set-1 LEO-600 link-budget calibration, band conformance, the gap
+register, the published platform-latency bands, all six NTN handover trigger
 classes plus a check that the six do not fire identically, and the
 documentation-claim checks. It exits nonzero on any failure, so
 it works as a CI step.
@@ -233,7 +239,7 @@ which takes a long time.
 |---|---|
 | `ntn-cho` | `./ns3 run "ntn-cho-real-stack --trigger=d2 --duration=60"` |
 | `ntn-cho` | `./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --simTime=600"` |
-| `oran-ntn` | `./ns3 run "oran-ntn-full-scenario --simTime=600 --xapps=ho,beamhop,slice,doppler,tnntn"` |
+| `oran-ntn` | `./ns3 run "oran-ntn-full-scenario --duration=600"` |
 | `oran-ntn` | `./ns3 run oran-ntn-ric-placement-ab` |
 | `ntn-traffic` | `./ns3 run ntn-tr38821-calibration` |
 | `ntn-traffic` | `./ns3 run ntn-oran-qos-flows` |
@@ -245,9 +251,11 @@ which takes a long time.
 | `ntn-fapi` | `./ns3 run ntn-fapi-real-stack` |
 | `ns3-ai-ntn` | `cd contrib/ns3-ai-ntn/examples/a-plus-b/use-gym/ && python3 a-plus-b.py` |
 
-Every example writes a standardized bundle to `--outputDir`: `sim_health.csv`
-with a provenance label on every row, the per-example KPI CSVs, and where the
-module exports telemetry, an E2SM-KPM series under TS 28.552 names.
+Every example that stands up a radio writes a standardized bundle to its output
+directory: `sim_health.csv` with a provenance label on every row, the per-example
+KPI CSVs, and where the module exports telemetry, an E2SM-KPM series under
+TS 28.552 names. Not every example takes `--outputDir` (a few hardcode the
+directory), so check `--PrintHelp` first.
 
 ---
 
@@ -289,14 +297,11 @@ cannot drift apart.
 
 ### 6.4 Constellation TLE data
 
-The SNS3 corpus under `contrib/satellite/data/constellations/` ships real
-two-line elements for Iridium-NEXT (66 satellites, 780 km, 86.4 degrees),
-Starlink shell 1 (1,584 satellites, 550 km, 53 degrees) and Kuiper 1
-(1,156 satellites, 590 km, 33 degrees).
-
-```bash
-cd contrib/satellite/data/constellations/ && ./refresh_tle.sh
-```
+The SNS3 data (fetched by `fetch-sns3.sh` without `--no-data`) carries
+constellation scenarios under `contrib/satellite/data/scenarios/`:
+`constellation-iridium-next-66-sats` (780 km, 86.4 degrees),
+`constellation-starlink-1584-sats` (550 km, 53 degrees) and
+`constellation-kuiper-1156-sats` (590 km, 33 degrees).
 
 `ntn-constellation` can also pull live elements from CelesTrak.
 
@@ -306,7 +311,7 @@ cd contrib/satellite/data/constellations/ && ./refresh_tle.sh
 
 | Symptom | Cause and fix |
 |---|---|
-| `SatMobilityModel not found` | The SNS3 `satellite` clone in [2.4](#24-add-the-sns3-satellite-module-which-is-required) was skipped. It is required. |
+| `SatMobilityModel not found` | The SNS3 `satellite` fetch in [2.4](#24-add-the-sns3-satellite-module-which-is-required) was skipped. It is required. |
 | A module is missing from `./ns3 show profile` | A stale build cache filtered it. Run `./ns3 configure --enable-modules=''`. |
 | `MmWaveAmc not found` | `contrib/mmwave/` is absent or was not configured. Reconfigure. |
 | `MmWaveComponentCarrierConf already defined` | Two copies of mmWave are in `contrib/`. Delete one. |

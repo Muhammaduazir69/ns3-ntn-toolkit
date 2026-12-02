@@ -517,6 +517,10 @@ OranNtnRealStackBinding::KpmTick()
         }
         p = UePrev{true, rx, rxPk, lost, rc.dlTb, rc.dlTbErr, rc.rlcSduDelaySumMs, rc.rlcSdus,
                        rc.prbSymSum};
+        // No transport block and no RRC measurement yet: the radio fields carry
+        // no information, and E2KpmReport::radioValid must say so (it defaults
+        // true), otherwise a NaN SINR reaches xApps as if it were a sample.
+        r.radioValid = std::isfinite(r.sinr_dB) || r.rsrpMeasured;
         serving.push_back(r);
     }
 

@@ -16,14 +16,23 @@
  *     SetUseVallado) — serving + candidate shell, real pass dynamics.
  *   - UEs: 3GPP TR 38.811 §6.1.1.1 class mobility (NtnTr38811MobilityModel,
  *     ECEF) as REAL ns-3 nodes on the serving cell.
- *   - Radio: real mmwave NR NTN cell (NtnRealStackHelper: SpectrumPhy + MAC +
- *     HARQ + RLC/PDCP + RRC + EPC). Serving SINR / throughput / delay are
- *     MEASURED off the PHY; candidate SINR is the measured serving SINR
- *     corrected by the live Friis slant ratio 20*log10(servSlant/candSlant).
+ *   - Radio: real NR NTN cells (NtnRealStackHelper; 5G-LENA nr FR1 by
+ *     default, mmwave FR2 with --radio=mmwave: SpectrumPhy + MAC + HARQ +
+ *     RLC/PDCP + RRC + core). Serving SINR / throughput / delay are MEASURED
+ *     off the PHY; the candidate SINR is the candidate cell's own measured
+ *     value when there is one, else the reported RSRP difference, else the
+ *     measured serving SINR corrected by the live Friis slant ratio
+ *     20*log10(servSlant/candSlant).
+ *   - Scope: ONE serving satellite plus --numCandidates in-plane neighbours
+ *     on the approaching side (default 2), not a whole constellation, and only
+ *     UE 0 runs a CHO, decided on a 5 s tick. The other UEs are served and
+ *     measured but make no CHO decision.
  *   - Decision: the real NtnChoAlgorithm (TTE-aware / D1 / D2 / T1 / A3 /
  *     elevation / TA) decides every handover via EvaluateConditions() +
  *     SelectBestCandidate() / ExecuteHandover(); interruption/RACH come from
- *     GetMechanismStats(). Baselines SelectBaselineA3 /
+ *     GetMechanismStats(). Here "time"/T1 runs the serving time-to-exit
+ *     fallback (no absolute t1-Threshold is configured) and "location"/D1
+ *     measures against the moving beam center (no fixed reference locations). Baselines SelectBaselineA3 /
  *     SelectBaselineLocationOnly are exercised via --algorithm.
  *   - Auxiliary ephemeris/TTE oracle: NtnChoHelper::SetupConstellation builds
  *     NtnOrbitPredictor + NtnTteEstimator + NtnMeasurementModel over real
@@ -67,6 +76,7 @@
 #include "ns3/satellite-env-variables.h"
 #include "ns3/singleton.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -86,7 +96,7 @@ namespace
 {
 // ---- Globals for the per-second CHO/measurement tick on the real queue ----
 NtnRealStackHelper* g_rs = nullptr;
-// Wave 2 M1 options. Every default reproduces the paper campaign output.
+// Wave 2 M1 options (defaults keep the earlier decision inputs).
 bool g_measRrc = false;               // --measSource=rrc: per-UE reports, CHO sole owner
 Ptr<NtnHoKpiRecorder> g_hoRec;        // --measuredHoKpi=1
 // CHO-3: handover outcomes as reported by the RRC, not asserted by the model.
@@ -128,6 +138,19 @@ double g_tteMinimum = 20.0;
 double g_simTime = 120.0;
 double g_dt = 1.0;
 double g_d1Threshold = 50000.0;
+
+// Every real cell of the scenario: [0] is the cell UE 0 starts on, [k + 1] is
+// candidate k. ChoTick picks the entry the radio currently serves UE 0 from.
+struct CellRef
+{
+    uint16_t cellId;            // real gNB cell id
+    Ptr<Sgp4MobilityModel> sat; // its satellite
+    uint32_t predId;            // satellite id in the orbit predictor
+    uint32_t labelSatId;        // satellite id written to the CSVs
+    uint32_t beamId;            // beam id registered with the CHO algorithm
+};
+std::vector<CellRef> g_cells;
+bool g_d1Gated = false; // the selected trigger gates on the D1 condition
 
 uint16_t g_servingCellId = 0;
 std::vector<uint16_t> g_candCellIds;
@@ -204,7 +227,30 @@ ChoTick()
     // UE 0 drives the CHO decision (the served cell's representative UE). All
     // UEs are measured on the same real serving cell.
     const Vector u = g_ueModels[0]->GetPosition(); // TR 38.811 UE, ECEF
-    const Vector sPos = g_servSat->GetPosition();  // Kepler+J2 serving sat, ECEF
+    // CHO-25: the measurement belongs to the cell the radio ACTUALLY serves
+    // UE 0 from (TS 38.331 5.5.3: Mp is the current PCell). It was always filed
+    // under the original serving cell and the geometry always taken from the
+    // original serving satellite, so after the first handover the serving and
+    // candidate inputs were swapped for the rest of the run.
+    const uint16_t radioCell = g_rs->GetUeServingCellId(0);
+    size_t att = 0;
+    for (size_t i = 0; i < g_cells.size(); ++i)
+    {
+        if (g_cells[i].cellId == radioCell)
+        {
+            att = i;
+            break;
+        }
+    }
+    const CellRef& serv = g_cells[att];
+    const uint16_t attCell = serv.cellId;
+    if (radioCell != 0 && radioCell != g_cho->GetServingCellId() &&
+        g_cho->GetState() != NtnChoAlgorithm::CHO_EXECUTING)
+    {
+        // The radio changed cell without a CHO decision (vendored A3): follow it.
+        g_cho->SetServingCell(radioCell);
+    }
+    const Vector sPos = serv.sat->GetPosition();   // Kepler+J2 serving sat, ECEF
     const double servElev = ntngeo::ElevationDeg(u, sPos);
     g_minServElevDeg = std::min(g_minServElevDeg, servElev);
     const double servSlant = ntngeo::SlantRangeM(u, sPos);
@@ -229,8 +275,8 @@ ChoTick()
     // --measSource=rrc gives no beam-gain input (the elevation map is invented).
     const double servGain = g_measRrc ? std::numeric_limits<double>::quiet_NaN()
                                      : std::max(-20.0, (servElev - 45.0) / 5.0);
-    g_cho->UpdateMeasurement(g_servingCellId, servSinr, servGain);
-    g_cho->UpdateCandidateSlantRange(g_servingCellId, servSlant);
+    g_cho->UpdateMeasurement(attCell, servSinr, servGain);
+    g_cho->UpdateCandidateSlantRange(attCell, servSlant);
 
     double ueLat, ueLon, ueAlt;
     g_ueModels[0]->GetGeodetic(ueLat, ueLon, ueAlt);
@@ -245,11 +291,18 @@ ChoTick()
         double gain;
         double elev;
         double slant;
+        uint32_t predId;
+        uint32_t beamId;
     };
     std::vector<CandSnap> cands;
-    for (size_t k = 0; k < g_candSats.size(); ++k)
+    for (size_t k = 0; k < g_cells.size(); ++k)
     {
-        const Vector cPos = g_candSats[k]->GetPosition();
+        if (k == att)
+        {
+            continue; // the cell UE 0 is on is not its own neighbour
+        }
+        const CellRef& c = g_cells[k];
+        const Vector cPos = c.sat->GetPosition();
         const double candElev = ntngeo::ElevationDeg(u, cPos);
         const double candSlant = ntngeo::SlantRangeM(u, cPos);
         // CHO-6 FIX (2026-08-24): use the candidate cell's OWN measured SINR
@@ -268,8 +321,14 @@ ChoTick()
         // ever been served by it, then the neighbour RSRP the UE actually
         // reported for it (TS 38.331 measResults, which is what a real network
         // ranks candidates on), then the Friis extrapolation as a last resort.
-        const double measuredCandSinr = g_rs->GetCellMeanSinrDb(g_candCellIds[k]);
-        const double reportedRsrp = g_rs->GetNeighbourRsrpDbm(g_candCellIds[k]);
+        // The cell's run-mean SINR is used only while UE 0 is still on the
+        // cell it started on. After a handover the mean of the cell just left
+        // is dominated by samples from before the UE left it, which is
+        // history, not a measurement of now (as in ntn-cho-real-stack).
+        const double measuredCandSinr = (att == 0)
+                                            ? g_rs->GetCellMeanSinrDb(c.cellId)
+                                            : std::numeric_limits<double>::quiet_NaN();
+        const double reportedRsrp = g_rs->GetNeighbourRsrpDbm(c.cellId);
         double candSinr;
         if (g_measRrc)
         {
@@ -277,16 +336,17 @@ ChoTick()
             // this cell, serving SINR plus the reported (Mn - Mp). No report,
             // no update: never a geometric stand-in.
             const ntnchoex::ReportedCandidate rep =
-                ntnchoex::ReadReportedCandidate(*g_rs, 0, g_candCellIds[k], servSinr);
+                ntnchoex::ReadReportedCandidate(*g_rs, 0, c.cellId, servSinr);
             if (rep.fresh)
             {
-                g_cho->UpdateMeasurement(g_candCellIds[k], rep.candSinrDb,
+                g_cho->UpdateMeasurement(c.cellId, rep.candSinrDb,
                                          std::numeric_limits<double>::quiet_NaN());
             }
-            g_cho->UpdateCandidateSlantRange(g_candCellIds[k], candSlant);
-            cands.push_back({g_candCellIds[k], g_candSatIds[k],
+            g_cho->UpdateCandidateSlantRange(c.cellId, candSlant);
+            cands.push_back({c.cellId, c.labelSatId,
                              rep.fresh ? rep.candSinrDb : -100.0, // -100 = not measured (CandidateInfo default)
-                             std::numeric_limits<double>::quiet_NaN(), candElev, candSlant});
+                             std::numeric_limits<double>::quiet_NaN(), candElev, candSlant,
+                             c.predId, c.beamId});
             continue;
         }
         if (!std::isnan(measuredCandSinr))
@@ -300,7 +360,7 @@ ChoTick()
             // advantage of the candidate, which is exactly what an A3-style
             // comparison needs, and applying that offset to the measured
             // serving SINR keeps the result on the SINR scale the triggers use.
-            const double servRsrp = g_rs->GetNeighbourRsrpDbm(g_servingCellId);
+            const double servRsrp = g_rs->GetNeighbourRsrpDbm(attCell);
             candSinr = std::isnan(servRsrp) ? servSinr : servSinr + (reportedRsrp - servRsrp);
         }
         else
@@ -308,10 +368,10 @@ ChoTick()
             candSinr = servSinr + 20.0 * std::log10(servSlant / std::max(1.0, candSlant));
         }
         const double candGain = std::max(-20.0, (candElev - 45.0) / 5.0);
-        g_cho->UpdateMeasurement(g_candCellIds[k], candSinr, candGain);
-        g_cho->UpdateCandidateSlantRange(g_candCellIds[k], candSlant);
-        cands.push_back({g_candCellIds[k], g_candSatIds[k], candSinr, candGain, candElev,
-                         candSlant});
+        g_cho->UpdateMeasurement(c.cellId, candSinr, candGain);
+        g_cho->UpdateCandidateSlantRange(c.cellId, candSlant);
+        cands.push_back({c.cellId, c.labelSatId, candSinr, candGain, candElev, candSlant,
+                         c.predId, c.beamId});
     }
 
     // ---- Auxiliary ephemeris/TTE oracle (NtnTteEstimator over real SGP4) ----
@@ -320,16 +380,12 @@ ChoTick()
     std::vector<NtnTteEstimator::CandidateBeamInfo> beamInfos;
     for (size_t k = 0; k < cands.size(); ++k)
     {
-        if (k >= g_candBeamIds.size())
-        {
-            break;
-        }
         NtnTteEstimator::CandidateBeamInfo bi;
         bi.cellId = cands[k].cellId;
-        // Aux predictor satId is the index into the auxiliary SGP4 sat
-        // container (serving = 0, candidate k = k+1).
-        bi.satId = static_cast<uint32_t>(k + 1);
-        bi.beamId = g_candBeamIds[k]; // valid geo-33E beam resolved at setup
+        // Predictor satId is the index into the auxiliary sat container
+        // (original serving = 0, candidate k = k+1).
+        bi.satId = cands[k].predId;
+        bi.beamId = cands[k].beamId; // valid geo-33E beam resolved at setup
         bi.sinr_dB = cands[k].sinr;
         beamInfos.push_back(bi);
     }
@@ -357,9 +413,9 @@ ChoTick()
         g_cho->UpdateUeKinematics(GeoCoordinate(g_ueModels[0]->GetPosition()),
                                   g_ueModels[0]->GetVelocity());
         g_cho->EvaluateConditions();
-        for (const uint16_t cid : g_candCellIds)
+        for (const auto& cs : cands)
         {
-            if (g_cho->IsCandidateAdmitted(cid))
+            if (g_cho->IsCandidateAdmitted(cs.cellId))
             {
                 ++g_admitTicks;
                 break;
@@ -447,7 +503,7 @@ ChoTick()
                 rNorm;
             const double dopplerHz = -(fcHz / 299792458.0) * rangeRate;
             g_measFile << std::fixed << std::setprecision(3) << t << "," << i << ","
-                       << g_servSatId << ",0," << g_servingCellId << ","
+                       << serv.labelSatId << ",0," << attCell << ","
                        << std::setprecision(2) << rsrpDbm << "," << sinr << ","
                        << fsplDb << "," << eirpDbm << ","
                        << std::setprecision(1) << elev << ","
@@ -505,7 +561,13 @@ ChoTick()
         }
     }
 
-    if (chosen != 0 && chosen != g_serving && chosen != g_servingCellId)
+    // CHO-25: a decision is a cell change relative to the radio's serving cell,
+    // and none is issued while a reconfiguration is in flight (T304 running,
+    // TS 38.331 5.3.5.8.3). The old guard also refused the original serving
+    // cell, so a return to it could never be executed.
+    const uint16_t curCell = (radioCell != 0) ? radioCell : g_cho->GetServingCellId();
+    if (chosen != 0 && chosen != curCell &&
+        g_cho->GetState() != NtnChoAlgorithm::CHO_EXECUTING)
     {
         ++g_totalHos;
         const auto st = g_cho->GetMechanismStats();
@@ -532,6 +594,7 @@ ChoTick()
         const double tos = (g_lastHoTime >= 0.0) ? (t - g_lastHoTime) : t;
         const bool isPP =
             (g_lastHoTime >= 0.0 && chosen == g_lastSourceCell && tos < 10.0);
+        g_serving = curCell; // source cell of this handover, for the rows below
         if (isPP)
         {
             ++g_ppCount;
@@ -541,12 +604,14 @@ ChoTick()
         double tgtSinr = servSinr;
         double tgtElev = servElev;
         double ttePred = 0.0;
+        uint32_t tgtSatId = 0;
         for (auto& c : cands)
         {
             if (c.cellId == chosen)
             {
                 tgtSinr = c.sinr;
                 tgtElev = c.elev;
+                tgtSatId = c.satId;
                 break;
             }
         }
@@ -561,8 +626,8 @@ ChoTick()
             std::ostringstream pre, suf;
             suf << std::fixed;
             pre << std::fixed << std::setprecision(3) << t << ",0,"
-                << g_serving << "," << chosen << "," << g_servSatId << ","
-                << chosen << ",0,0," << g_algorithm << ","
+                << g_serving << "," << chosen << "," << serv.labelSatId << ","
+                << tgtSatId << ",0,0," << g_algorithm << ","
                 << std::setprecision(2) << servSinr << "," << tgtSinr << ","
                 << ttePred << "," << tos << ",";
             // A19: the serving cell's own time-to-exit, computed with the same
@@ -573,7 +638,7 @@ ChoTick()
             {
                 const auto r = g_tte->ComputeTte(GeoCoordinate(g_ueModels[0]->GetPosition()),
                                                  g_ueModels[0]->GetVelocity(),
-                                                 g_servSatId,
+                                                 serv.predId,
                                                  0,
                                                  g_orbit ? g_orbit->GainThresholdForMinElevationDb(
                                                                10.0, g_leoAltM)
@@ -643,11 +708,13 @@ ChoTick()
         }
         // Serving-satellite position: one Feature PER timestep (the full track),
         // comma-separated. (Was write-once, which left only the first point.)
+        // It follows the satellite UE 0 is currently served by.
+        serv.sat->GetGeodetic(slat, slon, salt);
         if (!g_fSat)
         {
             g_satGeo << ",\n";
         }
-        g_satGeo << "{\"type\":\"Feature\",\"properties\":{\"satId\":" << g_servSatId
+        g_satGeo << "{\"type\":\"Feature\",\"properties\":{\"satId\":" << serv.labelSatId
                  << ",\"time\":" << std::setprecision(1) << t
                  << "},\"geometry\":{\"type\":\"Point\",\"coordinates\":[" << std::setprecision(6)
                  << slon << "," << slat << "," << (salt) << "]}}";
@@ -661,7 +728,7 @@ ChoTick()
             g_beamGeo << ",\n";
         }
         const double beamRadiusKm = (salt / 1000.0) * std::tan(3.0 * M_PI / 180.0);
-        g_beamGeo << "{\"type\":\"Feature\",\"properties\":{\"satId\":" << g_servSatId
+        g_beamGeo << "{\"type\":\"Feature\",\"properties\":{\"satId\":" << serv.labelSatId
                   << ",\"time\":" << std::setprecision(1) << t
                   << ",\"beam_radius_km\":" << std::setprecision(1) << beamRadiusKm
                   << "},\"geometry\":{\"type\":\"Point\",\"coordinates\":[" << std::setprecision(6)
@@ -678,7 +745,7 @@ ChoTick()
                           << std::setprecision(6) << lat << "," << lon << ",";
             if (served)
             {
-                g_ueTrackFile << g_servingCellId << "," << g_servSatId << ","
+                g_ueTrackFile << attCell << "," << serv.labelSatId << ","
                               << std::setprecision(2) << sinr << ",";
             }
             else
@@ -695,7 +762,7 @@ ChoTick()
             }
             g_ueGeo << "{\"type\":\"Feature\",\"properties\":{\"ueId\":" << i
                     << ",\"time\":" << std::setprecision(1) << t
-                    << ",\"servingCell\":" << g_servingCellId
+                    << ",\"servingCell\":" << attCell
                     << ",\"sinr_dB\":" << std::setprecision(2) << (served ? sinr : -100.0)
                     << ",\"hoState\":\"" << (served ? "connected" : "searching")
                     << "\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":["
@@ -746,11 +813,11 @@ main(int argc, char* argv[])
     std::string radio = "nr"; // radio backend: "nr" (5G-LENA FR1, 30 kHz SCS) | "mmwave" (FR2)
     uint32_t numCandidates = 2;
     uint32_t satsPerPlane = 80;
-    // Reproducibility (OJCOMS revision): the Monte-Carlo campaign behind the
-    // paper's CHO KPI table used a 6 x 11 = 66-satellite Walker shell at
-    // 86.4 deg. Those two degrees of freedom were previously hard-coded, so the
-    // campaign could not be rebuilt from the committed code. Defaults preserve
-    // the current single-plane behavior; pass the flags to reproduce the paper.
+    // Shell geometry. An earlier campaign used a 6 x 11 = 66-satellite Walker
+    // shell at 86.4 deg, so both degrees of freedom are options. They set the
+    // orbits only: this example still builds one serving satellite plus
+    // --numCandidates neighbours and decides for UE 0, so the flags do not
+    // rebuild a 66-cell, 30-UE campaign.
     uint32_t numPlanes = 1;
     double inclinationDeg = 53.0;
     double tteMinSec = 3.0;
@@ -758,11 +825,15 @@ main(int argc, char* argv[])
     uint32_t rngRun = 1;
     std::string netSimOut;
     std::string czmlOut;
-    // Wave 2 M1 options; every default reproduces the paper output byte for byte.
+    // Wave 2 M1 options. Their defaults keep the earlier decision inputs; the
+    // candidate side, the D1 gate of the tte-aware trigger and the prediction
+    // horizon changed since (see --tteRequireD1 and the candidate selection
+    // below), so a default run no longer reproduces earlier campaign output.
     std::string measSource = "friis";
     bool measuredHoKpi = false;
     bool rachLessCompletion = false;
     std::string zeroAttemptRate = "legacy";
+    bool tteRequireD1 = false;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("simTime", "Simulation time (s)", simTime);
@@ -774,14 +845,24 @@ main(int argc, char* argv[])
                  algorithm);
     cmd.AddValue("d1Threshold", "D1 distance threshold (m)", d1Threshold);
     cmd.AddValue("qualityTh", "SINR quality threshold (dB)", qualityTh);
-    cmd.AddValue("tteMinimum", "Minimum TTE for admission (s)", tteMinimum);
-    cmd.AddValue("tteMin", "Minimum TTE for CHO config (s)", tteMinSec);
+    cmd.AddValue("tteMinimum",
+                 "Minimum TTE (s) of the oracle_admitted column in tte_computations.csv only; "
+                 "the CHO algorithm uses --tteMin",
+                 tteMinimum);
+    cmd.AddValue("tteMin", "Minimum TTE the CHO algorithm admits a candidate with (s)", tteMinSec);
+    cmd.AddValue("tteRequireD1",
+                 "gate the tte-aware trigger on the D1 condition (--d1Threshold against the "
+                 "candidate's moving sub-satellite point); off by default because an "
+                 "Earth-moving cell has no fixed reference location",
+                 tteRequireD1);
     cmd.AddValue("carrierFreqGhz", "Carrier frequency (GHz)", carrierFreqGhz);
     cmd.AddValue("satTxPower", "Satellite conducted Tx power at the array input (dBm); -1 = backend default "
                  "(nr 70, mmwave 55; legacy, not TR 38.821 Set-1 calibrated)", satTxPower);
     cmd.AddValue("altitude", "Constellation altitude (km)", altitudeKm);
     cmd.AddValue("radio", "Radio backend: nr (5G-LENA FR1, 30 kHz SCS) | mmwave (FR2)", radio);
-    cmd.AddValue("numCandidates", "Candidate satellite cells", numCandidates);
+    cmd.AddValue("numCandidates",
+                 "Candidate satellite cells: the in-plane neighbours on the approaching side",
+                 numCandidates);
     cmd.AddValue("satsPerPlane",
                  "Satellites in the whole Walker shell (T in T/P/F), despite the name; must be a "
                  "multiple of numPlanes (with the default single plane it is the in-plane count)",
@@ -793,7 +874,7 @@ main(int argc, char* argv[])
     cmd.AddValue("netSim", "NetSimulyzer 3D JSON trace output path (empty = off)", netSimOut);
     cmd.AddValue("czml", "Cesium CZML 3D trace output path (empty = off)", czmlOut);
     cmd.AddValue("measSource",
-                 "candidate input: friis (paper default: cell-mean SINR, cell-keyed RSRP, then "
+                 "candidate input: friis (default: cell-mean SINR, cell-keyed RSRP, then "
                  "Friis) | rrc (UE 0's own TS 38.331 reports; vendored A3 off so the CHO is the "
                  "only decision maker)",
                  measSource);
@@ -827,7 +908,7 @@ main(int argc, char* argv[])
     {
         numCandidates = 1;
     }
-    if (numCandidates > satsPerPlane - 2)
+    if (satsPerPlane >= 3 && numCandidates > satsPerPlane - 2)
     {
         numCandidates = satsPerPlane - 2;
     }
@@ -838,6 +919,8 @@ main(int argc, char* argv[])
     g_tteMinimum = tteMinimum;
     g_simTime = simTime;
     g_d1Threshold = d1Threshold;
+    g_d1Gated = (algorithm == "location" || algorithm == "location-baseline" || algorithm == "d1" ||
+                 (TriggerFor(algorithm) == NtnChoAlgorithm::TRIGGER_TTE_AWARE && tteRequireD1));
 
     std::string mkdirCmd = "mkdir -p " + outputDir;
     if (system(mkdirCmd.c_str()) != 0)
@@ -884,7 +967,32 @@ main(int argc, char* argv[])
     servSatNode.Create(1);
     servSatNode.Get(0)->AggregateObject(g_servSat);
 
-    // Candidate cells = in-plane neighbours (genuinely approaching/receding).
+    // ---- UE site: the serving sat's t=0 sub-point ----
+    double subLat, subLon, subAlt;
+    g_servSat->GetGeodetic(subLat, subLon, subAlt);
+
+    // Candidate cells = in-plane neighbours on the APPROACHING side.
+    //
+    // The candidates used to be elements[1], elements[2], ..., which the
+    // Walker build places AHEAD of the serving satellite (larger mean
+    // anomaly): they have already passed the UE site and recede from it. No
+    // time-to-exit rule can prefer a satellite that leaves before the serving
+    // one, so the tte-aware trigger correctly never handed over. Take the side
+    // that closes on the site, as ntn-cho-real-stack does.
+    const uint32_t satsInPlane = satsPerPlane / numPlanes;
+    NS_ABORT_MSG_IF(satsInPlane < 2, "need at least two satellites in the serving plane");
+    numCandidates = std::min(numCandidates, satsInPlane - 1);
+    bool neighbourBehindApproaches = false;
+    {
+        Ptr<Sgp4MobilityModel> probe = CreateObject<Sgp4MobilityModel>();
+        probe->SetElements(elements[1 % satsInPlane]);
+        const Vector site = ntngeo::GeodeticToEcef(subLat, subLon, 0.0);
+        const Vector p = probe->GetPosition();
+        const Vector v = probe->GetVelocity();
+        const double closing =
+            v.x * (site.x - p.x) + v.y * (site.y - p.y) + v.z * (site.z - p.z);
+        neighbourBehindApproaches = (closing <= 0.0);
+    }
     //
     // CHO-3 FIX (2026-08-24): the candidates are REAL gNBs now. They used to be
     // bare mobility models with no Node, no NetDevice and no PHY, so a handover
@@ -893,9 +1001,10 @@ main(int argc, char* argv[])
     NodeContainer candSatNodes;
     for (uint32_t k = 0; k < numCandidates; ++k)
     {
-        const uint32_t idx = 1 + k; // neighbours after the serving sat
+        // k-th in-plane neighbour on the approaching side of the serving sat.
+        const uint32_t idx = neighbourBehindApproaches ? (satsInPlane - 1 - k) : (1 + k);
         Ptr<Sgp4MobilityModel> c = CreateObject<Sgp4MobilityModel>();
-        c->SetElements(elements[idx % satsPerPlane]);
+        c->SetElements(elements[idx]);
         g_candSats.push_back(c);
         g_candSatIds.push_back(idx);
 
@@ -905,8 +1014,6 @@ main(int argc, char* argv[])
     }
 
     // ---- TR 38.811 UEs under the serving sat's t=0 sub-point ----
-    double subLat, subLon, subAlt;
-    g_servSat->GetGeodetic(subLat, subLon, subAlt);
     NodeContainer ueNodes;
     ueNodes.Create(numUes);
     NtnTr38811MobilityHelper ueMobility(static_cast<uint64_t>(rngRun));
@@ -962,7 +1069,18 @@ main(int argc, char* argv[])
     // which cannot tell which handover finished when more than one is in flight.
     Config::Connect("/NodeList/*/DeviceList/*/NrGnbRrc/HandoverEndOk",
                     MakeCallback(+[](std::string /*ctx*/, uint64_t /*imsi*/, uint16_t cellId,
-                                     uint16_t /*rnti*/) {
+                                     uint16_t rnti) {
+                        // CHO-26: only UE 0's completions close UE 0's CHO. The
+                        // trace fires for every UE, and in the default
+                        // --measSource=friis mode the vendored A3 stays on, so
+                        // another terminal's A3 handover used to stop this UE's
+                        // T304 and move the algorithm's serving cell. At
+                        // HandoverEndOk UE 0 already holds its target-cell RNTI.
+                        if (!g_rs || cellId != g_rs->GetUeServingCellId(0) ||
+                            rnti != g_rs->GetUeRnti(0))
+                        {
+                            return;
+                        }
                         if (g_hoPending && cellId == g_hoPendingTarget)
                         {
                             g_hoPendingCompleted = true;
@@ -1025,8 +1143,9 @@ main(int argc, char* argv[])
     cfg.d1Threshold_m = d1Threshold;
     cfg.qualityThreshold_dB = qualityTh;
     cfg.tteMinimum = Seconds(tteMinSec);
+    cfg.tteRequireD1 = tteRequireD1;
     cfg.rachLess = true;
-    // P0-8: the paper campaign priced RACH-less without the Complete leg.
+    // P0-8: the earlier campaign priced RACH-less without the Complete leg.
     cfg.countRachLessCompletion = rachLessCompletion;
     // ChoTick drives EvaluateConditions on the real event queue; keep the
     // algorithm's internal monitor period large so it does not also auto-fire.
@@ -1087,6 +1206,11 @@ main(int argc, char* argv[])
         g_choHelper->SetupConstellation(auxSats, agp);
         g_orbit = g_choHelper->GetOrbitPredictor();
         g_tte = g_choHelper->GetTteEstimator();
+        // Compare exit times over the whole pass. With the 120 s default
+        // horizon the serving cell and every candidate saturate at 120 s early
+        // in the pass, and a tie at the horizon carries no information (see
+        // the MaxPredictionWindow attribute of NtnTteEstimator).
+        g_tte->SetAttribute("MaxPredictionWindow", TimeValue(Seconds(600.0)));
 
         // CHO-2 FIX (2026-08-24): the aux satellites above are STATIONARY GEO
         // stand-ins, needed only because the geo-33E antenna patterns are
@@ -1174,6 +1298,7 @@ main(int argc, char* argv[])
     // ---- Register the CHO serving + candidate cells (valid beam ids) ----
     g_cho->SetServingCell(g_servingCellId);
     g_cho->AddCandidateCell(g_servingCellId, /*satId=*/0, servBeamId);
+    g_cells.push_back({g_servingCellId, g_servSat, 0, g_servSatId, servBeamId});
     for (size_t k = 0; k < g_candSats.size(); ++k)
     {
         // CHO-3 FIX (2026-08-24): the REAL cell id of the candidate gNB, not
@@ -1188,6 +1313,8 @@ main(int argc, char* argv[])
         // CHO candidate satId = aux predictor satId (k+1) so the algorithm's
         // D1/D2/elevation predictor lookups resolve to a valid aux beam.
         g_cho->AddCandidateCell(cid, static_cast<uint32_t>(k + 1), g_candBeamIds[k]);
+        g_cells.push_back({cid, g_candSats[k], static_cast<uint32_t>(k + 1), g_candSatIds[k],
+                           g_candBeamIds[k]});
     }
 
     // Start CHO monitoring at the fixed aux reference (keeps the predictor-
@@ -1304,17 +1431,20 @@ main(int argc, char* argv[])
     {
         std::cout << "\n  WARNING: the CHO algorithm admitted no candidate on any decision tick.\n"
                   << "           No handover in this run came from the " << g_algorithm
-                  << " trigger.\n"
-                  << "           The usual cause is d1Threshold (" << (g_d1Threshold / 1000.0)
-                  << " km) being sized like a beam footprint while the D1 reference\n"
-                  << "           is the sub-satellite point, which at this altitude is "
-                  << "hundreds of km from the terminal\n"
-                  << "           for most of a pass.\n";
+                  << " trigger.\n";
+        if (g_d1Gated)
+        {
+            std::cout << "           The usual cause is d1Threshold (" << (g_d1Threshold / 1000.0)
+                      << " km) being sized like a beam footprint while the D1 reference\n"
+                      << "           is the sub-satellite point, which at this altitude is "
+                      << "hundreds of km from the terminal\n"
+                      << "           for most of a pass.\n";
+        }
         // Say what would have covered THIS pass, rather than leaving the reader
         // to derive it. Ground range from terminal to sub-satellite point at
         // elevation e on a shell of altitude h:
         //     psi = acos(Re cos e / (Re + h)) - e,  d = Re psi.
-        if (g_minServElevDeg < 1e8)
+        if (g_d1Gated && g_minServElevDeg < 1e8)
         {
             const double kRe = 6371e3;
             const double e = g_minServElevDeg * M_PI / 180.0;
@@ -1328,14 +1458,23 @@ main(int argc, char* argv[])
                       << "           --d1Threshold=" << std::setprecision(0) << needM
                       << " would have covered the whole pass.\n";
         }
-        std::cout << "           Alternatively select a trigger that does not gate on D1.\n";
+        if (g_d1Gated)
+        {
+            std::cout << "           Alternatively select a trigger that does not gate on D1.\n";
+        }
+        else
+        {
+            std::cout << "           See tte_computations.csv and handover_events.csv for the "
+                         "per-tick inputs.\n";
+        }
     }
     std::ofstream kpiSummary(outputDir + "/kpi_summary.txt");
     kpiSummary << "=== NTN-CHO KPI Summary (REAL plane) ===\n"
                << "Trigger Type: " << algorithm << "\n"
                << "D1 Threshold: " << d1Threshold << " m\n"
                << "Quality Threshold: " << qualityTh << " dB\n"
-               << "TTE Minimum: " << tteMinimum << " s\n\n"
+               << "TTE Minimum: " << tteMinSec << " s (algorithm, --tteMin); oracle column "
+               << tteMinimum << " s (--tteMinimum)\n\n"
                << "Total Handovers:     " << g_totalHos << "\n"
                << "Successful HOs:      " << g_successHos << "\n"
                << "Failed HOs:          " << g_failedHos << "\n"

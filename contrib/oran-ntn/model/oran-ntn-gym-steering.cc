@@ -146,7 +146,7 @@ OranNtnGymSteering::GetObservation()
     {
         // Use base class GetUeReportsInWindow to get latest UE report
         auto ueReports = m_xapp->GetUeReportsInWindow(m_currentUeId, Seconds(5));
-        E2KpmReport report;
+        E2KpmReport report{};
         if (!ueReports.empty())
         {
             report = ueReports.back();

@@ -21,6 +21,7 @@
 #include "ns3/rng-seed-manager.h"
 #include "ns3/simulator.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -41,6 +42,28 @@ struct DatasetMetric
     std::string value;
     std::string provenance; ///< measured | config | geometry | standard-constant | analytic
 };
+
+/// One CSV field, quoted as in RFC 4180 when it holds a comma, a quote or a line break, so a
+/// metric value such as "a,b" does not split its row. Other values are written unchanged.
+inline std::string
+CsvField(const std::string& v)
+{
+    if (v.find_first_of(",\"\r\n") == std::string::npos)
+    {
+        return v;
+    }
+    std::string out = "\"";
+    for (char c : v)
+    {
+        if (c == '"')
+        {
+            out += '"';
+        }
+        out += c;
+    }
+    out += '"';
+    return out;
+}
 
 /// Writes `<outDir>/repro-manifest.json` and `<outDir>/sim_health.csv`.
 /// `provenanceClass` is "measured" or "analytic". Returns false if a file could not be written.
@@ -76,11 +99,12 @@ WriteDatasetRecord(const std::string& outDir,
     }
     h << "metric,value,floor,pass,provenance\n";
     h << "sim_time_s," << Simulator::Now().GetSeconds() << ",-,-,config\n";
-    h << "provenance_class," << provenanceClass << ",-,-,config\n";
+    h << "provenance_class," << CsvField(provenanceClass) << ",-,-,config\n";
     h << "rng_run," << RngSeedManager::GetRun() << ",-,-,config\n";
     for (const auto& x : metrics)
     {
-        h << x.metric << "," << x.value << ",-,-," << x.provenance << "\n";
+        h << CsvField(x.metric) << "," << CsvField(x.value) << ",-,-," << CsvField(x.provenance)
+          << "\n";
     }
     return ok && h.good();
 }
@@ -143,8 +167,9 @@ ConfigureSceneFrame(Ptr<NtnSceneRecorder> rec, double& lat0, double& lon0, doubl
 
 /**
  * Globe scene for examples not built on NtnRealStackHelper: at t = 0, track every node whose
- * mobility model reports an Earth-fixed (ECEF) position, classify it by geodetic altitude
- * (satellite above 160 km, HAPS 15-60 km, aircraft 1-15 km, ground terminal below), write
+ * mobility model reports an Earth-fixed (ECEF) position, classify it (satellite above 160 km,
+ * HAPS above 15 km, aircraft above 1 km when it is also more than 1 km above the scene's ground
+ * or faster than 70 m/s, ground terminal otherwise), write
  * `<outDir>/scene.czml` when the simulator is destroyed and, when NTN_LIVE_SCENE=1, stream
  * ##NTNSCENE## frames. Nodes in a local Cartesian frame (|p| below 6,200 km) are skipped, so
  * a scenario without real geography records nothing. Call once, before Simulator::Run().
@@ -169,6 +194,17 @@ StartSceneFromNodeList(const std::string& outDirIn)
         double lat0 = 0, lon0 = 0, alt0 = 0;
         const bool enu = ConfigureSceneFrame(rec, lat0, lon0, alt0);
         uint32_t tracked = 0;
+        // Height alone cannot tell an aircraft from a terminal on high ground (a site at 2228 m
+        // labeled every Wi-Fi station "air-<id>"). The ground of the scene is the ENU origin, or
+        // in an Earth-fixed scene the lowest tracked node.
+        struct Seen
+        {
+            Ptr<Node> node;
+            double h;
+            double speed;
+        };
+        std::vector<Seen> seen;
+        double hGround = enu ? alt0 : 1e12;
         for (uint32_t i = 0; i < NodeList::GetNNodes(); ++i)
         {
             Ptr<Node> n = NodeList::GetNode(i);
@@ -208,9 +244,19 @@ StartSceneFromNodeList(const std::string& outDirIn)
                 const double nrad = a / std::sqrt(1 - e2 * std::sin(lat) * std::sin(lat));
                 h = (std::abs(std::cos(lat)) > 1e-9) ? pxy / std::cos(lat) - nrad : std::abs(p.z) - b;
             }
+            const Vector vel = mm->GetVelocity();
+            seen.push_back({n, h, std::sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z)});
+            if (!enu)
+            {
+                hGround = std::min(hGround, h);
+            }
+        }
+        for (const auto& [n, h, speed] : seen)
+        {
+            const bool airborne = h > 1e3 && (h - hGround > 1e3 || speed > 70.0);
             NtnSceneRecorder::NodeKind k = h > 160e3   ? NtnSceneRecorder::Sat
                                            : h > 15e3  ? NtnSceneRecorder::Haps
-                                           : h > 1e3   ? NtnSceneRecorder::Aircraft
+                                           : airborne  ? NtnSceneRecorder::Aircraft
                                                        : NtnSceneRecorder::Ue;
             const char* tag = k == NtnSceneRecorder::Sat        ? "sat-"
                               : k == NtnSceneRecorder::Haps     ? "haps-"

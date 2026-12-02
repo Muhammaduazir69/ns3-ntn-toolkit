@@ -203,11 +203,16 @@ NtnSatLinkErrorModel::ConfigureTr38821Set1KaGsl(bool satToGround,
     const double el = designElevDeg * M_PI / 180.0;
     const double slant = std::sqrt(rs * rs - std::pow(re * std::cos(el), 2.0)) - re * std::sin(el);
     const double excess = ExcessLossDbFor(designElevDeg);
+    // TR 38.821 Table 6.1.1.1-1 (Set-1, Ka band) satellite EIRP density:
+    // 4 dBW/MHz for LEO-600 and 10 dBW/MHz for LEO-1200. The class is chosen
+    // by the nearer reference altitude.
+    const double eirpDensityDbwMhz = (satAltKm >= 900.0) ? 10.0 : 4.0;
     const Mc* pick = &kTable[sizeof(kTable) / sizeof(kTable[0]) - 1];
     for (const Mc& mc : kTable)
     {
         const double bw = linkRateBps / mc.eff;
-        const double eirp = satToGround ? 4.0 + 10.0 * std::log10(bw / 1e6) : m_eirpDbw;
+        const double eirp =
+            satToGround ? eirpDensityDbwMhz + 10.0 * std::log10(bw / 1e6) : m_eirpDbw;
         const double fspl = 20.0 * std::log10(4.0 * M_PI * slant * m_carrierHz / kC);
         const double esNo =
             eirp - fspl - excess + m_rxGtDbK - kBoltzDbwHzK - 10.0 * std::log10(bw);
@@ -222,7 +227,7 @@ NtnSatLinkErrorModel::ConfigureTr38821Set1KaGsl(bool satToGround,
     m_bandwidthHz = linkRateBps / pick->eff;
     if (satToGround)
     {
-        m_eirpDbw = 4.0 + 10.0 * std::log10(m_bandwidthHz / 1e6);
+        m_eirpDbw = eirpDensityDbwMhz + 10.0 * std::log10(m_bandwidthHz / 1e6);
     }
     m_thresholdEsNoDb = pick->qefDb;
     m_modcod = static_cast<uint32_t>(pick->id);
@@ -245,9 +250,12 @@ NtnSatLinkErrorModel::SlantRangeM() const
 double
 NtnSatLinkErrorModel::ElevationDegFor(const Vector& lower, const Vector& upper) const
 {
-    // CON-2. Both endpoints are ECEF, so the local zenith at the lower one is
-    // its own position vector. The elevation of the upper endpoint is then
-    // 90 degrees minus the angle between that zenith and the line of sight.
+    // CON-2. Both endpoints are ECEF. The local zenith at the lower one is the
+    // WGS-84 ellipsoid normal (geodetic latitude and longitude), the same
+    // definition ContactGraphScheduler and Sgp4MobilityModel use; the
+    // geocentric radius vector used before differs from it by up to about
+    // 0.19 deg at mid latitudes. The elevation is 90 degrees minus the angle
+    // between that zenith and the line of sight.
     const double lr = lower.GetLength();
     const Vector los(upper.x - lower.x, upper.y - lower.y, upper.z - lower.z);
     const double lsLen = los.GetLength();
@@ -264,8 +272,16 @@ NtnSatLinkErrorModel::ElevationDegFor(const Vector& lower, const Vector& upper) 
         const double s = std::max(-1.0, std::min(1.0, los.z / lsLen));
         return std::asin(s) * 180.0 / M_PI;
     }
-    const double cosZenith =
-        (lower.x * los.x + lower.y * los.y + lower.z * los.z) / (lr * lsLen);
+    // Ellipsoid normal through the point: the gradient (x / a^2, y / a^2,
+    // z / b^2), exact on the surface and within about e^2 h / (2 R) of the
+    // geodetic normal (6e-4 deg for a 20 km platform). GeographicPositions asserts at the
+    // poles, so it is not used here.
+    constexpr double kA = 6378137.0;
+    constexpr double kB = 6356752.314245;
+    Vector up(lower.x / (kA * kA), lower.y / (kA * kA), lower.z / (kB * kB));
+    const double upLen = up.GetLength();
+    up = Vector(up.x / upLen, up.y / upLen, up.z / upLen);
+    const double cosZenith = (up.x * los.x + up.y * los.y + up.z * los.z) / lsLen;
     const double clamped = std::max(-1.0, std::min(1.0, cosZenith));
     return 90.0 - std::acos(clamped) * 180.0 / M_PI;
 }
@@ -323,12 +339,19 @@ NtnSatLinkErrorModel::ExcessLossDbFor(double elevationDeg) const
             m_lastGaseousDb = it->second.gas;
             m_lastRainDb = it->second.rain;
             m_lastScintDb = it->second.scint;
-            return m_lastGaseousDb + m_lastRainDb + m_lastScintDb;
+            return CombineExcess(m_lastGaseousDb, m_lastRainDb, m_lastScintDb);
         }
     }
     if (m_excessElevStepDeg <= 0.0 && m_excessCache.size() > 4096)
     {
         m_excessCache.clear(); // exact-input cache: bound the memory on long runs
+    }
+    if (m_excessElevStepDeg > 0.0 && sharedBinned.size() > 65536)
+    {
+        // The binned table is keyed on the lower-end altitude too, which
+        // changes on almost every call for a moving lower end (aircraft,
+        // ship with GroundAltFromGeometry); bound it like the exact cache.
+        sharedBinned.clear();
     }
     ++m_excessEvaluations;
 
@@ -345,24 +368,30 @@ NtnSatLinkErrorModel::ExcessLossDbFor(double elevationDeg) const
     {
         if (!m_rain)
         {
-            Ptr<itu::Itu618LossModel> r = CreateObject<itu::Itu618LossModel>();
-            r->SetStationLatitudeDeg(m_stationLatDeg);
-            m_rain = r;
+            m_rain = CreateObject<itu::Itu618LossModel>();
         }
+        // Applied on every evaluation: the latitude is part of the cache key,
+        // and setting it only when the object was built ignored later
+        // StationLatitudeDeg changes.
+        DynamicCast<itu::Itu618LossModel>(m_rain)->SetStationLatitudeDeg(m_stationLatDeg);
         m_lastRainDb = DynamicCast<itu::Itu618LossModel>(m_rain)->SlantPathRainAttenuationDb(
             m_carrierHz, elev, m_rainRateMmH, altKm, itu::Polarization::circular);
     }
-    if (m_enableScintillation)
+    // Tropospheric scintillation is generated in the first few km of the
+    // troposphere (P.618-13 Section 2.4.1 takes a turbulent layer at 1000 m).
+    // A lower end above kScintTopKm (HAPS, aircraft at cruise, a cross-shell
+    // ISL) does not see it; it used to be charged the full ground fade.
+    constexpr double kScintTopKm = 10.0;
+    if (m_enableScintillation && altKm < kScintTopKm)
     {
         if (!m_scint)
         {
-            Ptr<ThzNtnScintillation> sc = CreateObject<ThzNtnScintillation>();
-            // The aperture-averaging factor of P.618-13 section 2.4.1 needs the
-            // receive aperture; without it a large dish is charged the fade of
-            // a point receiver.
-            sc->SetAntennaDiameter(m_antennaDiameterM);
-            m_scint = sc;
+            m_scint = CreateObject<ThzNtnScintillation>();
         }
+        // The aperture-averaging factor of P.618-13 section 2.4.1 needs the
+        // receive aperture; without it a large dish is charged the fade of a
+        // point receiver. Set on every evaluation (it is part of the cache key).
+        DynamicCast<ThzNtnScintillation>(m_scint)->SetAntennaDiameter(m_antennaDiameterM);
         // Quoted at the same 0.01 percent exceedance the rain term uses, so the
         // two fades describe the same availability rather than being summed
         // across different ones.
@@ -370,7 +399,17 @@ NtnSatLinkErrorModel::ExcessLossDbFor(double elevationDeg) const
                             ->ComputeScintillationFadeDepth_dB(m_carrierHz, elev, 0.01);
     }
     cache[key] = ExcessTerms{m_lastGaseousDb, m_lastRainDb, m_lastScintDb};
-    return m_lastGaseousDb + m_lastRainDb + m_lastScintDb;
+    return CombineExcess(m_lastGaseousDb, m_lastRainDb, m_lastScintDb);
+}
+
+double
+NtnSatLinkErrorModel::CombineExcess(double gasDb, double rainDb, double scintDb)
+{
+    // ITU-R P.618-13 Section 2.5 eq. (64): A_T = A_G + sqrt((A_R + A_C)^2 +
+    // A_S^2) for the same exceedance p (no cloud term here). Rain and
+    // scintillation are correlated in time and are not added linearly; the
+    // linear sum used before overstated the combined fade in rain.
+    return gasDb + std::sqrt(rainDb * rainDb + scintDb * scintDb);
 }
 
 double
@@ -439,7 +478,11 @@ NtnSatLinkErrorModel::BlerFor(double esNoDb) const
     // CON-2: the real DVB-S2 curve when the scenario asks for it. The vendored
     // SNS3 module ships the forward-link look-up tables measured per MODCOD, so
     // this is a published curve rather than a sigmoid with two tunable numbers.
-    if (m_useDvbS2LinkResults)
+    // The SNS3 DVB-S2 tables cover QPSK 1/2 and up; QPSK 1/3, the lowest
+    // entry of the design table, has none, and SatLinkResultsDvbS2::GetBler
+    // threw std::out_of_range for it (a design at low elevation or in rain
+    // aborted the run). That MODCOD uses the waterfall below.
+    if (m_useDvbS2LinkResults && m_modcod != SatEnums::SAT_MODCOD_QPSK_1_TO_3)
     {
         if (!m_linkResults)
         {

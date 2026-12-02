@@ -48,6 +48,14 @@ class NtnUeSib19Consumer : public Object
                Time gnssPeriod = Seconds(1));
     /// Te_NTN used for the violation count (default 716.15 ns, FR1 30/30 kHz).
     void SetTimingErrorLimit(Time te) { m_te = te; }
+    /// Where the uplink time synchronization reference point of the decoded
+    /// SIB19 sits. With the reference at the satellite the UE pre-compensates
+    /// the service link only (TS 38.213 4.2; the network handles the feeder
+    /// leg, kmac), so the truth the estimate is compared with is the service
+    /// round trip. Otherwise (default) it is the service plus feeder round
+    /// trip of the truth object. Without this a satellite reference on a
+    /// transparent payload reported the whole feeder round trip as UE error.
+    void SetReferenceAtSatellite(bool atSatellite) { m_refAtSatellite = atSatellite; }
 
     /// A received SIB19 wire image. Returns true if it parsed.
     bool ReceiveWire(const uint8_t* data, std::size_t len);
@@ -60,7 +68,7 @@ class NtnUeSib19Consumer : public Object
     {
         bool valid{false};     //!< false until a SIB19 was decoded
         double estUs{0.0};     //!< UE TA estimate
-        double truthUs{0.0};   //!< true UE-gNB round trip
+        double truthUs{0.0};   //!< true round trip to the UL sync reference point
         double errNs{0.0};     //!< estimate - truth
         double ageMs{0.0};     //!< SIB19 information age
         bool synced{false};    //!< within ul-SyncValidityDuration
@@ -85,7 +93,8 @@ class NtnUeSib19Consumer : public Object
     Ptr<NtnUlTimingPrecompensator> m_pc;
     Ptr<NtnTimingAdvance> m_truth;
     Sib19Content m_held;
-    Time m_te{NanoSeconds(716.15)};
+    Time m_te{NanoSeconds(716.15)}; //!< stored at the 1 ns Time resolution, i.e. 716 ns
+    bool m_refAtSatellite{false};
     uint32_t m_decoded{0};
     uint32_t m_samples{0};
     uint32_t m_viol{0};

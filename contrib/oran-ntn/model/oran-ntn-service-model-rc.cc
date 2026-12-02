@@ -25,8 +25,17 @@ OranNtnServiceModelRc::GetTypeId()
     return tid;
 }
 
-// Aligned-PER encoding for E2SM-RC R004 v07.00 (2025) Style 3 ControlMessage (Roadmap §3 T2).
-// Layout in PER terms:
+// Toolkit framing of the three Style 3 control actions (Roadmap §3 T2).
+//
+// This is NOT the E2SM-RC ASN.1 and is not bit-compatible with any E2SM-RC
+// implementation. The grammar below is the toolkit's own, written with the
+// aligned-PER primitives of asn1/asn1-per-codec. It has no RIC Control Header
+// (UE ID, RIC Style Type, Control Action ID) and no RAN Parameter ID/Value
+// list as in E2SM-RC Control Header Format 1 / Control Message Format 1; the
+// UE id of an action does not enter these bytes and travels in the E2RcAction
+// struct. What the encode/decode pair gives the simulation is a byte length
+// for the control and a round-trip check on the target cell and CHO fields.
+// Layout:
 //   ControlMessage ::= SEQUENCE {
 //     style_id    INTEGER (3),
 //     action      CHOICE { ho [0] HandoverControl,
@@ -41,7 +50,9 @@ OranNtnServiceModelRc::GetTypeId()
 //   ConditionalHandoverControl ::= SEQUENCE {
 //     reconfig_id INTEGER,
 //     candidates SEQUENCE OF SEQUENCE { target NrCellGlobalId,
-//                                       trigger OCTET STRING }
+//                                       trigger OCTET STRING },
+//     to_remove  SEQUENCE OF INTEGER,
+//     remove_all INTEGER (0..1)
 //   }
 //   DapsHandoverControl ::= SEQUENCE {
 //     target NrCellGlobalId,
@@ -111,6 +122,16 @@ OranNtnServiceModelRc::EncodeControl(
             WriteNrCgi(w, cc.target_primary_cell_id);
             w.WriteOctetString(cc.trigger_condition);
         }
+        // The cancellation semantics (TS 38.331 condReconfigToRemoveList and
+        // release-all). They were not written, so a HANDOVER_CANCEL decoded as
+        // "reconfiguration id 0, no candidates" at the E2 node.
+        w.WriteLengthDeterminant(
+            static_cast<uint32_t>(c.conditional_reconfiguration_to_remove_list.size()));
+        for (uint32_t id : c.conditional_reconfiguration_to_remove_list)
+        {
+            w.WriteInteger(static_cast<int64_t>(id));
+        }
+        w.WriteInteger(c.remove_all_conditional_reconfigurations ? 1 : 0);
     }
     else
     {
@@ -171,6 +192,14 @@ OranNtnServiceModelRc::DecodeControl(const std::vector<uint8_t>& msg,
                 cc.trigger_condition = r.ReadOctetString();
                 c.candidate_cell_list.push_back(cc);
             }
+            const uint32_t numRm = r.ReadLengthDeterminant();
+            c.conditional_reconfiguration_to_remove_list.reserve(numRm);
+            for (uint32_t k = 0; k < numRm; ++k)
+            {
+                c.conditional_reconfiguration_to_remove_list.push_back(
+                    static_cast<uint32_t>(r.ReadInteger()));
+            }
+            c.remove_all_conditional_reconfigurations = r.ReadInteger() != 0;
             out->action = c;
         }
         else if (ch == 2)

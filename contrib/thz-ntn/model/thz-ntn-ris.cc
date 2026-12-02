@@ -62,7 +62,7 @@ ThzNtnRis::GetTypeId()
                           MakeStringAccessor(&ThzNtnRis::m_phaseModelStr),
                           MakeStringChecker())
             .AddAttribute("ReflectionEfficiency",
-                          "Reflection efficiency of each element (0-1)",
+                          "Reflection efficiency of each element, a power ratio (0-1)",
                           DoubleValue(0.8),
                           MakeDoubleAccessor(&ThzNtnRis::m_reflectionEfficiency),
                           MakeDoubleChecker<double>(0.0, 1.0));
@@ -387,8 +387,15 @@ ThzNtnRis::ComputeRisGain_dB(double thetaIn_deg,
                 effectivePhase = QuantizePhase(phaseShift);
             }
 
-            // Total phase: incoming + element shift - outgoing
-            double totalPhase = phaseIn + effectivePhase - phaseOut;
+            // Total phase: incoming + element shift + outgoing. Both angle
+            // pairs point AWAY from the panel (toward the source and toward
+            // the receiver, ComputeAnglesFromPositions), so the plane wave
+            // from the source arrives with phase +k u_in.r and the far-field
+            // sum toward u_out adds +k u_out.r. The old "- phaseOut" made a
+            // panel with zero phases a retro-reflector instead of a mirror
+            // (specular: u_out,t = -u_in,t) and mirrored the off-target
+            // pattern whenever both ends moved.
+            double totalPhase = phaseIn + effectivePhase + phaseOut;
 
             realSum += std::cos(totalPhase);
             imagSum += std::sin(totalPhase);
@@ -398,8 +405,10 @@ ThzNtnRis::ComputeRisGain_dB(double thetaIn_deg,
     // Array factor magnitude squared
     double afMagSq = realSum * realSum + imagSum * imagSum;
 
-    // Include reflection efficiency
-    double efficiencyLinear = m_reflectionEfficiency * m_reflectionEfficiency;
+    // Include reflection efficiency. It is a POWER ratio everywhere else in
+    // this class (10 log10 eta in the cascaded path loss and the SNR gain);
+    // squaring it here counted it twice (-1.9 dB instead of -0.97 dB at 0.8).
+    double efficiencyLinear = m_reflectionEfficiency;
 
     // Gain in dB: AF gain + element gain
     double afGain_dB = 10.0 * std::log10(afMagSq * efficiencyLinear / static_cast<double>(N));
@@ -476,7 +485,8 @@ ThzNtnRis::ComputeOptimalPhases(double thetaIn_deg,
             double posX = ix * d;
             double posY = iy * d;
 
-            double optPhase = k * ((uxOut - uxIn) * posX + (uyOut - uyIn) * posY);
+            // Co-phase every element toward u_out: cancel k (u_in + u_out).r.
+            double optPhase = -k * ((uxOut + uxIn) * posX + (uyOut + uyIn) * posY);
 
             // Wrap to [-pi, pi]
             optPhase = std::fmod(optPhase, 2.0 * PI_VAL);

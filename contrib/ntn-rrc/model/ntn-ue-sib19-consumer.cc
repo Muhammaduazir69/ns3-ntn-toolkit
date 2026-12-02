@@ -77,8 +77,14 @@ NtnUeSib19Consumer::Sample()
         return r;
     }
     r.valid = true;
-    const double est = m_pc->ComputeTa().GetSeconds(); // TS 38.213 4.2 UE-side TA
-    const double truth = m_truth->ComputeTotalTa().GetSeconds();
+    // UE-side estimate: geometric service round trip from GNSS and the
+    // broadcast ephemeris plus the common-delay polynomial (the terms of
+    // TS 38.213 4.2 in seconds; no N_TA, N_TA,offset or Tc quantization).
+    const double est = m_pc->ComputeTa().GetSeconds();
+    // Truth to the configured reference point.
+    const double truth = m_refAtSatellite
+                             ? 2.0 * m_truth->GetSlantRangeMetres() / NtnTimingAdvance::kSpeedOfLight
+                             : m_truth->ComputeTotalTa().GetSeconds();
     r.estUs = est * 1e6;
     r.truthUs = truth * 1e6;
     r.errNs = (est - truth) * 1e9;

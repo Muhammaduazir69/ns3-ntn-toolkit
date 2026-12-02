@@ -76,7 +76,10 @@ main(int argc, char* argv[])
     cmd.AddValue("airDelay",
                  "Put the service-link slant on the AIR INTERFACE via a real "
                  "ConstantSpeedPropagationDelayModel, instead of folding it into "
-                 "the backhaul. See SCOPE_AND_LIMITATIONS.md A6.",
+                 "the backhaul. The UE applies the TS 38.213 4.2 timing advance "
+                 "(N_TA = 2 x slant / c, ntn-patch 27); on a TDD carrier its advanced "
+                 "uplink costs it the downlink control arriving meanwhile. See "
+                 "SCOPE_AND_LIMITATIONS.md A6.",
                  airDelay);
     cmd.AddValue("tddPattern",
                  "gNB TDD slot pattern, e.g. \"DL|DL|DL|F|UL|DL|DL|DL|F|UL|\". "

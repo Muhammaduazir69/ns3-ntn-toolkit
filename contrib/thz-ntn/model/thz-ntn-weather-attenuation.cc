@@ -143,6 +143,7 @@ ThzNtnWeatherAttenuation::ThzNtnWeatherAttenuation()
 {
     NS_LOG_FUNCTION(this);
     InitRainCoefficients();
+    m_p618 = CreateObject<itu::Itu618LossModel>();
 }
 
 ThzNtnWeatherAttenuation::~ThzNtnWeatherAttenuation()
@@ -248,68 +249,20 @@ ThzNtnWeatherAttenuation::GetRainHeight() const
 }
 
 double
-ThzNtnWeatherAttenuation::ComputeRainSlantPath(double elevationDeg,
-                                                double rainHeight_km,
-                                                double rainRate_mm_h) const
+ThzNtnWeatherAttenuation::ComputeRainAttenuation_dB(double freqHz,
+                                                     double elevationDeg,
+                                                     double rainRate_mm_h) const
 {
-    NS_LOG_FUNCTION(this << elevationDeg << rainHeight_km << rainRate_mm_h);
-    // Wave 6B: the reduction factor uses the rain rate of THIS evaluation.
-    // It used to read the m_rainRate attribute, so a caller passing its own
-    // rate (ThzNtnPropagationLossModel, the rain sweeps) got gamma_R for its
-    // rate on a path shortened for the attribute's rate (0 by default).
-
-    double deltaH = rainHeight_km - m_stationHeight;
-    if (deltaH <= 0.0)
-    {
-        return 0.0; // Station is above rain height
-    }
-
-    double elevRad = elevationDeg * M_PI / 180.0;
-    double sinEl = std::sin(elevRad);
-
-    if (elevationDeg >= 5.0)
-    {
-        // Simple slant path for elevation >= 5 degrees
-        double Ls = deltaH / sinEl;
-
-        // Horizontal reduction factor (ITU-R P.530-17, simplified)
-        // r = 1 / (1 + L_s / L_0) where L_0 depends on rain rate
-        double L0 = 35.0 * std::exp(-0.015 * rainRate_mm_h); // km, effective rain cell size
-        if (L0 < 1.0)
-        {
-            L0 = 1.0;
-        }
-        double Lh = Ls * std::cos(elevRad); // horizontal projection
-        double r = 1.0 / (1.0 + Lh / L0);
-
-        return Ls * r;
-    }
-    else
-    {
-        // For low elevation angles (< 5 deg), account for Earth curvature
-        // ITU-R P.618 Eq. for low elevations
-        double Re = 8500.0; // effective Earth radius in km (4/3 model)
-        double Ls = std::sqrt(deltaH * deltaH + 2.0 * Re * deltaH +
-                              Re * Re * sinEl * sinEl) -
-                    Re * sinEl;
-
-        double Lh = Ls * std::cos(elevRad);
-        double L0 = 35.0 * std::exp(-0.015 * rainRate_mm_h);
-        if (L0 < 1.0)
-        {
-            L0 = 1.0;
-        }
-        double r = 1.0 / (1.0 + Lh / L0);
-        return Ls * r;
-    }
+    return ComputeRainAttenuation_dB(freqHz, elevationDeg, rainRate_mm_h, m_stationHeight);
 }
 
 double
 ThzNtnWeatherAttenuation::ComputeRainAttenuation_dB(double freqHz,
                                                      double elevationDeg,
-                                                     double rainRate_mm_h) const
+                                                     double rainRate_mm_h,
+                                                     double stationHeight_km) const
 {
-    NS_LOG_FUNCTION(this << freqHz << elevationDeg << rainRate_mm_h);
+    NS_LOG_FUNCTION(this << freqHz << elevationDeg << rainRate_mm_h << stationHeight_km);
 
     if (rainRate_mm_h <= 0.0 || elevationDeg <= 0.0)
     {
@@ -333,9 +286,37 @@ ThzNtnWeatherAttenuation::ComputeRainAttenuation_dB(double freqHz,
     // Specific attenuation (dB/km): gamma_R = k * R^alpha
     double gammaR = k * std::pow(rainRate_mm_h, alpha);
 
-    // Effective slant path through rain layer
-    double rainHeight = GetRainHeight();
-    double Leff = ComputeRainSlantPath(elevationDeg, rainHeight, rainRate_mm_h);
+    // Slant-path rain attenuation: ITU-R P.618-13 Section 2.2.1.1 steps 1 to
+    // 9, delegated to Itu618LossModel (the same class every other rain user
+    // of this module calls). This method used to shorten the path with
+    // L_eff = L_s / (1 + L_h / (35 exp(-0.015 R))), a terrestrial path
+    // reduction factor from early P.530 editions that is not part of P.618:
+    // at 300 GHz, 25 mm/h, 30 deg it returned 68.7 dB where the P.618 steps
+    // give 124.7 dB (gamma_R = 12.29 dB/km, L_E = 10.14 km). The path starts
+    // at stationHeight_km and is zero for a lower end above the rain height.
+    switch (m_climateRegion)
+    {
+    case TROPICAL:
+        m_p618->SetClimateRegion(itu::Itu618LossModel::ClimateRegion::tropical);
+        break;
+    case MIDLAT_WINTER:
+        m_p618->SetClimateRegion(itu::Itu618LossModel::ClimateRegion::midlat_winter);
+        break;
+    case MIDLAT_SUMMER:
+    default:
+        m_p618->SetClimateRegion(itu::Itu618LossModel::ClimateRegion::midlat_summer);
+        break;
+    }
+    if (GetRainHeight() <= stationHeight_km)
+    {
+        return 0.0; // lower end of the path is above the rain height
+    }
+    const double attenuation = m_p618->SlantPathRainAttenuationDb(freqHz,
+                                                                  elevationDeg,
+                                                                  rainRate_mm_h,
+                                                                  stationHeight_km,
+                                                                  itu::Polarization::circular);
+    const double Leff = (gammaR > 0.0) ? attenuation / gammaR : 0.0;
 
     // Wave 6B: flag the method range. P.838-3 k, alpha are fitted to 1000 GHz,
     // but the effective-path method is validated to 55 GHz only (P.618-14
@@ -353,8 +334,6 @@ ThzNtnWeatherAttenuation::ComputeRainAttenuation_dB(double freqHz,
                         << itu::RainValidityTag(validity) << ")");
         }
     }
-
-    double attenuation = gammaR * Leff;
 
     NS_LOG_DEBUG("Rain: f=" << freqGHz << " GHz, R=" << rainRate_mm_h
                             << " mm/h, k=" << k << ", alpha=" << alpha
@@ -621,26 +600,40 @@ double
 ThzNtnWeatherAttenuation::ComputeTotalWeatherLoss_dB(double freqHz,
                                                       double elevationDeg) const
 {
-    NS_LOG_FUNCTION(this << freqHz << elevationDeg);
+    return ComputeTotalWeatherLoss_dB(freqHz, elevationDeg, m_stationHeight);
+}
+
+double
+ThzNtnWeatherAttenuation::ComputeTotalWeatherLoss_dB(double freqHz,
+                                                      double elevationDeg,
+                                                      double lowerAlt_km) const
+{
+    NS_LOG_FUNCTION(this << freqHz << elevationDeg << lowerAlt_km);
 
     double totalLoss = 0.0;
+    // The lower end of the path may sit above the weather (HAPS, aircraft,
+    // satellite). Rain is integrated from that altitude to the rain height;
+    // the fog, snow and dust layers are near-surface layers and do not exist
+    // above the troposphere.
+    const double stationKm = std::max(m_stationHeight, lowerAlt_km);
+    const bool nearSurface = stationKm < kWeatherLayerTopKm;
 
     if (m_enableRain && m_rainRate > 0.0)
     {
-        totalLoss += ComputeRainAttenuation_dB(freqHz, elevationDeg, m_rainRate);
+        totalLoss += ComputeRainAttenuation_dB(freqHz, elevationDeg, m_rainRate, stationKm);
     }
 
-    if (m_enableFog && m_liquidWaterContent > 0.0)
+    if (nearSurface && m_enableFog && m_liquidWaterContent > 0.0)
     {
         totalLoss += ComputeFogAttenuation_dB(freqHz, elevationDeg, m_liquidWaterContent);
     }
 
-    if (m_enableSnow && m_snowRate > 0.0)
+    if (nearSurface && m_enableSnow && m_snowRate > 0.0)
     {
         totalLoss += ComputeSnowAttenuation_dB(freqHz, elevationDeg, m_snowRate, m_wetSnow);
     }
 
-    if (m_enableDust && m_dustVisibility < 100.0)
+    if (nearSurface && m_enableDust && m_dustVisibility < 100.0)
     {
         totalLoss += ComputeDustAttenuation_dB(freqHz, elevationDeg, m_dustVisibility);
     }

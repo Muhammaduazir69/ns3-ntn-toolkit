@@ -18,7 +18,7 @@ project adheres to Semantic Versioning.
 
 ### Added
 
-- Initial release of `ntn-sagin` — a three-layer (space / air / ground)
+- Initial release of `ntn-sagin`: a three-layer (space / air / ground)
   Space-Air-Ground Integrated Network for ns-3.43.
 - **Space:** LEO passes via analytic ground-track velocity or, through
   `ntn-constellation`, SGP4 + contact-graph ISL routing.
@@ -30,10 +30,10 @@ project adheres to Semantic Versioning.
 - **Ground / mobile terminals:** maritime AIS (`AisMobilityModel`), OpenSky
   ADS-B (`OpenSkyMobilityModel`) and high-speed-train (`HstMobilityModel`)
   mobility, each with a replayable trace feed.
-- **Channel:** `A2gChannelTr36777` — TR 36.777 v15.0.0 A2G path loss (LOS +
+- **Channel:** `A2gChannelTr36777`: TR 36.777 v15.0.0 A2G path loss (LOS +
   NLOS floor) and LOS probability for UMa-AV / RMa-AV / UMi-AV.
 - **Routing:** `MultiLayerRouter` (greedy max-elevation Ground->UAV->HAPS->LEO)
   and `SaginSliceRouter` (QFI -> S-NSSAI slice-aware layer selection).
-- **`SaginHelper`** — factory that builds a 4-layer scene in one call.
+- **`SaginHelper`**: factory that builds a 4-layer scene in one call.
 - Ten example programs under `examples/` and a unit-test suite
   (`test/ntn-sagin-test-suite.cc`, suite name `ntn-sagin`).

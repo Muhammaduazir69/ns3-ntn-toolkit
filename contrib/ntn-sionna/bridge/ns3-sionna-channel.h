@@ -59,8 +59,10 @@ class NtnSionnaChannel : public PropagationLossModel
     void ClearArrays();
 
     /// Default RIS descriptor (Roadmap §4.2.3). When set, every outgoing
-    /// query includes the RIS so the server adds an `rt.RIS` to the scene
-    /// before running the path solver. Clear to drop the surface.
+    /// query includes the RIS. Only a server whose Sionna has `rt.RIS` (0.x)
+    /// can apply it; Sionna RT 1.x/2.x servers refuse the query, which is
+    /// then counted as a fallback (or aborts under RequireLiveTransport).
+    /// Clear to drop the surface.
     void SetRis(const RisConfig& ris);
     void ClearRis();
 
@@ -95,8 +97,8 @@ class NtnSionnaChannel : public PropagationLossModel
     ///
     /// Defaults to true (LOS only), which is what the bridge has always
     /// actually done, because the transport never sent the key and the server
-    /// defaulted it. Set false to enable reflection, diffraction and
-    /// scattering. Named on the channel so a scenario claiming a ray-traced
+    /// defaulted it. Set false to enable specular reflection, refraction and
+    /// diffraction up to depth 3 (no diffuse scattering). Named on the channel so a scenario claiming a ray-traced
     /// result has to say so explicitly.
     void SetLosOnly(bool losOnly) { m_losOnly = losOnly; }
     bool GetLosOnly() const { return m_losOnly; }

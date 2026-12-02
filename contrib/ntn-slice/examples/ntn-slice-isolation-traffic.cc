@@ -70,7 +70,7 @@ main(int argc, char* argv[])
     std::printf("# ntn-slice-isolation-traffic (3 slices CONTEND on ONE real %s cell)\n"
                 "#   eMBB saturates the shared cell; URLLC/mMTC isolation is MEASURED\n",
                 radio.c_str());
-    if (satEirpDbm < 0.0 && radio != "mmwave")
+    if (satEirpDbm == -1.0 && radio != "mmwave")
     {
         std::printf("#   sim=%.0fs UEs=%u payload=TR 38.821 Set-1 (34 dBW/MHz, handheld)\n",
                     simSeconds, numUes);
@@ -78,7 +78,7 @@ main(int argc, char* argv[])
     else
     {
         std::printf("#   sim=%.0fs UEs=%u conducted Tx=%.1fdBm\n", simSeconds, numUes,
-                    satEirpDbm < 0.0 ? 55.0 : satEirpDbm);
+                    satEirpDbm == -1.0 ? 55.0 : satEirpDbm);
     }
 
     // ---- Real NTN mobility: SGP4 Walker sat + TR 38.811 UEs at sub-point ----

@@ -151,6 +151,8 @@ void
 OranNtnE2Transport::DoDispose()
 {
     Simulator::Cancel(m_refreshEvent);
+    // A start still pending would re-arm Refresh() on a disposed object.
+    Simulator::Cancel(m_startEvent);
     for (auto& [id, l] : m_links)
     {
         for (auto* sp : {&l.agentSock, &l.ricSock, &l.ricListen})
@@ -330,7 +332,8 @@ OranNtnE2Transport::Attach(Ptr<OranNtnE2Node> node, Ptr<MobilityModel> sat, Ptr<
 void
 OranNtnE2Transport::Start(Time at)
 {
-    Simulator::Schedule(at, [this]() {
+    Simulator::Cancel(m_startEvent);
+    m_startEvent = Simulator::Schedule(at, [this]() {
         for (auto& [id, l] : m_links)
         {
             // E2 Setup Request: RAN function list (E2SM-KPM, E2SM-RC) as
@@ -476,6 +479,12 @@ OranNtnE2Transport::SendIndication(Ptr<OranNtnE2Node> node, const E2Indication& 
     std::vector<uint8_t> body;
     PutU32(body, ind.subscriptionId);
     PutU32(body, ind.ranFunctionId);
+    // The instant the indication was produced and whether it sat in the
+    // on-board buffer. A flushed backlog is SENT now but was MEASURED before
+    // the outage; without these the RIC side rebuilt both from the send time
+    // and the buffering time vanished from the loop statistics.
+    PutU64(body, static_cast<uint64_t>(ind.originalTimestamp.GetNanoSeconds()));
+    PutU32(body, ind.isBuffered ? 1u : 0u);
     const std::vector<uint8_t> kpm = EncodeKpm(ind.kpmReport);
     body.insert(body.end(), kpm.begin(), kpm.end());
     m_linkDelaySum += LinkDelay(l).GetSeconds() * 1e3;
@@ -772,22 +781,26 @@ OranNtnE2Transport::HandleAtRic(Link& l,
     {
         ++m_c.controlAcks;
     }
-    else if (proc == kRicIndication && body.size() >= 8)
+    else if (proc == kRicIndication && body.size() >= 20)
     {
         E2Indication ind;
         ind.subscriptionId = GetU32(&body[0]);
         ind.ranFunctionId = GetU32(&body[4]);
-        std::vector<uint8_t> kpm(body.begin() + 8, body.end());
+        const Time produced = NanoSeconds(static_cast<int64_t>(GetU64(&body[8])));
+        const bool wasBuffered = GetU32(&body[16]) != 0;
+        std::vector<uint8_t> kpm(body.begin() + 20, body.end());
         if (!DecodeKpm(kpm, ind.kpmReport))
         {
             ++m_c.decodeFailures;
             return;
         }
         ind.kpmReport.gnbId = l.e2->GetNodeId();
-        ind.timestamp = created.GetSeconds();
-        ind.originalTimestamp = created;
-        ind.isBuffered = false;
-        ind.deliveryDelay = Simulator::Now() - created;
+        // `created` is when the frame was sent and feeds the link one-way-delay
+        // statistics below; the indication keeps its own production time.
+        ind.timestamp = produced.GetSeconds();
+        ind.originalTimestamp = produced;
+        ind.isBuffered = wasBuffered;
+        ind.deliveryDelay = Simulator::Now() - produced;
         ++m_c.indicationsReceived;
         m_owdSum += owdMs;
         m_owdSq += owdMs * owdMs;
@@ -921,7 +934,13 @@ const KpmField kFields[] = {
     {"NTN.TteS", &E2KpmReport::tte_s, 1.0},
     {"NTN.BeamGainDb", &E2KpmReport::beamGain_dB, 1.0},
     {"VND.UePrbShareDl", &E2KpmReport::uePrbShareDl, 1.0},
+    // Collection time of the report (s). xApps window their KPM database on
+    // it, so a report that arrived with timestamp 0 was outside every window.
+    {"VND.MeasTimeS", &E2KpmReport::timestamp, 1.0},
 };
+// NOT carried: modCod, mcs, harqRetx, the dual-connectivity, energy and THz
+// fields of E2KpmReport. No measured producer fills them; they arrive as their
+// zero defaults, the same value an unfilled report has on the event path.
 } // namespace
 
 std::vector<uint8_t>

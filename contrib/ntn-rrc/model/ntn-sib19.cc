@@ -203,8 +203,12 @@ Sib19Codec::Parse(const uint8_t* in, std::size_t len, Sib19Content& sib)
                         std::isfinite(sib.referencePosEcefM.y) &&
                         std::isfinite(sib.referencePosEcefM.z);
     const bool enumsOk = static_cast<uint8_t>(sib.payloadMode) <= 2 &&
-                         static_cast<uint8_t>(sib.taFrame) <= 1;
-    const bool rangesOk = sib.cellSpecificKoffset >= 1 && sib.cellSpecificKoffset <= 1023 &&
+                         static_cast<uint8_t>(sib.taFrame) <= 2;
+    // cellSpecificKoffset-r17 is optional; absent means K_offset = 0
+    // (TS 38.213 4.2), which this wire format carries as 0. A broadcaster with
+    // no NtnTimingAdvance attached sends 0, and Parse used to reject its own
+    // output for it.
+    const bool rangesOk = sib.cellSpecificKoffset <= 1023 &&
                           sib.kMac <= 512 && sib.taCommon >= Time() &&
                           sib.taCommon <= Seconds(1) && sib.ulSyncValidity > Time() &&
                           sib.ulSyncValidity <= Seconds(900);
@@ -292,8 +296,16 @@ NtnSib19Broadcaster::RefreshNow()
     m_latest.ephemeris.epoch = Simulator::Now();
     if (m_ta)
     {
+        // ta-Common, its drift and its drift variation describe ONE delay,
+        // the common one (TS 38.213 4.2: T_C + T_D tau + T_V tau^2). The drift
+        // and the variation used to be derivatives of the attached UE's own
+        // service path, and the variation even omitted the feeder leg, so the
+        // three coefficients described three different delays. In the
+        // Gateway and Satellite modes the fit further below overwrites all
+        // three; in the legacy mode these are the broadcast values.
+        const NtnTimingAdvance::DelayDerivatives commonD = m_ta->ComputeCommonDelayDerivatives();
         m_latest.taCommon = m_ta->ComputeCommonTa();
-        m_latest.taCommonDriftRate = m_ta->ComputeTaDriftRate();
+        m_latest.taCommonDriftRate = commonD.d1;
 
         // GAP R3 FIX: populate cellSpecificKoffset (and kMac) from the common
         // TA instead of leaving them 0 on the wire. TS 38.213 §4.2: K_offset is
@@ -374,7 +386,7 @@ NtnSib19Broadcaster::RefreshNow()
         // T_C + T_D tau + T_V tau^2, so ta-CommonDriftVariant is HALF the second
         // derivative. Broadcasting the full curvature doubled the quadratic term
         // at any UE that follows the specification.
-        m_latest.taCommonDriftVariation = 0.5 * m_ta->ComputeTaDriftVariation();
+        m_latest.taCommonDriftVariation = 0.5 * commonD.d2;
 
         // ul-SyncValidityDuration-r17 is how long the UE may keep using this
         // block. TS 38.331 gives it an enumerated set; 900 s is its MAXIMUM,
@@ -443,6 +455,27 @@ NtnSib19Broadcaster::RefreshNow()
         {
             m_kOffsetSink(koff);
         }
+    }
+
+    if (m_ta && m_ulRef == UlSyncReference::BeamCenterLegacy)
+    {
+        // The legacy mode skipped the quantization below, so it broadcast raw
+        // doubles, including a negative ta-CommonDriftVariant, which TS 38.331
+        // defines as unsigned. Put it through the same field steps and ranges.
+        Coefficients c;
+        c.tc = m_latest.taCommon.GetSeconds();
+        c.td = m_latest.taCommonDriftRate;
+        c.tv = m_latest.taCommonDriftVariation;
+        c = Quantize(c);
+        m_latest.taCommon = Seconds(c.tc);
+        m_latest.taCommonDriftRate = c.td;
+        m_latest.taCommonDriftVariation = c.tv;
+    }
+    else if (m_ta)
+    {
+        // ta-Common describes the satellite to UL sync reference point leg
+        // only; the UE adds its own service round trip (TS 38.213 4.2).
+        m_latest.taFrame = TaReferenceFrame::UlSyncReferencePoint;
     }
 
     // Oct 2026: specification-conformant common delay (reference point at the gateway or

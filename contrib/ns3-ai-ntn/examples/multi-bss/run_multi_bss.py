@@ -13,6 +13,14 @@ from ns3ai_utils import Experiment
 import sys
 import traceback
 
+# Fixed seeds for the replay sampling, the exploration draws and the network
+# initialization, so that two runs of this script give the same result. The
+# ns-3 side is fixed by the 'rng' setting below.
+SEED = 1
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 is_ipython = 'inline' in matplotlib.get_backend()

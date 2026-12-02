@@ -808,28 +808,22 @@ NtnOrbitPredictor::PredictBeamTrack(uint32_t satId,
     Ptr<SatAntennaGainPattern> agp =
         m_geometricBeam ? nullptr : m_agpContainer->GetAntennaGainPattern(beamId);
 
+    // Each entry is the beam center at Now + t. The loop used to ignore t and
+    // return the present beam center for every offset, so the "track" was one
+    // point repeated. GetBeamSnapshotAtTime propagates the satellite to the
+    // offset (two-body) and carries the body-fixed pattern offset with it; the
+    // UE position it also takes only affects the gain fields, not the center.
+    (void)satMob;
+    (void)agp;
+    GeoCoordinate anySat;
+    if (!ResolveSatPosition(satId, anySat))
+    {
+        return track;
+    }
+    const GeoCoordinate ref(anySat.GetLatitude(), anySat.GetLongitude(), 0.0);
     for (Time t = startOffset; t <= endOffset; t += step)
     {
-        GeoCoordinate beamCenter;
-        if (agp)
-        {
-            beamCenter = GeoCoordinate(agp->GetCenterLatitude(satMob),
-                                       agp->GetCenterLongitude(satMob),
-                                       0.0);
-        }
-        else
-        {
-            // CHO-2 follow-up: honour the kinematics source, and do not
-            // dereference a mobility model that a kinematics-only scenario
-            // never registered.
-            GeoCoordinate satPos;
-            if (!ResolveSatPosition(satId, satPos))
-            {
-                continue;
-            }
-            beamCenter = GeoCoordinate(satPos.GetLatitude(), satPos.GetLongitude(), 0.0);
-        }
-        track.push_back(std::make_pair(t, beamCenter));
+        track.push_back(std::make_pair(t, GetBeamSnapshotAtTime(satId, beamId, ref, t).beamCenter));
     }
 
     return track;

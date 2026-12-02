@@ -23,7 +23,7 @@
   <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
   <img src="https://img.shields.io/badge/service-FastAPI%20%2B%20SGP4-purple.svg" alt="FastAPI and SGP4"/>
   <img src="https://img.shields.io/badge/loop-predict%20then%20actuate-orange.svg" alt="predict then actuate"/>
-  <img src="https://img.shields.io/badge/tests-28%20pytest%20%2B%202%20C%2B%2B-success.svg" alt="28 pytest and 2 C++ tests"/>
+  <img src="https://img.shields.io/badge/tests-31%20pytest%20%2B%2013%20C%2B%2B-success.svg" alt="31 pytest and 13 C++ tests"/>
   <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-00629B.svg" alt="DOI"/></a>
 </p>
 
@@ -110,7 +110,9 @@ check the bounds that matter on every test run.
 | `a3_guard` | the one A3 guard both paths use: dB margin, hysteresis, time-to-trigger, minimum service time | `ntn_digital_twin/a3_guard.py` |
 | FastAPI server | `GET /health`, `GET /constellation/state`, `POST /predict/handover` on port 8090; closed-form ECEF to ENU elevation on the hot path | `ntn_digital_twin/api/server.py` |
 | Pydantic v2 schemas | typed requests and responses | `ntn_digital_twin/api/schemas.py` |
-| `ntntwin::CompareHandovers`, `TwinAgreement` | C++ metric that compares twin and ns-3 handover sequences (TWIN-02) | `model/ntn-twin-agreement.h` |
+| `ntntwin::CompareHandovers`, `TwinAgreement`, `LoadTwinPredictions`, `LoadTwinRunMeta`, `LoadTleDump` | C++ metric that compares twin and ns-3 handover sequences (TWIN-02), and loaders for the prediction file and the TLE dump | `model/ntn-twin-agreement.h` |
+| `ntntwin::TwinReplay`, `TwinReplayPolicy` | replays the twin's TLEs in ns-3 (`Sgp4MobilityModel`, Vallado SGP4) and produces the ns-3 handover sequence under `TwinReplayPolicy::A3Guard` (default, the twin's guard) or `ArgmaxElevation` | `model/ntn-twin-replay.h` |
+| `ntntwin::TwinA3Evaluator`, `TwinSnrDb`, `TwinSlantRangeM` | C++ port of the A3 guard and its link budget, kept line for line with `a3_guard.py` | `model/ntn-twin-replay.h` |
 | systemd units | `ntn-twin.service` (loop), `ntn-twin-api.service` (API) | `systemd/` |
 | Viewer patch | adds a Live toggle to a CesiumJS page that polls `/constellation/state` every 5 s | `viewer-patches/index.html.patch` |
 
@@ -134,7 +136,7 @@ git clone -b ntn-digital-twin-v4 https://github.com/Muhammaduazir69/ntn-digital-
 cd contrib/ntn-digital-twin && pip install -e .[test]
 ```
 
-The C++ half (`ntn-twin-agreement`) builds with the toolkit: `./ns3 build ntn-digital-twin`.
+The C++ half (`ntn-twin-agreement`, `ntn-twin-replay`) builds with the toolkit: `./ns3 build ntn-digital-twin`.
 For a long-running service, install the units in `systemd/` and run
 `systemctl --user enable --now ntn-twin.service ntn-twin-api.service`.
 The Docker image `uzairdocker69/ns3-ntn-toolkit` ships the twin server.
@@ -154,8 +156,8 @@ prediction file.
 ## Tests
 
 ```bash
-cd contrib/ntn-digital-twin && pytest tests/ -v   # 28 tests in 5 files
-./test.py -s ntn-digital-twin                      # 2 C++ cases (TWIN-02)
+cd contrib/ntn-digital-twin && pytest tests/ -v   # 31 tests in 6 files
+./test.py -s ntn-digital-twin                      # 13 C++ cases
 ```
 
 | File | Tests | Covers |
@@ -165,12 +167,21 @@ cd contrib/ntn-digital-twin && pytest tests/ -v   # 28 tests in 5 files
 | `tests/test_twin04_shared_guard.py` | 10 | ranking quantity equals comparison quantity, initial acquisition is not a handover, time-to-trigger restarts on a new target, minimum service and minimum elevation, `run_a3` matches stepping by hand |
 | `tests/test_wsc_predictions_export.py` | 1 | the prediction file format the C++ loader parses |
 | `tests/test_gate9_twin_sim_agreement.py` | 1 | twin serving selection against Skyfield geometry on the same orbits |
+| `tests/test_twin7c_set1_budget.py` | 3 | Set-1 handheld SNR level, the old budget, A3 decisions invariant to the absolute level |
 
-The C++ case "ns-3 replays the twin's orbits" loads the twin's TLEs into
-`Sgp4MobilityModel`, walks the window inside `Simulator::Run()` and compares
-handover instants. It runs only when `NTN_TWIN_ARTIFACT_DIR` points at a
-directory holding `twin-orbits.tle` and `twin-pred.txt` (for example the
-`twin-walker` run above); otherwise it returns without asserting.
+The 13 C++ cases in `test/ntn-digital-twin-test-suite.cc` cover the agreement
+metric and its edge cases, the prediction-file, run-header and TLE-dump
+parsers, the link budget, the A3 guard semantics, replay determinism and
+failure paths, and four replay cases on the fixture checked in under
+`test/data/twin-walker/` (`twin-orbits.tle`, `twin-pred.txt`, the `twin-walker`
+run above): the ns-3 SGP4 replay under the twin's A3 guard reproduces all 5
+handovers, the argmax replay matches Skyfield, the argmax policy against the
+A3 schedule reproduces the old 0-of-5 score, and a cross-module case actuates
+a real NR handover through the O-RAN consumer. The case "ns-3 replays the
+twin's orbits" uses the same fixture, or a fresh twin run when
+`NTN_TWIN_ARTIFACT_DIR` points at a directory holding the two files; on a
+fresh run it asserts only that both sides produce handovers and that the
+agreement is a fraction.
 
 ## Dependencies
 
@@ -189,10 +200,24 @@ C++ half needs ns-3.49 core and mobility and `ntn-constellation`. See
   `OranNtnTwinPredictionConsumer` in `oran-ntn`.
 - Gate 9 compares the twin's closed-form elevation with Skyfield over the same
   Python-propagated orbits. That is a geometry check, close to a tautology, not a
-  twin-versus-simulator check. The C++ TWIN-02 case is the one that compares with
-  ns-3, and it needs the twin artifacts to run. Its agreement is expected to be
-  below 1, because the twin applies an A3 guard while the replay uses bare
-  argmax elevation.
+  twin-versus-simulator check. The C++ replay cases are the ones that compare
+  with ns-3. Under `TwinReplayPolicy::A3Guard` (the default) the replay applies
+  the same guard as the twin and reproduces the fixture's 5 handovers; under
+  `ArgmaxElevation` it scores 0 of 5, which is the policy gap, not an orbit
+  error.
+- The C++ classes are used by this module's test suite. The consumer that
+  actuates the prediction file in a scenario is `OranNtnTwinPredictionConsumer`
+  in `oran-ntn`, which parses the file itself.
+- The exported confidence is an elevation margin (degrees over the runner-up,
+  divided by 30), while the handover decision is taken on a dB margin. In the
+  reference run it lies between 0.13 and 0.23, so a consumer floor above 0.23
+  discards every prediction of that run.
+- The link budget mixes two Earth radii: the satellite altitude is |r| minus
+  6378.135 km (geocentric), the slant range uses a 6371 km sphere. At 53 deg
+  latitude the altitude is about 13.6 km below the geodetic one (about 0.2 dB
+  of free-space loss). The offset is nearly common to all candidates, so the
+  A3 decisions barely move; Python and C++ do the same, and changing it means
+  regenerating the checked-in fixture.
 - The viewer patch was written against a CesiumJS page that has since been
   retired; it remains as the reference integration.
 

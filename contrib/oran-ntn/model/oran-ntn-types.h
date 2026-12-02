@@ -41,78 +41,78 @@ namespace ns3
  */
 struct E2KpmReport
 {
-    double timestamp;              //!< Simulation time (s)
-    uint32_t gnbId;                //!< gNB/satellite ID
-    bool isNtn;                    //!< true = satellite, false = terrestrial
+    double timestamp{0.0};              //!< Simulation time (s)
+    uint32_t gnbId{0};                //!< gNB/satellite ID
+    bool isNtn{false};                    //!< true = satellite, false = terrestrial
 
     // Per-UE measurements (latest)
-    uint32_t ueId;
-    double rsrp_dBm;              //!< Reference Signal Received Power
-    double rsrq_dB;               //!< Reference Signal Received Quality
-    double sinr_dB;                //!< Signal-to-Interference+Noise Ratio
-    uint8_t cqi;                   //!< Channel Quality Indicator (0-15)
-    double throughput_Mbps;        //!< Instantaneous DL throughput
-    double latency_ms;             //!< E2E latency
+    uint32_t ueId{0};
+    double rsrp_dBm{0.0};              //!< Reference Signal Received Power
+    double rsrq_dB{0.0};               //!< Reference Signal Received Quality
+    double sinr_dB{0.0};                //!< Signal-to-Interference+Noise Ratio
+    uint8_t cqi{0};                   //!< Channel Quality Indicator (0-15)
+    double throughput_Mbps{0.0};        //!< Instantaneous DL throughput
+    double latency_ms{0.0};             //!< E2E latency
 
     // NTN-specific metrics
-    double elevation_deg;          //!< Satellite elevation angle
-    double doppler_Hz;             //!< Doppler shift
-    double propagationDelay_ms;    //!< One-way delay
-    double tte_s;                  //!< Time-to-Exit (beam coverage remaining)
-    uint32_t beamId;               //!< Active beam ID
-    double beamGain_dB;            //!< Antenna gain at UE position
+    double elevation_deg{0.0};          //!< Satellite elevation angle
+    double doppler_Hz{0.0};             //!< Doppler shift
+    double propagationDelay_ms{0.0};    //!< One-way delay
+    double tte_s{0.0};                  //!< Time-to-Exit (beam coverage remaining)
+    uint32_t beamId{0};               //!< Active beam ID
+    double beamGain_dB{0.0};            //!< Antenna gain at UE position
 
     // Cell-level metrics
-    double prbUtilization;         //!< PRB usage ratio (0-1)
-    uint32_t activeUes;            //!< Number of connected UEs
-    double cellThroughput_Mbps;    //!< Total cell throughput
+    double prbUtilization{0.0};         //!< PRB usage ratio (0-1)
+    uint32_t activeUes{0};            //!< Number of connected UEs
+    double cellThroughput_Mbps{0.0};    //!< Total cell throughput
 
     // Slice metrics
-    uint8_t sliceId;               //!< 0=eMBB, 1=URLLC, 2=mMTC
-    double sliceThroughput_Mbps;
-    double sliceLatency_ms;
-    double sliceReliability;       //!< Packet delivery ratio
+    uint8_t sliceId{0};               //!< 0=eMBB, 1=URLLC, 2=mMTC
+    double sliceThroughput_Mbps{0.0};
+    double sliceLatency_ms{0.0};
+    double sliceReliability{0.0};       //!< Packet delivery ratio
 
     // === Deep satellite integration fields (Phase 1) ===
-    uint8_t modCod;                    //!< DVB-S2X ModCod index
-    double spectralEfficiency;         //!< bps/Hz from mutual information table
-    double fadingGain_dB;              //!< Current channel fading gain
-    uint8_t markovState;               //!< Markov fading state (0=clear,1=shadow,2=blocked)
-    double interBeamInterference_dBm;  //!< Adjacent beam interference power
-    double cno_dBHz;                   //!< Carrier-to-noise density ratio
+    uint8_t modCod{0};                    //!< DVB-S2X ModCod index
+    double spectralEfficiency{0.0};         //!< bps/Hz from mutual information table
+    double fadingGain_dB{0.0};              //!< Current channel fading gain
+    uint8_t markovState{0};               //!< Markov fading state (0=clear,1=shadow,2=blocked)
+    double interBeamInterference_dBm{0.0};  //!< Adjacent beam interference power
+    double cno_dBHz{0.0};                   //!< Carrier-to-noise density ratio
 
     // === mmWave PHY integration fields (Phase 2) ===
-    uint8_t mcs;                       //!< MCS index from mmWave AMC
-    double wbCqi;                      //!< Wideband CQI from mmWave PHY
-    double harqBler;                   //!< HARQ block error rate
-    uint32_t harqRetx;                 //!< HARQ retransmission count
-    double beamTrackingError_deg;      //!< Beamforming tracking error
+    uint8_t mcs{0};                       //!< MCS index from mmWave AMC
+    double wbCqi{0.0};                      //!< Wideband CQI from mmWave PHY
+    double harqBler{0.0};                   //!< HARQ block error rate
+    uint32_t harqRetx{0};                 //!< HARQ retransmission count
+    double beamTrackingError_deg{0.0};      //!< Beamforming tracking error
 
     // === Dual connectivity fields (Phase 2) ===
-    bool dualConnected;                //!< UE is in DC mode
-    double tnSinr_dB;                  //!< Terrestrial link SINR
-    double ntnSinr_dB;                 //!< NTN link SINR
-    double tnThroughput_Mbps;          //!< Terrestrial throughput
-    double ntnThroughput_Mbps;         //!< NTN throughput
-    double bearerSplitRatio;           //!< Fraction routed via TN (0-1)
+    bool dualConnected{false};                //!< UE is in DC mode
+    double tnSinr_dB{0.0};                  //!< Terrestrial link SINR
+    double ntnSinr_dB{0.0};                 //!< NTN link SINR
+    double tnThroughput_Mbps{0.0};          //!< Terrestrial throughput
+    double ntnThroughput_Mbps{0.0};         //!< NTN throughput
+    double bearerSplitRatio{0.0};           //!< Fraction routed via TN (0-1)
 
     // === Energy/power fields (Phase 4) ===
-    double batteryStateOfCharge;       //!< Satellite battery SoC (0-1)
-    double solarPower_W;               //!< Current solar panel output
-    bool inEclipse;                    //!< Satellite in Earth shadow
+    double batteryStateOfCharge{0.0};       //!< Satellite battery SoC (0-1)
+    double solarPower_W{0.0};               //!< Current solar panel output
+    bool inEclipse{false};                    //!< Satellite in Earth shadow
 
     // === THz-NTN metrics (Phase 5: THz integration) ===
-    double thzCenterFreq_GHz;              //!< Operating THz frequency
-    double molecularAbsorption_dB;         //!< Current molecular absorption loss
-    double pointingError_deg;              //!< Beam pointing error
-    double thzSnr_dB;                      //!< THz link SNR
-    uint16_t umMimoElements;               //!< Active UM-MIMO elements
-    double risGain_dB;                     //!< RIS-assisted gain
-    double hardwareImpairmentLoss_dB;      //!< PA + phase noise + ADC losses
-    double atmosphericWindow_GHz;          //!< Current atmospheric window center
-    bool isacSensingActive;                //!< ISAC mode flag
-    double debrisDetectionRange_km;        //!< ISAC debris detection range
-    double beamSquintLoss_dB;              //!< Wideband beam squint loss
+    double thzCenterFreq_GHz{0.0};              //!< Operating THz frequency
+    double molecularAbsorption_dB{0.0};         //!< Current molecular absorption loss
+    double pointingError_deg{0.0};              //!< Beam pointing error
+    double thzSnr_dB{0.0};                      //!< THz link SNR
+    uint16_t umMimoElements{0};               //!< Active UM-MIMO elements
+    double risGain_dB{0.0};                     //!< RIS-assisted gain
+    double hardwareImpairmentLoss_dB{0.0};      //!< PA + phase noise + ADC losses
+    double atmosphericWindow_GHz{0.0};          //!< Current atmospheric window center
+    bool isacSensingActive{false};                //!< ISAC mode flag
+    double debrisDetectionRange_km{0.0};        //!< ISAC debris detection range
+    double beamSquintLoss_dB{0.0};              //!< Wideband beam squint loss
     std::string activeWaveform;            //!< Current waveform (OFDM/OTFS/AFDM/etc)
 
     // === Provenance flags (TS 28.552 / measured-plane mandate) ===
@@ -133,7 +133,7 @@ struct E2KpmReport
     /// Wave 4: false when no PHY/RRC measurement exists for this UE yet (for example before its
     /// first transport block). rsrp/rsrq/sinr/cqi then carry no information and should be NaN.
     /// The E2 node never evaluates a SINR event trigger on such a report, the near-RT RIC keeps it
-    /// in the SDL but does not route it to xApps, and the canonical KPM marks its SINR entries as
+    /// in the SDL, the xApp base class drops it before any decision, and the canonical KPM marks its SINR entries as
     /// not present. Before this flag a producer had to put a sentinel (-100 dB) in sinr_dB, which
     /// reached xApps, and fired "SINR below threshold" event triggers, as if it were measured.
     bool radioValid = true;
@@ -159,14 +159,14 @@ struct E2KpmReport
     /// RRU.PrbAvailDl: PRBs configured on the cell's DL BWP (TS 38.101-1
     /// Table 5.3.2-1 / TS 38.101-5), e.g. 51 at 20 MHz and 30 kHz. <0 = unknown.
     double prbAvailDl = -1.0;
-    /// RRU.PrbUsedDl (TS 28.552 5.1.1.2.1): mean DL PRBs used per slot over the
+    /// RRU.PrbUsedDl (TS 28.552 5.1.1.2.5): mean DL PRBs used per slot over the
     /// granularity period, from the PHY TB trace. NaN = not measured.
     double prbUsedDl = std::numeric_limits<double>::quiet_NaN();
-    /// TB.TotNbrDl / TB.ErrTotNbrDl (TS 28.552 5.1.1.7): DL transport blocks
+    /// TB.TotNbrDl / TB.ErrTotNbrDl (TS 28.552 5.1.1.7.3 / 5.1.1.7.4): DL transport blocks
     /// received and received in error in the period (integer counts). <0 = unknown.
     double tbTotDl = -1.0;
     double tbErrDl = -1.0;
-    /// DRB.RlcSduDelayDl (TS 28.552 5.1.1.1.1): mean DL RLC SDU delay in ms
+    /// DRB.RlcSduDelayDl (TS 28.552 5.1.3.3.3): mean DL RLC SDU delay in ms
     /// (gNB RLC ingress to UE PDCP delivery) over the period. NaN = not measured.
     double rlcSduDelayDl_ms = std::numeric_limits<double>::quiet_NaN();
     /// DRB.PdcpSduVolumeDL (TS 28.552 5.1.2.1.1.1): DL PDCP SDU volume in Mbit
@@ -249,6 +249,12 @@ struct E2RcAction
     std::string xappName;          //!< Human-readable xApp name
     E2RcActionType actionType{};
     uint32_t targetGnbId{0};       //!< Target gNB/satellite
+    /// E2 node currently serving targetUeId (0 = unknown). E2SM-RC Control
+    /// Style 3 Action 1 (Handover Control) is sent to the E2 node that SERVES
+    /// the UE, with the target cell as a RAN parameter; the termination routes
+    /// handover actions on this id when it is set and falls back to
+    /// targetGnbId otherwise.
+    uint32_t servingGnbId{0};
     uint32_t targetUeId{0};        //!< Target UE (0 = cell-wide)
     uint32_t targetBeamId{0};      //!< Target beam
     uint8_t targetSliceId{0};      //!< Target slice
@@ -312,15 +318,15 @@ enum class A1PolicyType : uint8_t
  */
 struct A1Policy
 {
-    double timestamp;
-    uint32_t policyId;
-    A1PolicyType type;
+    double timestamp{0.0};
+    uint32_t policyId{0};
+    A1PolicyType type{};
     std::string scope;             //!< "global", "satellite:<id>", "slice:<id>"
-    uint8_t priority;              //!< 0=highest, 255=lowest
-    double param1;                 //!< Policy-specific parameter
-    double param2;
-    double param3;
-    bool active;
+    uint8_t priority{0};              //!< 0=highest, 255=lowest
+    double param1{0.0};                 //!< Policy-specific parameter
+    double param2{0.0};
+    double param3{0.0};
+    bool active{false};
 };
 
 // ============================================================================
@@ -366,15 +372,15 @@ ConflictTypeName(ConflictType c)
  */
 struct XappConflict
 {
-    double timestamp;
-    uint32_t xapp1Id;
+    double timestamp{0.0};
+    uint32_t xapp1Id{0};
     std::string xapp1Name;
-    uint32_t xapp2Id;
+    uint32_t xapp2Id{0};
     std::string xapp2Name;
     std::string resourceType;      //!< "beam", "prb", "handover", "power"
-    uint32_t resourceId;           //!< Which specific resource
+    uint32_t resourceId{0};           //!< Which specific resource
     std::string resolution;        //!< "priority", "merge", "reject_lower"
-    uint32_t winnerId;             //!< Which xApp's action was executed
+    uint32_t winnerId{0};             //!< Which xApp's action was executed
     ConflictType conflictType{ConflictType::UNKNOWN}; //!< WG3 taxonomy (Roadmap §4.1.10)
 };
 
@@ -387,12 +393,12 @@ struct XappConflict
  */
 struct BeamAllocationEntry
 {
-    uint32_t satId;
-    uint32_t beamId;
-    uint32_t timeSlot;             //!< Slot index within hopping frame
-    uint32_t allocatedCellId;      //!< Which cell gets this beam-slot
-    double trafficLoad;            //!< Predicted traffic load (0-1)
-    bool isSignaling;              //!< true = signaling, false = data
+    uint32_t satId{0};
+    uint32_t beamId{0};
+    uint32_t timeSlot{0};             //!< Slot index within hopping frame
+    uint32_t allocatedCellId{0};      //!< Which cell gets this beam-slot
+    double trafficLoad{0.0};            //!< Predicted traffic load (0-1)
+    bool isSignaling{false};              //!< true = signaling, false = data
 };
 
 // ============================================================================
@@ -404,14 +410,14 @@ struct BeamAllocationEntry
  */
 struct SliceConfig
 {
-    uint8_t sliceId;               //!< 0=eMBB, 1=URLLC, 2=mMTC
+    uint8_t sliceId{0};               //!< 0=eMBB, 1=URLLC, 2=mMTC
     std::string name;              //!< "eMBB", "URLLC", "mMTC"
-    double minThroughput_Mbps;     //!< Guaranteed minimum
-    double maxLatency_ms;          //!< Maximum tolerable latency
-    double reliabilityTarget;      //!< Target PDR (e.g., 0.99999)
-    double prbShare;               //!< Allocated PRB fraction (0-1)
-    bool harqEnabled;              //!< HARQ for this slice
-    uint8_t priority;              //!< Scheduling priority
+    double minThroughput_Mbps{0.0};     //!< Guaranteed minimum
+    double maxLatency_ms{0.0};          //!< Maximum tolerable latency
+    double reliabilityTarget{0.0};      //!< Target PDR (e.g., 0.99999)
+    double prbShare{0.0};               //!< Allocated PRB fraction (0-1)
+    bool harqEnabled{false};              //!< HARQ for this slice
+    uint8_t priority{0};              //!< Scheduling priority
 };
 
 // ============================================================================
@@ -449,13 +455,13 @@ enum class NtnDeploymentMode : uint8_t
 
 struct IslLinkState
 {
-    uint32_t satId1;
-    uint32_t satId2;
-    double distance_km;
-    double delay_ms;
-    double dataRate_Mbps;
-    double utilization;              //!< Link utilization (0-1)
-    bool active;                     //!< ISL link is operational
+    uint32_t satId1{0};
+    uint32_t satId2{0};
+    double distance_km{0.0};
+    double delay_ms{0.0};
+    double dataRate_Mbps{0.0};
+    double utilization{0.0};              //!< Link utilization (0-1)
+    bool active{false};                     //!< ISL link is operational
 };
 
 // ============================================================================
@@ -464,10 +470,10 @@ struct IslLinkState
 
 struct NtnRegenerationConfig
 {
-    NtnDeploymentMode oranMode;
-    uint8_t satRegenMode;            //!< 0=TRANSPARENT, 1=REGEN_PHY, 2=REGEN_LINK, 3=REGEN_NETWORK
-    bool onBoardScheduling;          //!< Satellite performs MAC scheduling
-    bool onBoardRouting;             //!< Satellite performs IP routing
+    NtnDeploymentMode oranMode{};
+    uint8_t satRegenMode{0};            //!< 0=TRANSPARENT, 1=REGEN_PHY, 2=REGEN_LINK, 3=REGEN_NETWORK
+    bool onBoardScheduling{false};          //!< Satellite performs MAC scheduling
+    bool onBoardRouting{false};             //!< Satellite performs IP routing
 };
 
 // ============================================================================
@@ -476,14 +482,14 @@ struct NtnRegenerationConfig
 
 struct FederatedLearningRound
 {
-    uint32_t roundId;
+    uint32_t roundId{0};
     std::string modelName;
-    double timestamp;
-    uint32_t numParticipants;
-    uint32_t numGradientsReceived;
+    double timestamp{0.0};
+    uint32_t numParticipants{0};
+    uint32_t numGradientsReceived{0};
     std::string aggregationStrategy;  //!< "FedAvg", "FedProx", "FedNova"
-    double aggregationLoss;           //!< Global loss after aggregation
-    bool completed;
+    double aggregationLoss{0.0};           //!< Global loss after aggregation
+    bool completed{false};
 };
 
 // ============================================================================
@@ -492,19 +498,19 @@ struct FederatedLearningRound
 
 struct SatelliteEnergyState
 {
-    uint32_t satId;
-    double timestamp;
-    double batteryCapacity_Wh;
-    double batteryLevel_Wh;
-    double solarPanelArea_m2;
-    double solarEfficiency;
-    double currentSolarPower_W;
-    double currentConsumption_W;
-    bool inEclipse;
-    double timeToEclipse_s;          //!< Time until next eclipse entry
-    double eclipseDuration_s;        //!< Duration of next eclipse
-    uint32_t activeBeams;            //!< Number of active beams
-    double computeLoad;              //!< OBP compute utilization (0-1)
+    uint32_t satId{0};
+    double timestamp{0.0};
+    double batteryCapacity_Wh{0.0};
+    double batteryLevel_Wh{0.0};
+    double solarPanelArea_m2{0.0};
+    double solarEfficiency{0.0};
+    double currentSolarPower_W{0.0};
+    double currentConsumption_W{0.0};
+    bool inEclipse{false};
+    double timeToEclipse_s{0.0};          //!< Time until next eclipse entry
+    double eclipseDuration_s{0.0};        //!< Duration of next eclipse
+    uint32_t activeBeams{0};            //!< Number of active beams
+    double computeLoad{0.0};              //!< OBP compute utilization (0-1)
 };
 
 // ============================================================================
@@ -513,13 +519,13 @@ struct SatelliteEnergyState
 
 struct InterferenceMapEntry
 {
-    uint32_t victimSatId;
-    uint32_t victimBeamId;
-    uint32_t aggressorSatId;
-    uint32_t aggressorBeamId;
-    double interference_dBm;
-    double couplingLoss_dB;          //!< Antenna pattern overlap
-    double angularSeparation_deg;
+    uint32_t victimSatId{0};
+    uint32_t victimBeamId{0};
+    uint32_t aggressorSatId{0};
+    uint32_t aggressorBeamId{0};
+    double interference_dBm{0.0};
+    double couplingLoss_dB{0.0};          //!< Antenna pattern overlap
+    double angularSeparation_deg{0.0};
 };
 
 // ============================================================================
@@ -528,12 +534,12 @@ struct InterferenceMapEntry
 
 struct TrafficPrediction
 {
-    uint32_t beamId;
-    double timestamp;
+    uint32_t beamId{0};
+    double timestamp{0.0};
     std::vector<double> predictedLoad;    //!< Predicted load for next N steps
     std::vector<double> confidence;       //!< Per-step confidence
-    double mse;                           //!< Prediction error (last round)
-    uint32_t horizonSteps;
+    double mse{0.0};                           //!< Prediction error (last round)
+    uint32_t horizonSteps{0};
 };
 
 // ============================================================================
@@ -542,14 +548,14 @@ struct TrafficPrediction
 
 struct DualConnSession
 {
-    uint32_t ueId;
-    uint32_t tnGnbId;               //!< Terrestrial gNB ID
-    uint32_t ntnSatId;              //!< NTN satellite ID
-    uint32_t ntnBeamId;             //!< NTN beam ID
-    double tnSplitRatio;            //!< Fraction via TN (0-1)
-    double activationTime;
-    bool splitBearerActive;
-    uint8_t primaryPath;            //!< 0=TN, 1=NTN
+    uint32_t ueId{0};
+    uint32_t tnGnbId{0};               //!< Terrestrial gNB ID
+    uint32_t ntnSatId{0};              //!< NTN satellite ID
+    uint32_t ntnBeamId{0};             //!< NTN beam ID
+    double tnSplitRatio{0.0};            //!< Fraction via TN (0-1)
+    double activationTime{0.0};
+    bool splitBearerActive{false};
+    uint8_t primaryPath{0};            //!< 0=TN, 1=NTN
 };
 
 } // namespace ns3

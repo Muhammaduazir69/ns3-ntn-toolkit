@@ -4,6 +4,8 @@
 
 #include "ns3/constant-position-mobility-model.h"
 #include "ns3/constant-velocity-mobility-model.h"
+#include "ns3/double.h"
+#include "ns3/random-variable-stream.h"
 #include "ns3/log.h"
 #include "ns3/ntn-drx.h"
 #include "ns3/ntn-meas-report.h"
@@ -1466,6 +1468,8 @@ class UlPrecompensatorTrackingTest : public TestCase
         content.taCommonDriftRate = c.td;
         content.taCommonDriftVariation = c.tv;
         content.ulSyncValidity = Seconds(60);
+        // gateway-reference coefficients: ta-Common is the feeder leg only
+        content.taFrame = TaReferenceFrame::UlSyncReferencePoint;
         Ptr<NtnUlTimingPrecompensator> pc = CreateObject<NtnUlTimingPrecompensator>();
         pc->SetUeMobility(f.ue);
         pc->SetEphemerisModel(UeEphemerisModel::KeplerJ2);
@@ -1565,8 +1569,10 @@ class Sib19KmacByReferenceTest : public TestCase
  * P0-7: the UE-side consumer decodes the SIB19 wire image and its TA, formed
  * from GNSS + broadcast ephemeris + ta-Common (TS 38.213 4.2), matches the true
  * service + feeder round trip within Te_NTN half a second later with the
- * gateway reference. With the legacy beam-centre reference the same UE counts
- * the service link twice (error close to +2 x 600 km / c).
+ * gateway reference. With the legacy beam-centre reference ta-Common already
+ * holds the service round trip to the beam centre; the UE used to add its own
+ * service round trip on top (error close to +2 x 600 km / c) and now adds only
+ * its excess over the reference, so it is within Te_NTN as well.
  */
 class UeSib19ConsumerTest : public TestCase
 {
@@ -1618,8 +1624,147 @@ class UeSib19ConsumerTest : public TestCase
         NS_TEST_ASSERT_MSG_LT(std::fabs(eGw), 716.15,
                               "gateway reference: UE TA within Te_NTN (TS 38.133 7.1C.2)");
         const double eLegacy = ErrNs(true);
-        NS_TEST_ASSERT_MSG_EQ_TOL(eLegacy, 2.0 * 600e3 / 299792458.0 * 1e9, 20000.0,
-                                  "legacy beam-centre reference double counts the service link");
+        NS_TEST_ASSERT_MSG_LT(std::fabs(eLegacy), 716.15,
+                              "legacy beam-centre reference: the UE adds only its excess over "
+                              "the reference service round trip, not the whole round trip again "
+                              "(that double count was about 4 ms here)");
+    }
+};
+
+/**
+ * Legacy-mode SIB19 coherence. In the BeamCenterLegacy reference mode the three
+ * common-delay coefficients used to describe three different paths (ta-Common:
+ * beam centre + feeder; drift: the attached UE + feeder; variation: the UE
+ * with no feeder) and were broadcast as raw doubles, a negative
+ * ta-CommonDriftVariant included. All three must now be the common delay and
+ * its derivatives, on the TS 38.331 field steps. A broadcaster with no
+ * NtnTimingAdvance (K_offset absent, sent as 0) must parse its own output.
+ */
+class Sib19LegacyCoherenceTest : public TestCase
+{
+  public:
+    Sib19LegacyCoherenceTest()
+        : TestCase("SIB19 legacy reference: one delay path, field steps, K_offset absent parses")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const double re = 6371e3;
+        const double c = 299792458.0;
+        Ptr<ConstantVelocityMobilityModel> sat = CreateObject<ConstantVelocityMobilityModel>();
+        sat->SetPosition(Vector{-400e3, 0, re + 600e3});
+        sat->SetVelocity(Vector{7560.0, 0, 0});
+        // UE 300 km from the beam centre, so its own path differs from the
+        // reference path; gateway 250 km the other way.
+        Ptr<MobilityModel> ue = MakeStaticMob(Vector{300e3, 0, re});
+        Ptr<MobilityModel> gw = MakeStaticMob(Vector{-250e3, 0, re});
+        const Vector ref{0, 0, re};
+        NtnRrcHelper helper;
+        helper.SetPayloadMode(PayloadMode::Transparent);
+        helper.SetReferencePosition(ref);
+        helper.SetGatewayMobility(gw);
+        helper.SetUlSyncReference(UlSyncReference::BeamCenterLegacy);
+        Ptr<NtnTimingAdvance> ta = helper.InstallTimingAdvance(ue, sat);
+        Ptr<NtnSib19Broadcaster> bc = helper.InstallSib19Broadcaster(sat, 5, ta, MilliSeconds(160));
+        bc->RefreshNow();
+        const Sib19Content sib = bc->GetLatest();
+
+        // Analytic derivatives of 2(|s - ref| + |s - gw|)/c for straight-line motion:
+        // d/dt |s - p| = v.(s - p)/r, d2/dt2 = (|v|^2 - (v.(s-p)/r)^2)/r.
+        const Vector s = sat->GetPosition();
+        const Vector v = sat->GetVelocity();
+        double d1 = 0.0;
+        double d2 = 0.0;
+        for (const Vector& p : {ref, gw->GetPosition()})
+        {
+            const Vector dsp{s.x - p.x, s.y - p.y, s.z - p.z};
+            const double r = std::sqrt(dsp.x * dsp.x + dsp.y * dsp.y + dsp.z * dsp.z);
+            const double rdot = (v.x * dsp.x + v.y * dsp.y + v.z * dsp.z) / r;
+            d1 += 2.0 * rdot / c;
+            d2 += 2.0 * ((v.x * v.x + v.y * v.y + v.z * v.z) - rdot * rdot) / r / c;
+        }
+        NS_TEST_ASSERT_MSG_EQ_TOL(sib.taCommonDriftRate, d1, 0.2e-9,
+                                  "ta-CommonDrift is the derivative of the common delay");
+        NS_TEST_ASSERT_MSG_EQ_TOL(sib.taCommonDriftVariation, 0.5 * d2, 0.05e-9,
+                                  "ta-CommonDriftVariant is half the second derivative of the "
+                                  "common delay, feeder leg included");
+        NS_TEST_ASSERT_MSG_GT_OR_EQ(sib.taCommonDriftVariation, 0.0,
+                                    "ta-CommonDriftVariant-r17 is unsigned");
+        // field steps: 4.072 ns, 0.2 ns/s, 0.02 ns/s^2
+        const auto onGrid = [](double x, double step) {
+            return std::fabs(x / step - std::round(x / step)) < 1e-6;
+        };
+        const double tc = sib.taCommon.GetSeconds();
+        NS_TEST_ASSERT_MSG_EQ(std::fabs(tc - std::round(tc / 4.072e-9) * 4.072e-9) <= 1e-9,
+                              true,
+                              "ta-Common on the 4.072 ns step (to the 1 ns Time resolution)");
+        NS_TEST_ASSERT_MSG_EQ(onGrid(sib.taCommonDriftRate, 0.2e-9), true,
+                              "ta-CommonDrift on the 0.2 ns/s step");
+        NS_TEST_ASSERT_MSG_EQ(onGrid(sib.taCommonDriftVariation, 0.2e-10), true,
+                              "ta-CommonDriftVariant on the 0.02 ns/s^2 step");
+
+        // No NtnTimingAdvance: K_offset absent (0), and the block must parse.
+        Ptr<NtnSib19Broadcaster> bare = CreateObject<NtnSib19Broadcaster>();
+        bare->SetSatelliteMobility(sat);
+        bare->SetCellId(6);
+        bare->RefreshNow();
+        Sib19Content parsed;
+        const auto& wire = bare->GetLatestSerialised();
+        NS_TEST_ASSERT_MSG_EQ(bare->GetLatest().cellSpecificKoffset, 0u,
+                              "no timing object, no K_offset");
+        NS_TEST_ASSERT_MSG_EQ(Sib19Codec::Parse(wire.data(), wire.size(), parsed), true,
+                              "the broadcaster's own block parses with K_offset absent");
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * GNSS report error in the local frame: the "horizontal" sigma goes to east and
+ * north and the half sigma to up. It used to be applied to ECEF x, y and z, so
+ * at 45 deg N the altitude error was about 7.9 m rms for a 10 m sigma instead
+ * of 5 m.
+ */
+class LocationReportEnuErrorTest : public TestCase
+{
+  public:
+    LocationReportEnuErrorTest()
+        : TestCase("GNSS location report error is horizontal in east-north, half sigma in up")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<MobilityModel> ue = MakeStaticMob(GeodeticWgs84ToEcef(45.0, 30.0, 100.0));
+        Ptr<NtnUeLocationReporter> rep = CreateObject<NtnUeLocationReporter>();
+        rep->SetUeMobility(ue);
+        rep->SetReportingMode(LocationReportMode::OnDemand);
+        rep->SetAccuracyMetres(10.0);
+        Ptr<NormalRandomVariable> rv = CreateObject<NormalRandomVariable>();
+        rv->SetAttribute("Mean", DoubleValue(0.0));
+        rv->SetAttribute("Variance", DoubleValue(1.0));
+        rv->SetStream(77);
+        rep->SetRandomVariable(rv);
+        const int n = 4000;
+        double sumUp = 0.0;
+        double sumH = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            const UeLocationReport r = rep->ReportNow();
+            const double up = r.altMetres - 100.0;
+            sumUp += up * up;
+            const Vector p = GeodeticWgs84ToEcef(r.latDeg, r.lonDeg, 100.0);
+            const double h = CalculateDistance(p, ue->GetPosition());
+            sumH += h * h;
+        }
+        const double rmsUp = std::sqrt(sumUp / n);
+        const double rmsH = std::sqrt(sumH / n);
+        NS_TEST_ASSERT_MSG_EQ_TOL(rmsUp, 5.0, 0.4, "vertical error rms is half the sigma");
+        NS_TEST_ASSERT_MSG_EQ_TOL(rmsH, 10.0 * std::sqrt(2.0), 0.8,
+                                  "horizontal error rms is sigma in each of east and north");
+        Simulator::Destroy();
     }
 };
 
@@ -1785,6 +1930,8 @@ class NtnRrcTestSuite : public TestSuite
         AddTestCase(new Sib19FitReducesResidualTest, TestCase::Duration::QUICK);
         AddTestCase(new Sib19ErrorBudgetValidityTest, TestCase::Duration::QUICK);
         AddTestCase(new UlPrecompensatorTrackingTest, TestCase::Duration::QUICK);
+        AddTestCase(new Sib19LegacyCoherenceTest, TestCase::Duration::QUICK);
+        AddTestCase(new LocationReportEnuErrorTest, TestCase::Duration::QUICK);
         AddTestCase(new DrxNtnHarqAndSrTimersTest, TestCase::Duration::QUICK);
         AddTestCase(new RachWindowStartOffsetVerdictTest, TestCase::Duration::QUICK);
     }

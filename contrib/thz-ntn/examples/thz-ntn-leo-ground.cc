@@ -132,12 +132,27 @@ main(int argc, char* argv[])
                 "QPSK 1/2 stand-in), not an NR radio, so rx/tx is a budget check, not a\n"
                 "measured KPI. For measured KPIs see the *-traffic / *-real-stack examples.\n\n");
     // ---- Default parameters ----
+    // Default link, chosen so the 60 s pass (zenith to about 50 deg
+    // elevation, 550 to 715 km) closes. Budget at 225 GHz:
+    //                                   zenith, 550 km    50 deg, 715 km
+    //   EIRP   34.77 dBm + 40 dBi        74.8 dBm          74.8 dBm
+    //   FSPL   20 log10(4 pi d f / c)   194.3 dB          196.6 dB
+    //   Gas    P.676-13, global annual    4.4 dB            5.8 dB
+    //   Scintillation and pointing        0.3 dB            0.4 dB
+    //   Rx gain                          58.0 dBi          58.0 dBi
+    //   Rx power                        -66.2 dBm         -70.0 dBm
+    //   Noise  -174 + 10 log10(1e9) + NF 10 = -74.0 dBm
+    //   SNR                              +7.8 dB           +4.0 dB
+    // against a QPSK 1/2 stand-in threshold of about 1 dB. 58 dBi is a
+    // 0.45 m ground reflector at 225 GHz (G = 0.6 (pi D / lambda)^2). The
+    // former defaults (45 dBi, a 0.10 m dish, over 10 GHz) gave about -15 dB
+    // at zenith and delivered no packets.
     double freq = 225e9;       // 225 GHz
     double altitude = 550.0;   // km
     double txPower = 34.77;    // dBm (3 W)
-    double bandwidth = 10e9;   // 10 GHz
+    double bandwidth = 1e9;    // 1 GHz
     double txGain = 40.0;      // dBi (satellite UM-MIMO)
-    double rxGain = 45.0;      // dBi (ground Cassegrain)
+    double rxGain = 58.0;      // dBi (0.45 m ground reflector)
     double noiseFigure = 10.0; // dB
     double simTime = 60.0;     // seconds (v2 — event-driven pass)
     std::string outputDir = "thz-leo-ground-out";
@@ -147,9 +162,9 @@ main(int argc, char* argv[])
     cmd.AddValue("freq", "Carrier frequency in Hz [default: 225e9]", freq);
     cmd.AddValue("altitude", "Satellite altitude in km [default: 550]", altitude);
     cmd.AddValue("txPower", "Transmit power in dBm [default: 34.77]", txPower);
-    cmd.AddValue("bandwidth", "Channel bandwidth in Hz [default: 10e9]", bandwidth);
+    cmd.AddValue("bandwidth", "Channel bandwidth in Hz [default: 1e9]", bandwidth);
     cmd.AddValue("txGain", "Tx antenna gain in dBi [default: 40]", txGain);
-    cmd.AddValue("rxGain", "Rx antenna gain in dBi [default: 45]", rxGain);
+    cmd.AddValue("rxGain", "Rx antenna gain in dBi [default: 58]", rxGain);
     cmd.AddValue("simTime", "Simulation time in seconds [default: 60]", simTime);
     cmd.AddValue("outputDir", "Output directory", outputDir);
     cmd.Parse(argc, argv);
@@ -426,9 +441,9 @@ main(int argc, char* argv[])
                      "          pinned at 0 and every packet arrived regardless of the physics.\n"
                   << "          The dominant term is the noise bandwidth: --bandwidth="
                   << bandwidth << " puts the\n          thermal floor at -174 + "
-                  << 10.0 * std::log10(bandwidth) << " dB. Note --bandwidth=2e8 alone gives\n"
-                  << "          only about +2 dB at zenith (QPSK 1/2 threshold ~1 dB); a 0.45 m\n"
-                  << "          ground reflector (--rxGain=58) is also needed for a full pass.\n";
+                  << 10.0 * std::log10(bandwidth) << " dB. The defaults (1 GHz and a 0.45 m\n"
+                  << "          ground reflector, --rxGain=58) close the 60 s pass with about\n"
+                  << "          4 dB of SNR at its far end (QPSK 1/2 threshold ~1 dB).\n";
     }
     passCsv.close();
     Simulator::Destroy();

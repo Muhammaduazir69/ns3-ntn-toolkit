@@ -38,7 +38,8 @@
 - `WaterVapourScale` attribute and `GetWaterVapourColumn()`.
 - Example `thz-ntn-absorption-sweep` (frequency x elevation x column CSV).
 - `HitranLut` (namespace `ns3::thzntn`): bundled HITRAN-2024 specific-attenuation
-  lookup table + generator script (`tools/hitran2024-lut-gen.py`)
+  lookup table. The generator script named in earlier notes (`tools/hitran2024-lut-gen.py`)
+  is not shipped; the generator in this tree is `tools/p676-lut-gen.py`
 - ITU-R reference wrappers: `Itu838RainModel`, `Itu618LossModel`,
   `Itu676AbsorptionModel`, `Itu681LmsModel` (`thz-ntn-itu-recommendations`)
 - `ThzNtnAlphaMuFading` small-scale fading

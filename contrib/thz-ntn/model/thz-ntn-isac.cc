@@ -17,6 +17,7 @@
 #include <ns3/log.h>
 #include <ns3/uinteger.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace ns3
@@ -62,7 +63,20 @@ ThzNtnIsac::GetTypeId()
                           "Receiver noise temperature in Kelvin",
                           DoubleValue(290.0),
                           MakeDoubleAccessor(&ThzNtnIsac::m_noiseTemp_K),
-                          MakeDoubleChecker<double>(1.0, 10000.0));
+                          MakeDoubleChecker<double>(1.0, 10000.0))
+            .AddAttribute("NoiseFigure_dB",
+                          "Receiver noise figure (dB) when no PHY is set; with a PHY, "
+                          "ThzNtnPhy::GetNoiseFigure() is used",
+                          DoubleValue(10.0),
+                          MakeDoubleAccessor(&ThzNtnIsac::m_noiseFigureDb),
+                          MakeDoubleChecker<double>(0.0, 40.0))
+            .AddAttribute("TargetRadialSpeed_m_s",
+                          "Radial speed of the target relative to the radar (m/s). It "
+                          "limits the coherent processing interval by range migration "
+                          "(dR / v_r); 0 = no migration",
+                          DoubleValue(0.0),
+                          MakeDoubleAccessor(&ThzNtnIsac::m_radialSpeed),
+                          MakeDoubleChecker<double>(0.0, 2e4));
     return tid;
 }
 
@@ -181,9 +195,9 @@ ThzNtnIsac::PerformSensing(Ptr<MobilityModel> satellite,
     }
     snrDb += 10.0 * std::log10(std::max(sensingFraction, 1e-10));
 
-    // Coherent integration gain: 10*log10(T_int * BW)
-    double integrationGain_dB = 10.0 * std::log10(m_integrationTime_s * bandwidthHz);
-    snrDb += integrationGain_dB;
+    // Processing gain of the dwell (coherent within the range-migration
+    // limited CPI, non-coherent across CPIs).
+    snrDb += ComputeIntegrationGain_dB(bandwidthHz);
 
     result.snr_dB = snrDb;
 
@@ -238,8 +252,10 @@ ThzNtnIsac::ComputeRadarSnr_dB(double freqHz,
     double fourPiCubed_dB = 10.0 * std::log10(std::pow(4.0 * PI, 3.0));
     double rangeFourth_dB = 40.0 * std::log10(range_m);
 
-    // Noise power using actual noise temperature
-    double noisePower_dBW = 10.0 * std::log10(BOLTZMANN_K * m_noiseTemp_K * bandwidthHz);
+    // Noise power k T_0 B F. The receiver noise figure was missing: a 290 K
+    // receiver with F = 0 dB is not a 300 GHz front end (the PHY uses 10 dB).
+    double noisePower_dBW =
+        10.0 * std::log10(BOLTZMANN_K * m_noiseTemp_K * bandwidthHz) + NoiseFigureDb();
 
     double snrDb = ptDbw + totalGainDbi + lambdaSq_dB + rcs_dB
                    - fourPiCubed_dB - rangeFourth_dB - noisePower_dBW;
@@ -251,6 +267,33 @@ ThzNtnIsac::ComputeRadarSnr_dB(double freqHz,
 // ---------------------------------------------------------------------------
 // Resolution computations
 // ---------------------------------------------------------------------------
+
+double
+ThzNtnIsac::NoiseFigureDb() const
+{
+    return m_phy ? m_phy->GetNoiseFigure() : m_noiseFigureDb;
+}
+
+double
+ThzNtnIsac::ComputeIntegrationGain_dB(double bandwidthHz) const
+{
+    if (bandwidthHz <= 0.0 || m_integrationTime_s <= 0.0)
+    {
+        return 0.0;
+    }
+    const double dR = SPEED_OF_LIGHT / (2.0 * bandwidthHz);
+    double tCoh = m_integrationTime_s;
+    if (m_radialSpeed > 0.0)
+    {
+        tCoh = std::min(tCoh, dR / m_radialSpeed);
+    }
+    // At least one sample: T_c B >= 1.
+    tCoh = std::max(tCoh, 1.0 / bandwidthHz);
+    const double coherentDb = 10.0 * std::log10(tCoh * bandwidthHz);
+    const double nCpi = m_integrationTime_s / tCoh;
+    const double nonCoherentDb = nCpi > 1.0 ? 5.0 * std::log10(nCpi) : 0.0;
+    return coherentDb + nonCoherentDb;
+}
 
 double
 ThzNtnIsac::ComputeRangeResolution_m(double bandwidthHz) const
@@ -288,7 +331,13 @@ ThzNtnIsac::ComputeCramerRaoBound_range(double snrLinear, double bandwidthHz) co
     {
         return 1e6;
     }
-    return SPEED_OF_LIGHT / (2.0 * bandwidthHz * std::sqrt(2.0 * snrLinear));
+    // CRB of the delay of a known waveform with a flat spectrum of width B:
+    // var(tau) >= 1 / (8 pi^2 beta^2 SNR), RMS bandwidth beta = B / sqrt(12),
+    // so sigma_R = c sigma_tau / 2 = sqrt(3) c / (2 pi B sqrt(2 SNR)).
+    // The previous c / (2 B sqrt(2 SNR)) used B for the RMS bandwidth and
+    // was 1.81x (pi / sqrt(3)) above the bound, so it was not a lower bound.
+    return std::sqrt(3.0) * SPEED_OF_LIGHT /
+           (2.0 * PI * bandwidthHz * std::sqrt(2.0 * snrLinear));
 }
 
 double
@@ -302,7 +351,10 @@ ThzNtnIsac::ComputeCramerRaoBound_velocity(double snrLinear,
         return 1e6;
     }
     double lambda = SPEED_OF_LIGHT / freqHz;
-    return lambda / (2.0 * integrationTime_s * std::sqrt(2.0 * snrLinear));
+    // Doppler CRB for a constant envelope over T: RMS duration T / sqrt(12),
+    // sigma_fD = sqrt(12) / (2 pi T sqrt(2 SNR)); v = lambda fD / 2.
+    return std::sqrt(3.0) * lambda /
+           (2.0 * PI * integrationTime_s * std::sqrt(2.0 * snrLinear));
 }
 
 // ---------------------------------------------------------------------------
@@ -355,8 +407,13 @@ ThzNtnIsac::ComputeMaxDetectionRange_km(double targetRcs_m2, double minSnrDb) co
     double ptW = std::pow(10.0, (txPowerDbm - 30.0) / 10.0);
     double gainLinear = std::pow(10.0, totalGainDbi / 10.0);
     double lambda = SPEED_OF_LIGHT / freqHz;
-    double snrMinLinear = std::pow(10.0, minSnrDb / 10.0);
-    double noisePowerW = BOLTZMANN_K * m_noiseTemp_K * bandwidthHz;
+    // minSnrDb is the SNR needed at the detector, so the per-sample SNR may be
+    // lower by the processing gain (the same gain GetSensingResult applies;
+    // without it a target "detected" there lay beyond this range).
+    double snrMinLinear =
+        std::pow(10.0, (minSnrDb - ComputeIntegrationGain_dB(bandwidthHz)) / 10.0);
+    double noisePowerW =
+        BOLTZMANN_K * m_noiseTemp_K * bandwidthHz * std::pow(10.0, NoiseFigureDb() / 10.0);
 
     double numerator = ptW * gainLinear * lambda * lambda * targetRcs_m2;
     double denominator = std::pow(4.0 * PI, 3.0) * noisePowerW * snrMinLinear;
@@ -424,7 +481,8 @@ ThzNtnIsac::EvaluatePerformance(double range_m) const
 
     if (commBw > 0.0)
     {
-        double noisePowerDbw = 10.0 * std::log10(BOLTZMANN_K * m_noiseTemp_K * commBw);
+        double noisePowerDbw =
+            10.0 * std::log10(BOLTZMANN_K * m_noiseTemp_K * commBw) + NoiseFigureDb();
         perf.commSinr_dB = ptDbw + commGainDbi - fspl_dB - noisePowerDbw
                             + 10.0 * std::log10(std::max(commFraction, 1e-10));
 
@@ -439,7 +497,8 @@ ThzNtnIsac::EvaluatePerformance(double range_m) const
     {
         double rcs_m2 = std::pow(10.0, -20.0 / 10.0);
         double snrDb = ComputeRadarSnr_dB(freqHz, txPowerDbm, sensingGainDbi,
-                                           range_m, rcs_m2, sensingBw);
+                                           range_m, rcs_m2, sensingBw) +
+                       ComputeIntegrationGain_dB(sensingBw);
         double snrLinear = std::pow(10.0, snrDb / 10.0);
 
         perf.sensingRange_km = ComputeMaxDetectionRange_km(rcs_m2, 10.0);

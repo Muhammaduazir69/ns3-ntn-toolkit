@@ -66,6 +66,16 @@ class NtnOranPayloadHeader : public Header
     void SetFiveQi(uint8_t q) { m_fiveQi = q; }
     void SetSnssai(uint8_t sst, uint32_t sd) { m_sst = sst; m_sd = sd & 0xFFFFFF; }
     void SetQfi(uint8_t qfi) { m_qfi = qfi & 0x3F; }
+    /// Default 6-bit QFI for a 5QI. A QFI equals the 5QI only for 5QIs up to 63
+    /// (TS 23.501 5.7.2.1); the rest get a QFI assigned by the network. Masking
+    /// with 0x3F made 5QI 65 share QFI 1, 66 share 2, 69 share 5 and 73 share 9.
+    /// The standardized 5QIs 65 to 90 are mapped to 31 to 56 instead (5QI - 34),
+    /// which is unique and clear of the standardized 5QIs 1 to 10. Operator
+    /// 5QIs of 98 and above wrap and should set an explicit QFI.
+    static uint8_t QfiOfFiveQi(uint8_t fiveQi)
+    {
+        return fiveQi <= 63 ? fiveQi : static_cast<uint8_t>((fiveQi - 34) & 0x3F);
+    }
     void SetSrcId(uint16_t id) { m_srcId = id; }
     void SetDstId(uint16_t id) { m_dstId = id; }
 

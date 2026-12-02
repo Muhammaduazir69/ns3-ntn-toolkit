@@ -197,20 +197,31 @@ class OranNtnNearRtRic : public Object
     // ---- Metrics ----
     struct RicMetrics
     {
-        uint32_t totalXapps;
-        uint32_t activeXapps;
-        uint32_t totalE2Nodes;
-        uint32_t totalSubscriptions;
-        uint32_t totalActionsProcessed;
-        uint32_t totalConflicts;
-        uint32_t totalPolicyViolations;
+        uint32_t totalXapps{0};
+        uint32_t activeXapps{0};
+        uint32_t totalE2Nodes{0};
+        uint32_t totalSubscriptions{0}; //!< active E2 subscriptions at the termination
+        uint32_t totalActionsProcessed{0};
+        uint32_t totalConflicts{0};
+        uint32_t totalPolicyViolations{0};
+        /// Mean simulated time from action build (E2RcAction::timestamp) to RIC
+        /// routing. Zero when xApps submit actions in the event that builds
+        /// them, because RIC processing consumes no simulated time. This is NOT
+        /// the control-loop latency; use OranNtnLoopLatencyProbe for that.
         Time avgActionLatency;
     };
 
     RicMetrics GetMetrics() const;
 
-    /// KPM reports kept in the SDL but not routed to xApps because they carried no radio
+    /// KPM reports kept in the SDL but not used by xApps because they carried no radio
     /// measurement (E2KpmReport::radioValid == false).
+    /// Actions rejected because another xApp held a lock on the resource (not
+    /// counted as conflicts in RicMetrics::totalConflicts).
+    uint64_t GetLockRejectionCount() const
+    {
+        return m_lockRejections;
+    }
+
     uint64_t GetNoRadioReportCount() const
     {
         return m_noRadioReports;
@@ -232,10 +243,15 @@ class OranNtnNearRtRic : public Object
     void DoDispose() override;
 
     uint64_t m_noRadioReports{0}; //!< see GetNoRadioReportCount()
+    uint64_t m_lockRejections{0}; //!< see GetLockRejectionCount()
 
   private:
-    void RouteIndicationToXapps(uint32_t subscriptionId,
-                                 const E2KpmReport& report);
+    /// Sink of OranNtnE2Termination's IndicationReceived trace: stores the
+    /// report in the SDL, fires KpmReceived and counts no-radio reports. xApp
+    /// delivery is done by the termination per subscription.
+    void RecordIndication(uint32_t subscriptionId, E2Indication indication);
+    /// Sink of OranNtnE2Termination's NodeRegistered trace.
+    void OnE2NodeRegistered(uint32_t gnbId);
     void ControlLoop();
 
     // Sub-components

@@ -406,8 +406,15 @@ NtnTteEstimator::ComputeTteDistance(GeoCoordinate uePosition,
 
     result.tte =
         FindDistanceExitTime(uePosition, ueVelocity, satId, beamId, d1Threshold_m, tGood, tBad);
-    result.exitGain_dB = m_orbitPredictor->ComputeBeamGain(
-        satId, beamId, ProjectUePosition(uePosition, ueVelocity, result.tte));
+    // Gain at the exit instant with BOTH ends advanced. ComputeBeamGain holds
+    // the satellite at Now while the UE is projected to the exit time.
+    result.exitGain_dB =
+        m_orbitPredictor
+            ->GetBeamSnapshotAtTime(satId,
+                                    beamId,
+                                    ProjectUePosition(uePosition, ueVelocity, result.tte),
+                                    result.tte)
+            .gainAtUe_dB;
     result.isValid = true;
 
     m_tteComputedTrace(satId, beamId, result.tte, result.currentGain_dB);

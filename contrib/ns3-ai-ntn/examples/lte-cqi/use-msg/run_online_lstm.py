@@ -175,11 +175,16 @@ try:
                                        verbose=0)
         else:
             corrected_predict[-1] = last[-1]
-        # sm.Set(corrected_predict[-1])
+        # Ship the prediction back to the scheduler. corrected_predict[-1] is
+        # the LSTM output while the model beats the delayed CQI on the recent
+        # window, and the delayed CQI itself otherwise (the baseline branch;
+        # set not_train = True above to run the baseline for the whole run).
+        # The struct field is a uint8 CQI index, so keep it in 0..15.
+        new_cqi = int(min(15, max(0, corrected_predict[-1])))
         msgInterface.PySendBegin()
-        msgInterface.GetPy2CppStruct().new_wbCqi = CQI
+        msgInterface.GetPy2CppStruct().new_wbCqi = new_cqi
         msgInterface.PySendEnd()
-        print("set: %d" % corrected_predict[-1])
+        print("set: %d" % new_cqi)
 
 except Exception as e:
     exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -195,8 +200,11 @@ else:
             f.write("rate = %f %%\n" % (sum(right) / len(right)))
         f.write("MSE_T = %f %%\n" %
                 (simple_MSE(np.array(target[delta:]), np.array(target[:-delta]))))
-        f.write("MSE_p = %f %%\n" % (simple_MSE(
-            np.array(corrected_predict[delta:]), np.array(target[:delta]))))
+        # corrected_predict[i] is the value predicted for target[i]
+        n_cmp = min(len(corrected_predict), len(target))
+        if n_cmp:
+            f.write("MSE_p = %f %%\n" % (simple_MSE(
+                np.array(corrected_predict[:n_cmp]), np.array(target[:n_cmp]))))
 
 finally:
     print("Finally exiting...")

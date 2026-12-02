@@ -25,7 +25,12 @@ namespace ntnrrc
  *   TA(t) = 2 |s_hat(t) - p_hat| / c + T_C + T_D tau + T_V tau^2,   tau = t - t_epoch,
  * where s_hat is the satellite position propagated from the broadcast ECEF state vector with
  * the chosen model and p_hat is the UE's last GNSS fix. The UE is uplink synchronized while
- * tau does not exceed ul-SyncValidityDuration.
+ * tau does not exceed ul-SyncValidityDuration. These are the propagation terms of TS 38.213
+ * cl. 4.2 in seconds; N_TA, N_TA,offset and the Tc quantization are not modeled.
+ *
+ * With a legacy block (taFrame BeamCenter or SatelliteSubpoint, i.e. the BeamCenterLegacy
+ * reference mode) T_C already holds the service round trip to referencePosEcefM, so the UE
+ * adds 2 |s_hat - p_hat| / c - 2 |s_hat - ref| / c instead of the whole service round trip.
  *
  * Before this class no UE in the toolkit decoded SIB19, so none of its timing fields were ever
  * exercised by a receiver.

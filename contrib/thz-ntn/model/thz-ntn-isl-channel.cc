@@ -145,8 +145,11 @@ ThzNtnIslChannel::ComputeRelativeDoppler_Hz(Ptr<MobilityModel> satA,
     // Project relative velocity onto LOS direction (radial component)
     double radialVelocity = relVel.x * los.x + relVel.y * los.y + relVel.z * los.z;
 
-    // Doppler shift: f_d = f * v_radial / c
-    double doppler = m_frequency * radialVelocity / SPEED_OF_LIGHT;
+    // Doppler shift: f_d = -f * v_radial / c, with v_radial the range rate
+    // (positive when the satellites separate). A closing pair is received
+    // ABOVE the carrier, the same convention as ThzNtnPhy. The sign used to
+    // be inverted (positive when separating).
+    double doppler = -m_frequency * radialVelocity / SPEED_OF_LIGHT;
 
     NS_LOG_DEBUG("Doppler: " << doppler << " Hz (v_radial=" << radialVelocity
                  << " m/s, dist=" << distance / 1.0e3 << " km)");

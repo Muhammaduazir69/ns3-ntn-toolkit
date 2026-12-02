@@ -423,6 +423,70 @@ class SaginPerBundleDrainTest : public TestCase
     }
 };
 
+/// Audit 2 (custody storage): with custody transfer on, a full custodian
+/// refuses a new bundle (RFC 5050 6.3 reason 4, depleted storage) and never
+/// evicts a bundle it already holds (RFC 5050 5.10.1); without custody the
+/// queue keeps its drop-oldest policy. Runs under Simulator::Run().
+class SaginCustodyStorageTest : public TestCase
+{
+  public:
+    SaginCustodyStorageTest()
+        : TestCase("Audit 2: a full custodian refuses new bundles and keeps the ones it holds")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const uint32_t size = MakeBundle(1, 1000, 0)->GetSize();
+        Ptr<SaginCustodyQueue> q = CreateObject<SaginCustodyQueue>();
+        q->SetCapacityBytes(2 * size);
+        q->SetCustodyTransfer(true, Seconds(30), &IdOf);
+        std::vector<uint64_t> sent;
+        q->SetForwardCallback([&sent](Ptr<Packet> p) {
+            sent.push_back(IdOf(p));
+            return true;
+        });
+        Ptr<SaginCustodyQueue> plain = CreateObject<SaginCustodyQueue>();
+        plain->SetCapacityBytes(2 * size);
+        plain->SetForwardCallback([](Ptr<Packet>) { return true; });
+
+        Ptr<Packet> a = MakeBundle(1, 1000, 0);
+        Ptr<Packet> b = MakeBundle(1, 1000, 1);
+        Ptr<Packet> c = MakeBundle(1, 1000, 2);
+        Ptr<Packet> d = MakeBundle(1, 1000, 3);
+        bool offerC = true;
+        bool offerD = false;
+        Simulator::Schedule(Seconds(1), [&] {
+            q->Offer(a);
+            q->Offer(b);
+            offerC = q->Offer(c); // storage full: refused, a and b kept
+            plain->Offer(a->Copy());
+            plain->Offer(b->Copy());
+            plain->Offer(c->Copy()); // no custody: the oldest (a) is dropped
+        });
+        // Contact opens: a and b leave but stay held awaiting their signals,
+        // so storage is still full.
+        Simulator::Schedule(Seconds(2), [&] { q->SetContactUp(true); });
+        Simulator::Schedule(Seconds(3), [&] {
+            NS_TEST_EXPECT_MSG_EQ(q->Offer(c->Copy()), false, "still full while a, b await signals");
+            q->AcceptCustody(IdOf(a)); // frees a's storage
+            offerD = q->Offer(d);
+        });
+        Simulator::Run();
+        NS_TEST_ASSERT_MSG_EQ(offerC, false, "a full custodian refuses (depleted storage)");
+        NS_TEST_ASSERT_MSG_EQ(q->GetRefusedForSpace(), 2u, "two refusals for space");
+        NS_TEST_ASSERT_MSG_EQ(sent.size(), 3u, "a, b, then d forwarded; no held bundle dropped");
+        NS_TEST_ASSERT_MSG_EQ(sent[0], IdOf(a), "a kept and forwarded");
+        NS_TEST_ASSERT_MSG_EQ(sent[1], IdOf(b), "b kept and forwarded");
+        NS_TEST_ASSERT_MSG_EQ(offerD, true, "accepted once custody of a was released");
+        NS_TEST_ASSERT_MSG_EQ(q->GetAwaitingCustody(), 2u, "b and d held for their signals");
+        NS_TEST_ASSERT_MSG_EQ(plain->GetDroppedForSpace(), 1u, "no custody: drop-oldest kept");
+        NS_TEST_ASSERT_MSG_EQ(plain->GetInCustody(), 2u, "b and c queued");
+        Simulator::Destroy();
+    }
+};
+
 class SaginBpv7TestSuite : public TestSuite
 {
   public:
@@ -434,6 +498,7 @@ class SaginBpv7TestSuite : public TestSuite
         AddTestCase(new SaginBpv7ExpiryTest, TestCase::Duration::QUICK);
         AddTestCase(new SaginSabrRouterTest, TestCase::Duration::QUICK);
         AddTestCase(new SaginPerBundleDrainTest, TestCase::Duration::QUICK);
+        AddTestCase(new SaginCustodyStorageTest, TestCase::Duration::QUICK);
     }
 };
 

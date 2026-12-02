@@ -109,10 +109,15 @@ ThzNtnNyusimReference::Load()
     std::ifstream f(m_csvPath);
     if (!f.is_open())
     {
-        // Also try the absolute toolkit path so unit tests run from an
-        // arbitrary working directory still locate the bundled CSV.
-        const std::string fallback = std::string("/home/uzair/6g_ntn_ns3/ns-3-dev/")
-                                      + kDefaultRelativePath;
+        // Also try the copy next to this source file (../data/), so a run
+        // from an arbitrary working directory of the same source tree still
+        // locates the bundled CSV. Set THZ_NTN_NYUSIM_CSV for an installed
+        // tree.
+        const std::string src = __FILE__;
+        const std::size_t slash = src.find_last_of('/');
+        const std::string fallback =
+            (slash == std::string::npos ? std::string(".") : src.substr(0, slash)) +
+            "/../data/nyusim-140-reference.csv";
         f.open(fallback);
         if (!f.is_open())
         {

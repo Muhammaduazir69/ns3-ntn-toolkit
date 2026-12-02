@@ -22,6 +22,7 @@
 #include "ns3/ntn-flow-kpi-series.h"
 #include "ns3/applications-module.h"
 #include "ns3/ntn-tr38811-mobility-model.h"
+#include "ns3/contact-graph-scheduler.h"
 #include "ns3/sgp4-mobility-model.h"
 #include "ns3/walker-constellation.h"
 #include "ns3/core-module.h"
@@ -95,7 +96,13 @@ Tick()
     // Geometry contact gates (NOT a fabricated SINR): a hop forwards only while
     // in contact. error rate 0.0 = link up, 1.0 = out of contact (dropped).
     const bool gsl1 = ElevDeg(g_g1, g_satA) >= g_minElev;
-    const bool isl = (g_satA->GetDistanceFrom(g_satB) / 1e3) <= g_islRangeCapKm;
+    // Range cap plus the limb test the contact scheduler applies (ray clear
+    // of the atmosphere by IslMinTangentAltM, 80 km by default); the range
+    // alone accepted a chord through the atmosphere or the Earth.
+    const bool isl = (g_satA->GetDistanceFrom(g_satB) / 1e3) <= g_islRangeCapKm &&
+                     ntncon::ContactGraphScheduler::IsLimbClear(g_satA->GetPosition(),
+                                                                g_satB->GetPosition(),
+                                                                80.0e3);
     const bool gsl2 = ElevDeg(g_g2, g_satB) >= g_minElev;
     if (g_emGsl1)
     {
@@ -318,7 +325,8 @@ main(int argc, char* argv[])
     uint64_t txP = client->GetTxPackets();
     uint64_t rxP = ps->GetRxPackets();
     double rxBytes = ps->GetTotalRx();
-    double thrMbps = rxBytes * 8.0 / std::max(1.0, duration) / 1e6;
+    // The source is active from 1.0 s to duration - 0.5 s.
+    double thrMbps = rxBytes * 8.0 / std::max(1.0, duration - 1.5) / 1e6;
     double meanDelayMs = ps->GetMeanDelayMs();
     double delivery = (txP > 0) ? (double)rxP / txP : 0.0;
 

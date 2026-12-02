@@ -84,7 +84,9 @@ Vector
 HapsTrajectoryMobilityModel::ToEnu(const HapsTrajectorySample& s) const
 {
     const double cosLatRef = std::cos(m_latRefDeg * DEG_TO_RAD);
-    const double east = (s.lon_deg - m_lonRefDeg) * DEG_TO_RAD *
+    double dLonDeg = s.lon_deg - m_lonRefDeg;
+    dLonDeg -= 360.0 * std::round(dLonDeg / 360.0); // antimeridian
+    const double east = dLonDeg * DEG_TO_RAD *
                           R_EARTH_M * cosLatRef;
     const double north =
         (s.lat_deg - m_latRefDeg) * DEG_TO_RAD * R_EARTH_M;

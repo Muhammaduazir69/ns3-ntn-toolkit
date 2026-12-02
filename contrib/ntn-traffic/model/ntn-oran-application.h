@@ -59,6 +59,8 @@ class NtnOranApplication : public Application
     ~NtnOranApplication() override;
 
     void SetRemote(const Address& addr) { m_remote = addr; }
+    /// Destination set by SetRemote().
+    const Address& GetRemote() const { return m_remote; }
     void SetProfile(Profile p) { m_profile = p; }
     void SetFlowIdentity(uint8_t fiveQi, uint8_t sst, uint32_t sd, uint16_t srcId, uint16_t dstId);
 
@@ -86,6 +88,10 @@ class NtnOranApplication : public Application
     /// plane deliberately never sent.
     void SetTransmitEnabled(bool enabled) { m_txEnabled = enabled; }
     bool GetTransmitEnabled() const { return m_txEnabled; }
+
+    /// Fix the random stream of the Poisson inter-arrival variable (POISSON_BACKGROUND).
+    /// \return the number of streams used (1)
+    int64_t AssignStreams(int64_t stream) override;
 
     uint32_t GetTxPackets() const { return m_seq; }
     uint64_t GetTxBytes() const { return m_txBytes; }
@@ -127,6 +133,7 @@ class NtnOranApplication : public Application
     uint64_t m_txBytes{0};
     Time m_resolvedPeriod{Seconds(0)};
     Ptr<ExponentialRandomVariable> m_expVar;
+    int64_t m_expStream{-1}; ///< stream set by AssignStreams (-1: automatic)
 
     TracedCallback<Ptr<const Packet>> m_txTrace;
 };

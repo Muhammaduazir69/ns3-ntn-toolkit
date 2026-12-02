@@ -5,7 +5,8 @@
 #ifndef NTN_FAPI_SAP_BRIDGE_H
 #define NTN_FAPI_SAP_BRIDGE_H
 
-// NtnFapiSapBridge — a REAL FAPI L1/L2 boundary for a live mmwave NR cell.
+// NtnFapiSapBridge: a passive FAPI tap on the MAC-PHY SAP of a live mmwave cell
+// (contrib/mmwave, not contrib/nr).
 //
 // Audit gap F1/F3 + CI gate 15: ntn-fapi was a header-only struct library whose
 // example built DL_TTI / TX_DATA / RX_DATA / CRC.indication as local variables
@@ -26,13 +27,18 @@
 //                    DCI(s) the scheduler produced (rnti, mcs, tbSize, and the
 //                    REAL mmwave HARQ process id).
 //
-// The reverse direction (RX_DATA.indication / CRC.indication, msg-ids 0x85/0x86)
-// is emitted from the real PHY reception path: feed OnPhyRx() the mmwave
-// RxPacketTraceParams the error model already computed (m_corrupt == real decode
-// outcome). Each FAPI message thus has a REAL producer and a REAL consumer tied
-// to actual slot timing, and the request->indication latency (SLOT.indication ->
-// DL_TTI.request -> CRC.indication, aligned by SFN/slot) is measurable off the
-// SAP — that latency IS CI gate 15.
+// The reverse direction is fed from the UE-side DOWNLINK decode trace: give
+// OnPhyRx() the mmwave RxPacketTraceParams the error model already computed
+// (m_corrupt == real decode outcome). The bridge records each decode in
+// RX_DATA.indication / CRC.indication shaped structs (msg-ids 0x85/0x86).
+// These are UE-side PDSCH decode outcomes, NOT the SCF messages of the same
+// name: in SCF FAPI 222.10.02 CRC.indication and RX_DATA.indication report
+// PUSCH reception at the gNB, and a PDSCH outcome reaches L2 as HARQ-ACK in
+// UCI.indication, which this module does not emit. The latency the bridge
+// reports (CI gate 15) is therefore DL_TTI.request emission to the UE PDSCH
+// decode of the same SFN/slot, a scheduling-to-decode time, not a FAPI
+// request/response turnaround. No PHY consumes any FAPI struct: dropping or
+// changing one cannot affect the radio.
 //
 // The decorators forward every SAP call unchanged and only RECORD the FAPI
 // struct as a side effect, so they observe the real mmwave slot timing without
@@ -76,10 +82,11 @@ class NtnFapiSapBridge : public Object
     NtnFapiSapBridge();
     ~NtnFapiSapBridge() override;
 
-    // ---- P5 phase (bring-up) --------------------------------------------
-    /// Consume a CONFIG.request: populate CarrierConfig/CellConfig from the real
-    /// mmwave PHY configuration so the claim "FAPI configures the PHY" is true.
-    /// Called by InstallEnb() from the live MmWavePhyMacCommon + cell id.
+    // ---- Carrier / cell configuration record -----------------------------
+    /// Store a CarrierConfig/CellConfig. InstallEnb() calls this with values
+    /// READ from the live MmWavePhyMacCommon and the cell id. It does not
+    /// configure the PHY and no P5 message (CONFIG.request, START.request) is
+    /// modeled; the structs mirror what the PHY already runs with.
     void Configure(const CarrierConfig& carrier, const CellConfig& cell);
     bool IsConfigured() const { return m_configured; }
     const CarrierConfig& GetCarrierConfig() const { return m_carrier; }
@@ -87,14 +94,16 @@ class NtnFapiSapBridge : public Object
 
     // ---- Install (call once, AFTER NtnRealStackHelper::Build) -----------
     /// Interpose the two forwarding decorators on the enb device's primary
-    /// component carrier. Reads the real config for the P5 CONFIG.request.
+    /// component carrier. Reads the real PHY config into CarrierConfig/CellConfig.
     void InstallEnb(Ptr<mmwave::MmWaveEnbNetDevice> enb);
 
     // ---- Reverse path (real PHY reception) ------------------------------
-    /// Emit FAPI RX_DATA.indication + CRC.indication from the real per-TB decode
-    /// (mmwave RxPacketTraceParams; m_corrupt == real error-model outcome). Wire
-    /// this to the UE DlSpectrumPhy RxPacketTraceUe trace. Only TBs for uePhyRnti
-    /// (0 == accept any) are consumed.
+    /// Record a per-TB decode (mmwave RxPacketTraceParams; m_corrupt == real
+    /// error-model outcome) as RX_DATA.indication / CRC.indication shaped
+    /// structs. Wire this to the UE DlSpectrumPhy RxPacketTraceUe trace: the
+    /// records are then UE-side PDSCH decode outcomes (see the file comment).
+    /// RX_DATA is counted only (no trace source, no payload bytes). Only TBs
+    /// for uePhyRnti (0 == accept any) are consumed.
     void OnPhyRx(const mmwave::RxPacketTraceParams& p);
     void SetUeRnti(uint16_t rnti) { m_ueRnti = rnti; }
 
@@ -151,6 +160,9 @@ class NtnFapiSapBridge : public Object
     uint64_t GetTxDataRequestCount() const { return m_txDataCount; }
     uint64_t GetTxDataBytes() const { return m_txDataBytes; }
     uint64_t GetRachIndicationCount() const { return m_rachCount; }
+    /// RACH.indications whose TA residual exceeded the 0..3846 command range and
+    /// were therefore reported with timingAdvance = 0xFFFF (invalid).
+    uint64_t GetRachTaOutOfRangeCount() const { return m_rachTaOutOfRange; }
 
     const UlTtiRequest& LastUlTti() const { return m_lastUlTti; }
     const TxDataRequest& LastTxData() const { return m_lastTxData; }
@@ -173,7 +185,8 @@ class NtnFapiSapBridge : public Object
     /// Residual expressed in T_C units of TS 38.211 section 4.1. FAPI-6: the
     /// RACH.indication timingAdvance field carries the TS 38.213 section 4.2 TA
     /// command index instead (units of 16 * 64 * T_c / 2^mu, 0..3846); the
-    /// bridge converts when it fills that field.
+    /// bridge converts when it fills that field and writes 0xFFFF (invalid)
+    /// when the residual is outside that range.
     uint32_t GetResidualTaInTc() const;
 
     // ---- Provenance of the SAP latency (FAPI-2) --------------------------
@@ -203,8 +216,8 @@ class NtnFapiSapBridge : public Object
     double GetOneWayPropagationFloorSec() const { return m_oneWayFloorSec; }
 
     // ---- Latency (seconds), SAP-measured, SFN/slot aligned --------------
-    /// request->indication latency of the most recent matched slot:
-    /// CRC.indication time - DL_TTI.request time. NaN until one match exists.
+    /// DL_TTI.request emission to UE PDSCH decode of the most recent matched
+    /// slot (one sample per slot, first TB decoded). NaN until one match exists.
     double GetLastSapLatencySec() const { return m_lastLatSec; }
     double GetMeanSapLatencySec() const
     {
@@ -306,9 +319,9 @@ class NtnFapiSapBridge : public Object
     TxDataRequest m_lastTxData{};
     RachIndication m_lastRach{};
 
-    // Slot the MAC is currently filling. SendMacPdu carries no SFN of its own,
-    // so TX_DATA.request is stamped with the slot the PHY last indicated,
-    // which is the slot the MAC is building for.
+    // Slot the PHY last indicated. Used to stamp RACH.indication, and as the
+    // TX_DATA.request fallback for a MAC PDU without an MmWaveMacPduTag (the
+    // tag carries the slot the PDU was built for, which is ahead of this one).
     mmwave::SfnSf m_currentSfn{};
     bool m_haveCurrentSfn{false};
     /// Preamble id the UE last sent, so RACH.indication reports the real one
@@ -331,6 +344,7 @@ class NtnFapiSapBridge : public Object
     uint64_t m_txDataCount{0};
     uint64_t m_txDataBytes{0};
     uint64_t m_rachCount{0};
+    uint64_t m_rachTaOutOfRange{0};
 
     uint64_t m_latCount{0};
     double m_latSumSec{0.0};

@@ -4,7 +4,7 @@
 //
 // NR PC5 sidelink (V1) — vehicles broadcast SAE J2735 BSMs directly over PC5
 // with autonomous Mode-2 resource selection (TS 38.321 §5.22), NO gNB in the
-// loop. Reports the TS 38.885 KPI: Packet Reception Ratio (PRR) vs distance.
+// loop. Reports the TR 37.885 KPI: Packet Reception Ratio (PRR) vs distance.
 //
 // Contrast with ntn-v2x-real-stack (Uu relay via a satellite gNB): here the V2V
 // safety layer is genuine sidelink — sensing-based selection, half-duplex, and
@@ -462,7 +462,7 @@ main(int argc, char* argv[])
     std::printf("#   PC5 latency (arrival->rx): mean %.3f ms, max %.3f ms over %llu receptions\n",
                 ch->GetMeanDelayMs(), ch->GetMaxDelayMs(),
                 static_cast<unsigned long long>(ch->GetDelaySampleCount()));
-    std::printf("#   PRR (TS 38.885) by distance:\n");
+    std::printf("#   PRR (TR 37.885) by distance:\n");
     for (double r : {50.0, 100.0, 200.0, 300.0, 500.0})
     {
         std::printf("#     within %4.0f m : PRR = %.3f\n", r, ch->GetPrrWithinRange(r));

@@ -15,6 +15,7 @@
 #include "ns3/ntn-geocentric-mobility-adapter.h"
 #include "ns3/ntn-range-delay-channel.h"
 #include "ns3/ntn-sat-link-error-model.h"
+#include "ns3/ntn-xn-handover.h"
 #include "ns3/orbital-elements.h"
 #include "ns3/node.h"
 #include "ns3/packet.h"
@@ -408,8 +409,9 @@ class SatLinkGateAndModcodTest : public TestCase
  * object lives on; the cache stamped at the end of the first run used to have
  * a negative age in the second and was taken as fresh, so the second run saw
  * the first run's last position (about 450 km off after 60 s at 7.6 km/s).
- * Normal path: the second run reads the true t = 0 position and the cache is
- * still used within its granule. Failure path: an epoch re-anchored between
+ * Normal path: the second run reads the true t = 0 position, and within its
+ * granule the cached state is advanced to the read instant (it is not frozen).
+ * Failure path: an epoch re-anchored between
  * runs (the canyon workaround) is honored too.
  */
 class Sgp4CacheAcrossRunsTest : public TestCase
@@ -460,8 +462,10 @@ class Sgp4CacheAcrossRunsTest : public TestCase
                               "the satellite moved far in run 1 (a reuse would show)");
         NS_TEST_ASSERT_MSG_LT(Dist(start2, ref0), 1e-3,
                               "run 2 starts at the true t = 0 position, not run 1's last");
-        // Within the 100 ms granule the cached (inertial) state is still served.
-        NS_TEST_ASSERT_MSG_LT(Dist(eciLater, eci0), 1e-9, "cache used within its granule");
+        // Within the 100 ms granule the cached inertial state is advanced to
+        // the read instant: 50 ms at about 7.6 km/s.
+        NS_TEST_ASSERT_MSG_GT(Dist(eciLater, eci0), 350.0, "position advances inside a granule");
+        NS_TEST_ASSERT_MSG_LT(Dist(eciLater, eci0), 410.0, "by v x 50 ms");
 
         // Failure path: an epoch re-anchored between runs (+600 s) is honored.
         const double base = sat->SimBaseUnix();
@@ -482,6 +486,296 @@ class Sgp4CacheAcrossRunsTest : public TestCase
     }
 };
 
+/**
+ * Position cache continuity. The propagator runs once per 100 ms grain; the
+ * position served inside a grain used to be the frozen inertial state, so it
+ * moved only with Earth rotation and then stepped by about 760 m at the next
+ * grain while the velocity accessor reported 7.6 km/s. Normal path: sampled
+ * every 1 ms, position and velocity match the exact propagator state. Failure
+ * path: no 1 ms step is shorter or longer than orbital motion allows.
+ */
+class Sgp4CacheContinuityTest : public TestCase
+{
+  public:
+    Sgp4CacheContinuityTest()
+        : TestCase("SGP4 position is continuous and velocity-consistent inside a cache grain")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<Sgp4MobilityModel> sat = MakeSat();
+        double maxPosErr = 0.0;
+        double maxVelErr = 0.0;
+        double minStep = 1e9;
+        double maxStep = 0.0;
+        bool have = false;
+        Vector prev;
+        for (uint32_t i = 0; i <= 350; ++i)
+        {
+            Simulator::Schedule(MilliSeconds(i), [&]() {
+                const Vector p = sat->GetPosition();
+                const Vector v = sat->GetVelocity();
+                Vector pe;
+                Vector ve;
+                sat->GetEcefStateAt(Seconds(0), pe, ve);
+                maxPosErr = std::max(maxPosErr, CalculateDistance(p, pe));
+                maxVelErr = std::max(maxVelErr, CalculateDistance(v, ve));
+                if (have)
+                {
+                    const double step = CalculateDistance(p, prev);
+                    minStep = std::min(minStep, step);
+                    maxStep = std::max(maxStep, step);
+                }
+                prev = p;
+                have = true;
+            });
+        }
+        Simulator::Stop(Seconds(0.4));
+        Simulator::Run();
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_LT(maxPosErr, 1e-3, "cached position within 1 mm of the exact state");
+        NS_TEST_ASSERT_MSG_LT(maxVelErr, 1e-2, "cached velocity within 1 cm/s of the exact state");
+        NS_TEST_ASSERT_MSG_GT(minStep, 6.5, "no frozen 1 ms step (Earth-fixed speed is 7 m/ms)");
+        NS_TEST_ASSERT_MSG_LT(maxStep, 8.5, "no jump at a grain boundary");
+    }
+};
+
+/**
+ * Element-set bookkeeping of Sgp4MobilityModel. Normal path: a generated
+ * element set runs SGP4 and keeps its catalog number above 99999; a valid TLE
+ * raises no checksum count. Failure paths: a corrupted digit is counted;
+ * SetElements() after SetTle() flies the new elements (it used to keep the
+ * old TLE); a rejected SetElementsSgp4() falls back to Kepler + J2; SetTle()
+ * on a Copy() leaves the original alone.
+ */
+class Sgp4ElementSetStateTest : public TestCase
+{
+  public:
+    Sgp4ElementSetStateTest()
+        : TestCase("Sgp4MobilityModel: SetElements after SetTle, Copy, catalog number, checksum count")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        WalkerConfig cfg;
+        cfg.num_planes = 1;
+        cfg.total_sats = 20;
+        cfg.altitude_km = 550.0;
+        cfg.inclination_deg = 53.0;
+        cfg.epoch_unix_s = 1735689600.0;
+        const auto els = WalkerConstellation::BuildDelta(cfg);
+        KeplerianElements el = els[0];
+        el.norad_id = 99000u + 1583u; // slot 1583 of a 72 x 22 shell
+        const KeplerianElements other = els[5]; // a quarter orbit ahead
+
+        Ptr<Sgp4MobilityModel> gen = CreateObject<Sgp4MobilityModel>();
+        NS_TEST_ASSERT_MSG_EQ(gen->SetElementsSgp4(el), true, "generated elements run SGP4");
+        NS_TEST_ASSERT_MSG_EQ(gen->GetNoradId(), 100583u, "catalog number kept beyond five digits");
+        NS_TEST_ASSERT_MSG_EQ(gen->GetTleChecksumMismatchCount(), 0u, "synthesized TLE checks out");
+
+        TleRecord tle;
+        TleRecord otherTle;
+        NS_TEST_ASSERT_MSG_EQ(MakeTleFromElements(el, tle), true, "TLE formed");
+        NS_TEST_ASSERT_MSG_EQ(MakeTleFromElements(other, otherTle), true, "second TLE formed");
+        NS_TEST_ASSERT_MSG_EQ(tle.ChecksumOk(), true, "valid checksum");
+        TleRecord bad = tle;
+        bad.line2[12] = (bad.line2[12] == '1') ? '2' : '1'; // one inclination digit
+        NS_TEST_ASSERT_MSG_EQ(bad.ChecksumOk(), false, "one changed digit fails the checksum");
+        const uint64_t total0 = Sgp4MobilityModel::GetTotalTleChecksumMismatchCount();
+        Ptr<Sgp4MobilityModel> corrupted = CreateObject<Sgp4MobilityModel>();
+        NS_TEST_ASSERT_MSG_EQ(corrupted->SetTle(bad), true, "loaded as given, not rejected");
+        NS_TEST_ASSERT_MSG_EQ(corrupted->GetTleChecksumMismatchCount(), 1u, "and counted");
+        NS_TEST_ASSERT_MSG_EQ(Sgp4MobilityModel::GetTotalTleChecksumMismatchCount(),
+                              total0 + 1,
+                              "process-wide count");
+
+        // SetElements() after SetTle().
+        Ptr<Sgp4MobilityModel> reused = CreateObject<Sgp4MobilityModel>();
+        reused->SetTle(tle);
+        NS_TEST_ASSERT_MSG_EQ(reused->IsUsingSgp4(), true, "TLE on SGP4");
+        reused->SetElements(other);
+        Ptr<Sgp4MobilityModel> ref = CreateObject<Sgp4MobilityModel>();
+        ref->SetElements(other);
+        NS_TEST_ASSERT_MSG_EQ(reused->IsUsingSgp4(), false, "old TLE dropped");
+        NS_TEST_ASSERT_MSG_LT(CalculateDistance(reused->GetPosition(), ref->GetPosition()),
+                              1e-6,
+                              "flies the new elements");
+
+        // SetElementsSgp4() that cannot form a TLE (more than 100 rev/day).
+        KeplerianElements low = other;
+        low.semi_major_axis_m = 1.0e6;
+        Ptr<Sgp4MobilityModel> rejected = CreateObject<Sgp4MobilityModel>();
+        rejected->SetTle(tle);
+        NS_TEST_ASSERT_MSG_EQ(rejected->SetElementsSgp4(low), false, "rejected");
+        NS_TEST_ASSERT_MSG_EQ(rejected->IsUsingSgp4(), false, "Kepler + J2 on the given elements");
+        NS_TEST_ASSERT_MSG_EQ(rejected->GetElements().semi_major_axis_m, 1.0e6, "elements installed");
+
+        // Copy() owns its SGP4 record.
+        Ptr<Sgp4MobilityModel> orig = CreateObject<Sgp4MobilityModel>();
+        orig->SetTle(tle);
+        Ptr<Sgp4MobilityModel> copy = DynamicCast<Sgp4MobilityModel>(orig->Copy());
+        NS_TEST_ASSERT_MSG_EQ((copy != nullptr), true, "copy is an Sgp4MobilityModel");
+        copy->SetTle(otherTle);
+        Ptr<Sgp4MobilityModel> origRef = CreateObject<Sgp4MobilityModel>();
+        origRef->SetTle(tle);
+        NS_TEST_ASSERT_MSG_LT(CalculateDistance(orig->GetPosition(), origRef->GetPosition()),
+                              1e-6,
+                              "original unchanged by SetTle() on its copy");
+        NS_TEST_ASSERT_MSG_GT(CalculateDistance(orig->GetPosition(), copy->GetPosition()),
+                              1.0e6,
+                              "the copy flies the other orbit");
+        Simulator::Destroy();
+    }
+};
+
+/**
+ * Scheduler elevation at zenith. For a satellite on the station's ellipsoid
+ * normal the sine ratio rounds above 1 for about one station in eight and the
+ * unclamped asin returned NaN, which the gate reads as "below the mask".
+ */
+class SchedulerZenithElevationTest : public TestCase
+{
+  public:
+    SchedulerZenithElevationTest()
+        : TestCase("ContactGraphScheduler: elevation at exact zenith is 90 deg, never NaN")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        uint32_t bad = 0;
+        uint32_t n = 0;
+        for (double lat = -89.0; lat <= 89.0; lat += 0.37)
+        {
+            for (double lon = -179.0; lon <= 179.0; lon += 7.3)
+            {
+                const double la = lat * M_PI / 180.0;
+                const double lo = lon * M_PI / 180.0;
+                const double nn = kEarthRadiusM / std::sqrt(1.0 - kWgs84E2 * std::sin(la) * std::sin(la));
+                const double h = 550.0e3;
+                const Vector sat((nn + h) * std::cos(la) * std::cos(lo),
+                                 (nn + h) * std::cos(la) * std::sin(lo),
+                                 (nn * (1.0 - kWgs84E2) + h) * std::sin(la));
+                const double el = ContactGraphScheduler::ElevationFromEcef(sat, lat, lon, 0.0);
+                ++n;
+                if (!(el > 89.999 && el < 90.001))
+                {
+                    ++bad;
+                }
+            }
+        }
+        NS_TEST_ASSERT_MSG_GT(n, 20000u, "enough stations to hit the rounding case");
+        NS_TEST_ASSERT_MSG_EQ(bad, 0u, "every zenith satellite reads 90 deg");
+    }
+};
+
+/**
+ * ISL look-ahead at start with SetIslRefreshEvery(k > 1). The first look-ahead
+ * was not an ISL refresh tick, so a transition in (0, (k - 1) dt] was emitted
+ * late, just after the first refresh tick. Two satellites of adjacent planes
+ * close on each other; the cap is their range at t = 2.5 s, so the link must
+ * come up at 2.5 s with dt = 1 s and k = 5 (it used to come up at about 4 s).
+ */
+class SchedulerIslRefreshStartTest : public TestCase
+{
+  public:
+    SchedulerIslRefreshStartTest()
+        : TestCase("ContactGraphScheduler: ISL look-ahead covers the first refresh interval")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        WalkerConfig cfg;
+        cfg.num_planes = 72;
+        cfg.total_sats = 72 * 22;
+        cfg.phasing_f = 1;
+        cfg.altitude_km = 550.0;
+        cfg.inclination_deg = 53.0;
+        cfg.epoch_unix_s = 1735689600.0;
+        const auto els = WalkerConstellation::BuildDelta(cfg);
+        Ptr<Sgp4MobilityModel> a = CreateObject<Sgp4MobilityModel>();
+        Ptr<Sgp4MobilityModel> b = CreateObject<Sgp4MobilityModel>();
+        a->SetElements(els[0]);
+        b->SetElements(els[22]);
+        // Ten minutes past the node, where the two planes converge.
+        a->SetSimulationEpochUnix(cfg.epoch_unix_s + 600.0);
+        b->SetSimulationEpochUnix(cfg.epoch_unix_s + 600.0);
+        auto rangeAt = [&](double t) {
+            Vector pa;
+            Vector pb;
+            Vector v;
+            a->GetEcefStateAt(Seconds(t), pa, v);
+            b->GetEcefStateAt(Seconds(t), pb, v);
+            return CalculateDistance(pa, pb);
+        };
+        NS_TEST_ASSERT_MSG_GT(rangeAt(0.0) - rangeAt(5.0), 100.0, "the pair closes by over 100 m in 5 s");
+        Ptr<ContactGraphScheduler> s = CreateObject<ContactGraphScheduler>();
+        s->SetSamplingInterval(Seconds(1.0));
+        s->SetTransitionResolution(MilliSeconds(10));
+        s->SetIslRefreshEvery(5);
+        s->SetMaxIslRangeM(rangeAt(2.5));
+        s->RegisterSatellite(0, a);
+        s->RegisterSatellite(1, b);
+        s->RegisterIslCandidate(0, 1, true);
+        std::vector<Ev> ev;
+        s->m_contactUp.ConnectWithoutContext(MakeBoundCallback(&Rec, &ev));
+        s->m_contactDown.ConnectWithoutContext(MakeBoundCallback(&Rec, &ev));
+        s->Start();
+        Simulator::Stop(Seconds(8.0));
+        Simulator::Run();
+        s->Stop();
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_EQ(ev.size(), 1u, "one ISL transition");
+        NS_TEST_ASSERT_MSG_EQ(std::get<3>(ev.front()), true, "the link comes up");
+        NS_TEST_ASSERT_MSG_EQ_TOL(std::get<0>(ev.front()) * 1e-9, 2.5, 0.05, "at its own instant");
+    }
+};
+
+/**
+ * HANDOVER CANCEL with colliding UE XnAP IDs. Each node numbers its own
+ * source-role handovers, so two nodes may both use ID 7. A cancel from the
+ * peer (the peer's ID 7) used to erase this node's own pending handover 7.
+ */
+class XnCancelCollidingIdTest : public TestCase
+{
+  public:
+    XnCancelCollidingIdTest()
+        : TestCase("NtnXnHandover: a received HANDOVER CANCEL leaves the local source table alone")
+    {
+    }
+
+  private:
+    void Drop(uint32_t /*peer*/, NtnXnapHeader /*h*/, Time /*delay*/)
+    {
+    }
+
+    void DoRun() override
+    {
+        Ptr<NtnXnHandover> b = CreateObject<NtnXnHandover>();
+        b->SetGnbId(2);
+        b->SetPeerDelay(1, MilliSeconds(5));
+        b->SetSendCallback(MakeCallback(&XnCancelCollidingIdTest::Drop, this));
+        NS_TEST_ASSERT_MSG_EQ(b->StartHandover(7, 1, 0x1234, 10, 20, 0), true, "started");
+        NS_TEST_ASSERT_MSG_EQ(b->GetPendingCount(), 1u, "own handover 7 pending");
+        NtnXnapHeader cancel;
+        cancel.SetMessageType(XnapMessageType::HandoverCancel);
+        cancel.SetSourceUeXnapId(7); // the PEER's handover 7
+        cancel.SetSourceGnbId(1);
+        cancel.SetTargetGnbId(2);
+        b->Receive(cancel);
+        NS_TEST_ASSERT_MSG_EQ(b->GetCancelsReceived(), 1u, "cancel seen in the target role");
+        NS_TEST_ASSERT_MSG_EQ(b->GetPendingCount(), 1u, "own handover 7 still pending");
+        Simulator::Destroy();
+    }
+};
+
 class NtnConstellationExactLinkTestSuite : public TestSuite
 {
   public:
@@ -493,6 +787,11 @@ class NtnConstellationExactLinkTestSuite : public TestSuite
         AddTestCase(new SchedulerIslMarginSkipTest, Duration::QUICK);
         AddTestCase(new SatLinkGateAndModcodTest, Duration::QUICK);
         AddTestCase(new Sgp4CacheAcrossRunsTest, Duration::QUICK);
+        AddTestCase(new Sgp4CacheContinuityTest, Duration::QUICK);
+        AddTestCase(new Sgp4ElementSetStateTest, Duration::QUICK);
+        AddTestCase(new SchedulerZenithElevationTest, Duration::QUICK);
+        AddTestCase(new SchedulerIslRefreshStartTest, Duration::QUICK);
+        AddTestCase(new XnCancelCollidingIdTest, Duration::QUICK);
     }
 };
 

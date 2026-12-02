@@ -159,7 +159,9 @@ NtnXnHandover::Receive(NtnXnapHeader msg)
     case XnapMessageType::SnStatusTransfer: {
         // TARGET role: record the sequence state, then release the source's
         // context. Without the SN and HFN the target cannot resume the
-        // sequence, and the handover is lossless in name only.
+        // sequence, and the handover is lossless in name only. TS 38.300
+        // 9.2.3.2 places the release after the NG path switch, which this
+        // class does not model (see the class comment).
         m_lastDlSn = msg.GetDlPdcpSn();
         m_lastHfn = msg.GetHfn();
         NtnXnapHeader rel;
@@ -207,7 +209,13 @@ NtnXnHandover::Receive(NtnXnapHeader msg)
     }
 
     case XnapMessageType::HandoverCancel:
-        m_pending.erase(msg.GetSourceUeXnapId());
+        // TARGET role (TS 38.423 clause 8.2.4). This endpoint keeps no
+        // target-side context, so there is nothing to release. m_pending is
+        // this node's own SOURCE-role table, keyed by its own UE XnAP IDs:
+        // erasing the peer's ID from it deleted an unrelated local handover
+        // whenever both nodes used the same ID, and its completion callback
+        // then never fired.
+        ++m_cancelRecv;
         break;
     }
 }

@@ -51,6 +51,12 @@ class V2xLeoDirect : public Object
     void SetNoiseFloorDbm(double dbm);
 
     /// Compute one link-budget snapshot.
+    ///
+    /// Frame: both positions must be in one local z-up (ENU) frame. The
+    /// elevation is atan2(dz, horizontal distance), which is wrong for ECEF
+    /// positions (no warning is given). The budget is a DOWNLINK one
+    /// (satellite EIRP to the vehicle noise floor); V2xLeoRelay also uses it as
+    /// the test of whether a vehicle reaches the satellite on its uplink.
     V2xLinkBudget Compute(Ptr<MobilityModel> vehicle,
                           Ptr<MobilityModel> sat) const;
 

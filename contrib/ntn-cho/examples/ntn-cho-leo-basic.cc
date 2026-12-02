@@ -1,8 +1,9 @@
 /* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 // SPDX-License-Identifier: GPL-2.0-only
 //
-// ntn-cho-leo-basic — smoke test for the CHO algorithm on a REAL mmwave NR NTN
-// cell (NtnRealStackHelper: SpectrumPhy + MAC + HARQ + RLC/PDCP + RRC + EPC).
+// ntn-cho-leo-basic: smoke test for the CHO algorithm on REAL NR NTN cells
+// (NtnRealStackHelper; 5G-LENA nr FR1 by default, mmwave FR2 with
+// --radio=mmwave: SpectrumPhy + MAC + HARQ + RLC/PDCP + RRC + core).
 // Real UDP traffic flows over the radio toward the UEs; the CHO algorithm is
 // exercised on a 200 ms cadence and fed MEASURED inputs only (Wave 2 M1, P0-2):
 // the serving SINR at UE 0's PHY and the candidate from UE 0's TS 38.331 5.5.5
@@ -10,6 +11,14 @@
 // EXECUTED as a real X2 reconfiguration-with-sync (--execute=1, the default),
 // and the handover KPIs are measured from the UE RRC traces (handover_events.csv).
 // Emits an honest sim_health.csv whose SINR/TBLER carry phy-trace provenance.
+//
+// What the default run does: the serving satellite starts at zenith over the
+// UEs and the in-plane neighbour 4.5 degrees behind it approaches. The
+// tte-aware trigger admits the neighbour once a measurement report gives it a
+// usable SINR, because its predicted time to exit (about 200 s) is longer than
+// the serving cell's (about 130 s), and the handover is executed over X2 in the
+// first seconds of the run. --trigger=a3 and --trigger=location (D1 thresholds
+// on the moving beam center, 50 km) do not fire inside the 12 s default.
 
 #include "ns3/core-module.h"
 #include "ns3/mobility-module.h"
@@ -49,7 +58,10 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("simTime", "Simulation time in seconds", simTime);
-    cmd.AddValue("trigger", "CHO trigger: a3|location|tte-aware", triggerType);
+    cmd.AddValue("trigger",
+                 "CHO trigger: a3|location|tte-aware (location = D1 thresholds on the moving "
+                 "beam center; no fixed reference locations are configured)",
+                 triggerType);
     cmd.AddValue("tteMinimum", "Minimum TTE in seconds", tteMinimum);
     cmd.AddValue("numUes", "Number of UEs", numUes);
     cmd.AddValue("satEirpDbm", "-1 = TR 38.821 Set-1 S-band EIRP density (34 dBW/MHz); otherwise conducted power at the array input (dBm)", satEirpDbm);
@@ -118,7 +130,7 @@ main(int argc, char* argv[])
     // trigger is tte-aware, which needs that estimator, so out of the box this
     // aborted on the guard in EvaluateConditions(). Created below instead.
 
-    // ---- Nodes: one Kepler+J2-secular serving satellite (real mmwave gNB) +
+    // ---- Nodes: serving and neighbour satellites (real gNBs) +
     //      TR 38.811 UEs (Vallado SGP4 available via Sgp4MobilityModel::SetUseVallado) ----
     ns3::ntncon::WalkerConfig wcfg;
     wcfg.num_planes = 1;
@@ -182,7 +194,21 @@ main(int argc, char* argv[])
                         "CHO predictor still has stationary satellites");
     }
 
+    // Compare exit times over the whole pass instead of tying both cells at
+    // the 120 s default horizon (see NtnTteEstimator MaxPredictionWindow).
+    ntnHelper->GetTteEstimator()->SetAttribute("MaxPredictionWindow", TimeValue(Seconds(600.0)));
+
     Ptr<NtnChoAlgorithm> choAlgo = ntnHelper->CreateChoAlgorithm();
+    {
+        // Earth-moving cells have no fixed reference location, so the
+        // time-to-exit trigger admits on quality and predicted exit alone.
+        // Gated on D1 it could not fire here: the D1 reference is the
+        // neighbour's sub-satellite point, about 500 km away at t = 0 and
+        // closing at about 7 km/s, against a 50 km threshold and a 12 s run.
+        NtnChoAlgorithm::ChoConfig cfg = choAlgo->GetConfig();
+        cfg.tteRequireD1 = false;
+        choAlgo->Configure(cfg);
+    }
 
     // TR 38.811 class mobility (real MobilityModel) under the t=0 sub-point.
     double subLat, subLon, subAlt;

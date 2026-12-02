@@ -1204,6 +1204,37 @@ main(int argc, char* argv[])
         std::stringstream body;
         body << tf.rdbuf();
         ns3::ntncon::ParseTleStream(body.str(), tles);
+        NS_ABORT_MSG_IF(tles.empty(), "--tle: no element set could be read from " << tleFile);
+        // The +Grid below is built from --planes and --perPlane and indexes
+        // the satellites by plane * perPlane + slot.
+        NS_ABORT_MSG_IF(edgeFile.empty() && tles.size() != planes * perPlane,
+                        "--tle holds " << tles.size() << " element sets but --planes x --perPlane is "
+                                       << planes * perPlane
+                                       << "; pass matching values or an --edges file");
+        // The predictor below perturbs Walker elements; for a TLE shell it
+        // would fly copies of one unrelated Walker orbit.
+        NS_ABORT_MSG_IF(predSigmaKm > 0, "--predSigmaKm is not supported together with --tle");
+        // With --tle the shell altitude comes from the element sets, not from
+        // --altKm (whose 550 km default sized a 1200 km OneWeb shell for a
+        // 550 km slant and the LEO-600 EIRP class). The mean semi-major axis
+        // minus the WGS-84 equatorial radius is used for the GSL budget below.
+        double sumAltKm = 0.0;
+        uint32_t nAlt = 0;
+        for (const auto& t : tles)
+        {
+            ns3::ntncon::KeplerianElements ke{};
+            if (t.ToKeplerian(ke) && ke.semi_major_axis_m > 0.0)
+            {
+                sumAltKm += (ke.semi_major_axis_m - ns3::ntncon::kEarthRadiusM) / 1e3;
+                ++nAlt;
+            }
+        }
+        if (nAlt > 0)
+        {
+            altKm = sumAltKm / nAlt;
+            std::cout << "--tle: mean shell altitude " << altKm
+                      << " km from the element sets (overrides --altKm)\n";
+        }
         els.assign(tles.size(), els[0]);
     }
     g.n = els.size();

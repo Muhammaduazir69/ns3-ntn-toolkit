@@ -237,6 +237,15 @@ class OranNtnXappBase : public Object
     }
 
     bool CheckPolicyCompliance(const E2RcAction& action) const;
+    /// Record a HANDOVER_TRIGGER that passed the policy check AND conflict
+    /// resolution and was routed to an E2 node. Only these count toward
+    /// A1NtnPolicy::maxHandoverRate (a per-UE cap); called by the near-RT
+    /// RIC with the handed-over UE.
+    void NoteHandoverRouted(uint32_t ueId);
+    /// Subscribe this (running) xApp to one E2 node. Called for every node at
+    /// Start() and by the near-RT RIC for a node that registers later; a node
+    /// already subscribed is skipped.
+    void SubscribeToNode(uint32_t gnbId);
     /// ORAN-07: enforce a SLICE_SLA policy against a PRB-allocation action.
     ///
     /// Before this, CheckPolicyCompliance returned true for every action that
@@ -320,6 +329,7 @@ class OranNtnXappBase : public Object
 
     // UE -> serving cell (gnbId), published by the RAN or by this xApp on handover.
     std::map<uint32_t, uint32_t> m_ueServingCell;
+    std::map<uint32_t, uint32_t> m_subscribedNodes; //!< gNB id -> this xApp's subscription id
 
   private:
     void DecisionCycleWrapper();
@@ -336,11 +346,13 @@ class OranNtnXappBase : public Object
     EventId m_decisionEvent;
     std::vector<uint32_t> m_subscriptionIds;
 
-    // Timestamps of recent HANDOVER_TRIGGER actions this xApp passed the A1
-    // HO-rate policy check for. Used by CheckPolicyCompliance() to enforce
-    // A1NtnPolicy::maxHandoverRate (HO/min). Mutable: the compliance check is
-    // logically const but must record the accepted HO to rate-limit the next.
-    mutable std::deque<Time> m_recentHoTimes;
+    // Timestamps of recent HANDOVER_TRIGGER actions of this xApp that the RIC
+    // routed (see NoteHandoverRouted). CheckPolicyCompliance() reads them to
+    // enforce A1NtnPolicy::maxHandoverRate (HO/min). Mutable: the const
+    // compliance check prunes entries older than the 60 s window.
+    // Kept per UE: the cap is "one handover per beam dwell" for a terminal
+    // (GenerateOrbitAwarePolicies), not a budget shared by every UE.
+    mutable std::map<uint32_t, std::deque<Time>> m_recentHoTimes;
 };
 
 } // namespace ns3

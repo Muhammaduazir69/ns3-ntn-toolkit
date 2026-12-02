@@ -177,7 +177,9 @@ class ThzNtnIsac : public Object
      * \param range_m range to target in metres
      * \param rcs_m2 radar cross section in m^2
      * \param bandwidthHz receiver bandwidth in Hz
-     * \return radar SNR in dB
+     * \return per-sample radar SNR in dB (noise k T_0 F B, with the PHY noise
+     *         figure when a PHY is set, else NoiseFigure_dB), before any
+     *         integration gain (ComputeIntegrationGain_dB)
      */
     double ComputeRadarSnr_dB(double freqHz,
                               double txPowerDbm,
@@ -189,10 +191,27 @@ class ThzNtnIsac : public Object
     double ComputeRangeResolution_m(double bandwidthHz) const;
     double ComputeVelocityResolution_m_s(double freqHz, double integrationTime_s) const;
     double ComputeAngularResolution_deg(double freqHz, double aperture_m) const;
+    /// Cramer-Rao bounds on range and radial velocity for a flat-spectrum,
+    /// constant-envelope waveform (RMS bandwidth B / sqrt(12), RMS duration
+    /// T / sqrt(12)). \p snrLinear is the SNR at the matched-filter output
+    /// (energy over N0), not the per-sample SNR of ComputeRadarSnr_dB().
     double ComputeCramerRaoBound_range(double snrLinear, double bandwidthHz) const;
     double ComputeCramerRaoBound_velocity(double snrLinear, double freqHz,
                                           double integrationTime_s) const;
     double ComputeDetectionProbability(double snrDb, double pfa) const;
+
+    /**
+     * \brief Processing gain of one dwell of IntegrationTime_s (dB).
+     *
+     * Coherent (matched-filter) gain 10 log10(T_c B) over a coherent
+     * processing interval T_c, which range migration limits to
+     * T_c = min(T, dR / v_r) with dR = c / (2 B) and v_r the
+     * TargetRadialSpeed_m_s attribute (0: no migration, T_c = T). The
+     * N = T / T_c CPIs are then combined non-coherently with the
+     * square-law low-SNR gain 5 log10(N) (sqrt(N), conservative).
+     * Add it to ComputeRadarSnr_dB() to get the SNR at the detector.
+     */
+    double ComputeIntegrationGain_dB(double bandwidthHz) const;
 
     /**
      * \brief Compute maximum detection range using actual parameters from PHY/antenna.
@@ -217,6 +236,9 @@ class ThzNtnIsac : public Object
     double   m_integrationTime_s;
     double   m_targetPfa;
     double   m_noiseTemp_K;           ///< Receiver noise temperature (K)
+    double   m_noiseFigureDb{10.0};   ///< Used when no PHY is set (dB)
+    double   m_radialSpeed{0.0};      ///< Target radial speed (m/s), range migration
+    double NoiseFigureDb() const;
 
     Ptr<ThzNtnPhy> m_phy;             ///< PHY model for TX power, BW, freq
     Ptr<ThzNtnAntennaArray> m_array;  ///< Antenna array for gain

@@ -109,7 +109,11 @@ main(int argc, char* argv[])
     std::string preset = "TeraLink-225GHz";
     double downlinkFreq = 225e9;           // 225 GHz
     double islFreq = 300e9;                // 300 GHz
-    double downlinkBw = 10e9;              // 10 GHz
+    // 1 GHz with the 58 dBi (0.45 m) ground reflector below closes the
+    // downlink: about +7.8 dB at zenith (EIRP 74.8 dBm, FSPL 194.3 dB, gas
+    // 4.4 dB, noise -74 dBm). 10 GHz with a 45 dBi dish gave about -15 dB,
+    // below the tracker's -10 dB beam-failure threshold for the whole run.
+    double downlinkBw = 1e9;               // 1 GHz
     double islBw = 20e9;                   // 20 GHz
     double altitude = 550.0;               // km
     double debrisRangeKm = 0.5;            // ISAC debris target range
@@ -349,7 +353,7 @@ main(int argc, char* argv[])
             elev,
             34.77,  // 3W CubeSat
             40.0,   // Tx gain
-            45.0,   // Rx gain (Cassegrain)
+            58.0,   // Rx gain (0.45 m reflector)
             downlinkBw,
             10.0);  // NF
 
@@ -381,7 +385,18 @@ main(int argc, char* argv[])
         double noisyElev = elev + measNoise * std::sin(t * 7.3);
         double noisyAzim = azim + measNoise * std::cos(t * 5.1);
         tracker->UpdateMeasurement(noisyElev, noisyAzim, risSnr, t);
-        std::pair<double, double> pred = tracker->PredictBeamDirection(t + dt);
+        // A declared beam failure freezes the filter until recovery is
+        // started. Nothing started it, so after the first failure the
+        // estimate stayed where it was while the satellite moved on, and the
+        // reported error grew to several degrees.
+        if (tracker->GetTrackingState() == ThzBeamTrackingState::BEAM_FAILURE)
+        {
+            tracker->TriggerBeamRecovery();
+        }
+        // Estimate for the CURRENT epoch, compared with the current truth
+        // (the t + dt prediction was compared with the truth at t, which
+        // added one second of satellite motion to the error).
+        std::pair<double, double> pred = tracker->PredictBeamDirection(t);
         // Angular pointing error (deg): wrap the azimuth difference into
         // [-180, 180] and scale it by cos(elevation), the great-circle factor;
         // an unwrapped difference across the 0/360 seam read as 117 to 236 deg.

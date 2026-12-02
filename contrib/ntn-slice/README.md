@@ -58,6 +58,8 @@ A slice is only a slice if the radio treats it differently. On a LEO cell that i
 
 The results come from a slicing study on a LEO pass, run with this module's `ntn-slice-pass-leo` and `ntn-slice-tenants-leo` examples on a 5G-LENA cell. The study binaries are those examples with passive additions not yet merged here (block counters read from the UE PHY trace, a queue-proportional baseline, an `--aLimited` switch); no scheduler code differs. Patch, regression check and campaign scripts: `paper/tnsm-2026-slice-quotas/` of the toolkit tree (`ns3_patch/`, `compare_rev.py`, `run_final.py`, `make_macros5.py`).
 
+**Provenance.** The tables below were produced before two corrections in the vendored `nr` and in `NtnRealStackHelper` (December 2026) and have not been regenerated: the gNB now spreads its power over the whole BWP (`UNIFORM_POWER_ALLOCATION_BW`, constant EIRP density) instead of over the allocated RBs, which lowers the SINR of lightly loaded OFDMA slots, and the 5QI 79 packet delay budget is 50 ms (it was 5 ms), which also sets the RLC UM discard timer of that bearer when no explicit one is configured. Rerun before quoting a number.
+
 **Experiment.** One cell of 2.185 GHz and 20 MHz (numerology 1) through a 550 km, 53 degree SGP4 satellite with 55 dBm and an 8 x 8 array, free space plus TR 38.811 excess loss. The UE cluster sees the satellite recede from 87 to 31 degrees elevation over a 120 s run. Each mechanism runs on the same 12 seeds; every number below is a median over those seeds.
 
 <p align="center">
@@ -105,7 +107,7 @@ The trimmed loop held tenant A near its 12.6 Mb/s target and left tenant B more 
 |---|---|
 | `model/ntn-slice-quota-scheduler.h` | `NtnSliceQuotaScheduler` (derived from `NrMacSchedulerOfdmaPF`): `SetSliceOfRnti()`, `SetQuotas()`, `TakeRbgCounts()`, `TakeBacklog()`, `TakeBytesPerRbg()`, and a per-slot allocation trace. A slice with demand gets at least floor(quota x RBGs) per slot; leftover RBGs go to any slice with data. Uplink stays plain PF. |
 | `model/ntn-slice-contract-trim.h` | `TrimmedQuota()`: scales a tenant quota by (target bytes / delivered bytes)^gain, clamped. |
-| `model/ntn-slice-types.h` | `SliceSst`, `Snssai` (8-bit SST + 24-bit SD, packed codecs), `SliceProfile`, default eMBB, URLLC and mMTC profiles after TS 22.261 Table 7.1-1. |
+| `model/ntn-slice-types.h` | `SliceSst`, `Snssai` (8-bit SST + 24-bit SD, packed codecs), `SliceProfile`, default eMBB profile after TS 22.261 Table 7.1-1, URLLC after Table 7.2.2-1 and TR 38.913 section 6.1, mMTC a toolkit choice. |
 | `model/ntn-slice-selector.h` | `NtnSliceSelector`: DSCP, port-range and app-label rule chain, first match wins, default fallback. |
 | `model/slice-orchestrator-xapp.h` | `SliceOrchestratorXapp`: min-throughput reservation plus priority-weighted sharing; `Step()` and `StepWithShares()` for an RL policy. Shadow allocator, see limitations. |
 | `model/slice-isolation-monitor.h` | `SliceIsolationMonitor`: rolling per-slice p99 delay and cumulative loss, `BreachEvent` records. |
@@ -149,9 +151,11 @@ The library links `nr` (5G-LENA), `ntn-traffic` and `ntn-constellation`; the exa
 ```bash
 ./test.py -s ntn-slice
 ./test.py -s ntn-slice-quota-scheduler
+./test.py -s ntn-slice-depth
+./test.py -s ntn-slice-cell-realism
 ```
 
-`ntn-slice` (`Type::UNIT`, 9 cases): S-NSSAI round trips, selector first match, URLLC minimum under eMBB load, p99 breach detection, GEO mode-skip, three-slice coexistence, RL shares, cumulative loss, and the monitor under `Simulator::Run()`. `ntn-slice-quota-scheduler` (`Type::SYSTEM`, 3 cases): each saturated slice gets at least its quota, an idle slice's quota goes to a slice with data, and the contract trim converges despite leftovers and rounding.
+`ntn-slice` (`Type::UNIT`, 10 cases): S-NSSAI round trips, selector first match, URLLC minimum under eMBB load, p99 breach detection, GEO mode-skip, three-slice coexistence, RL shares, cumulative loss, the monitor under `Simulator::Run()`, and a reliability verdict withheld on too few packets. `ntn-slice-quota-scheduler` (`Type::SYSTEM`, 11 cases): each saturated slice gets at least its quota, an idle slice's quota goes to a slice with data, the contract trim converges despite leftovers and rounding, among others. `ntn-slice-depth` (`Type::UNIT`, 9 cases) and `ntn-slice-cell-realism` (`Type::SYSTEM`, 2 cases) cover the slice machinery on a real cell.
 
 ## Dependencies
 
@@ -159,7 +163,9 @@ ns-3.49 with `nr` (5G-LENA) for the quota scheduler; `ntn-traffic`, `ntn-constel
 
 ## Scope and limitations
 
-- The quota scheduler acts on the downlink only; the uplink is scheduled by the parent PF scheduler unchanged.
+- The quota scheduler acts on downlink new data only; HARQ retransmissions and the uplink are scheduled by the parent PF scheduler unchanged.
+- Slice membership is an RNTI map. The quota examples refresh it every second, so a UE that re-establishes its connection under a new RNTI is rebound within a second; until then the scheduler places the unknown RNTI in slice 0.
+- SST 5 (HMTC) is not defined.
 - `SliceOrchestratorXapp` is an open-loop shadow allocator: its PRB decisions are computed and logged but do not drive any MAC. In the three mmwave examples the 5QI and S-NSSAI are packet labels the MAC never reads, and isolation there is observed, not enforced. Enforcement is the 5G-LENA quota scheduler path.
 - The V2X SST value (4) is defined but has no default profile.
 - The Results are one cell, one satellite pass geometry and 12 seeds; the queue-proportional baseline and the block counters exist only in the study patch.

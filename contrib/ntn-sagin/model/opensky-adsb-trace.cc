@@ -65,7 +65,11 @@ OpenSkyAdsbTrace::InterpolateAt(double time_s) const
     OpenSkySample out{};
     out.time_s = time_s;
     out.lat_deg = lo.lat_deg + f * (hi.lat_deg - lo.lat_deg);
-    out.lon_deg = lo.lon_deg + f * (hi.lon_deg - lo.lon_deg);
+    // Short way across the antimeridian.
+    double dLon = hi.lon_deg - lo.lon_deg;
+    dLon -= 360.0 * std::round(dLon / 360.0);
+    out.lon_deg = lo.lon_deg + f * dLon;
+    out.lon_deg -= 360.0 * std::round(out.lon_deg / 360.0);
     out.alt_m = lo.alt_m + f * (hi.alt_m - lo.alt_m);
     out.velocity_mps = lo.velocity_mps + f * (hi.velocity_mps - lo.velocity_mps);
     // Heading: short-arc interpolation (handles wrap around 360 deg).
@@ -244,13 +248,16 @@ OpenSkyAdsbImporter::LoadCsv(const std::string& path,
         {
             s.alt_m = 0.0;
         }
+        else if (std::isfinite(alt_geo))
+        {
+            // OpenSky geoaltitude is the GNSS (geometric) height, which is
+            // what a slant range needs; baroaltitude is pressure altitude
+            // referenced to 1013.25 hPa and can differ by hundreds of meters.
+            s.alt_m = alt_geo;
+        }
         else if (std::isfinite(alt_baro))
         {
             s.alt_m = alt_baro;
-        }
-        else if (std::isfinite(alt_geo))
-        {
-            s.alt_m = alt_geo;
         }
         else
         {

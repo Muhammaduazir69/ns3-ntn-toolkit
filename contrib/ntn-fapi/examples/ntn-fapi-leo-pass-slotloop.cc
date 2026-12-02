@@ -102,7 +102,10 @@ FapiPhyRxTrace(mmwave::RxPacketTraceParams p)
     const bool crcOk = !p.m_corrupt; // real decode outcome, no RNG
     const double sinrDb = 10.0 * std::log10(std::max(p.m_sinr, 1e-12));
     ++g_tbSent;
-    if (g_pendingRetx)
+    // A retransmission is a TB whose own redundancy version is above zero. It
+    // used to be "the TB after any failure", which with several UEs counted
+    // another UE's new data and equalled the failure count by construction.
+    if (p.m_rv > 0)
     {
         ++g_tbRetx;
     }
@@ -140,7 +143,7 @@ FapiPhyRxTrace(mmwave::RxPacketTraceParams p)
     }
     else
     {
-        g_pendingRetx = true; // real decode failure -> HARQ retx
+        g_pendingRetx = true; // real decode failure; the MAC schedules the retx
     }
 }
 
@@ -179,8 +182,8 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("simSeconds", "Simulation duration (s)", simSeconds);
-    cmd.AddValue("scsKhz", "Sub-carrier spacing (kHz): 15/30/60/120", scsKhz);
-    cmd.AddValue("tbBytes", "Transport-block size (bytes)", tbBytes);
+    cmd.AddValue("scsKhz", "Ignored: printed only. The mmwave cell keeps its own numerology", scsKhz);
+    cmd.AddValue("tbBytes", "Ignored: printed only. The MAC scheduler sizes every transport block", tbBytes);
     cmd.AddValue("numUes", "Number of ground UEs", numUes);
     cmd.AddValue("satEirpDbm", "-1 = TR 38.821 Set-1 S-band EIRP density (34 dBW/MHz); otherwise conducted power at the array input (dBm)", satEirpDbm);
     cmd.AddValue("radio", "Radio backend: mmwave (FR2, per-TB FAPI loop) or nr (FR1)", radio);

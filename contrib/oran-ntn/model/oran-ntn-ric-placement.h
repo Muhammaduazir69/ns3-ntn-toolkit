@@ -23,6 +23,7 @@
 
 #include "oran-ntn-e2-interface.h"
 
+#include <ns3/event-id.h>
 #include <ns3/mobility-model.h>
 #include <ns3/nstime.h>
 #include <ns3/object.h>
@@ -60,6 +61,12 @@ class OranNtnRicPlacement : public Object
      * \brief Keep \p e2's feeder-link delay tracking the live DU->RIC-site
      *        slant range every \p period. Both mobility models must be the
      *        REAL ones (SGP4 / TR 38.811); the delay is slant/c + site terms.
+     *
+     * Only the delay is driven. There is no visibility test: a satellite below
+     * the site's horizon still gets a straight-line (through-Earth) delay. A
+     * scenario that models feeder outages must gate the link itself with
+     * OranNtnE2Node::SetFeederLinkAvailable (for example from its own
+     * elevation-mask check). Calling this again replaces the previous binding.
      */
     void BindToGeometry(Ptr<MobilityModel> duMobility,
                         Ptr<MobilityModel> ricSiteMobility,
@@ -69,8 +76,12 @@ class OranNtnRicPlacement : public Object
     /// Most recent delay applied by the geometry binder.
     Time GetLastAppliedDelay() const { return m_lastApplied; }
 
+  protected:
+    void DoDispose() override;
+
   private:
     void GeometryTick();
+    EventId m_tickEvent;
 
     Site m_site{Site::GroundGateway};
     Time m_processing{MicroSeconds(500)};

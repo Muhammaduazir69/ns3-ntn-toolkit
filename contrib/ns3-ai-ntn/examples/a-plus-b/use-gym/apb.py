@@ -58,10 +58,12 @@ try:
 
     while True:
 
-        action = agent.get_action(obs, reward, info, done)
+        action = agent.get_action(obs, reward, done, info)
         # print("---action: ", action)
 
-        obs, reward, done, _, info = env.step(action)
+        obs, reward, terminated, truncated, info = env.step(action)
+        # the run ends on a terminal state or at the simulation stop time
+        done = terminated or truncated
         # print("---obs, reward, done, info: ", obs, reward, done, info)
 
         if done:

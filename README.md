@@ -18,7 +18,7 @@
   <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/Muhammaduazir69/ns3-ntn-toolkit?label=release&color=3424d6" alt="Latest release"/></a>
   <a href="https://hub.docker.com/r/uzairdocker69/ns3-ntn-toolkit"><img src="https://img.shields.io/docker/v/uzairdocker69/ns3-ntn-toolkit?sort=semver&label=docker&logo=docker&logoColor=white" alt="Docker image version"/></a>
   <a href="https://www.linkedin.com/in/muhammad-uzair-285331185/"><img src="https://img.shields.io/badge/LinkedIn-Muhammad%20Uzair-0A66C2?logo=linkedin&logoColor=white" alt="LinkedIn"/></a><br/>
-  <sub><b>New on 6g-ntn.live:</b> a live ns-3 console, 115 examples with editable parameters, a 3D globe of real constellations, open datasets (CC BY 4.0) and a validation page with 690 test cases in 41 suites.</sub><br/>
+  <sub><b>New on 6g-ntn.live:</b> a live ns-3 console, 115 examples with editable parameters, a 3D globe of real constellations, open datasets (CC BY 4.0) and a validation page with more than 690 test cases in 42 suites.</sub><br/>
 </p>
 
 
@@ -46,7 +46,7 @@
   <img src="https://img.shields.io/badge/RL-Gymnasium%201.0-yellow.svg" alt="Gymnasium 1.0"/>
   <img src="https://img.shields.io/badge/modules-14%20custom-informational.svg" alt="14 custom modules"/>
   <img src="https://img.shields.io/badge/examples-115-informational.svg" alt="115 examples"/>
-  <img src="https://img.shields.io/badge/tests-690%20cases%20in%2041%20suites-brightgreen.svg" alt="690 test cases in 41 suites"/>
+  <img src="https://img.shields.io/badge/tests-690%2B%20cases%20in%2042%20suites-brightgreen.svg" alt="More than 690 test cases in 42 suites"/>
   <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-00629B.svg" alt="DOI 10.1109/OJCOMS.2026.3745010"/></a>
 </p>
 
@@ -104,7 +104,7 @@ docker pull uzairdocker69/ns3-ntn-toolkit:latest
 
 # A LEO conditional-handover pass with a real NR cell under satellite mobility
 docker run --rm uzairdocker69/ns3-ntn-toolkit:latest \
-  ./ns3 run "ntn-cho-real-stack --trigger=d2 --simSeconds=60"
+  ./ns3 run "ntn-cho-real-stack --trigger=d2 --duration=60"
 
 # An interactive shell inside the built tree
 docker run --rm -it uzairdocker69/ns3-ntn-toolkit:latest bash
@@ -128,9 +128,13 @@ the troubleshooting table are in **[INSTALL.md](INSTALL.md)**.
 
 ## The 14 modules
 
-Each module is also published as a standalone repository on GitHub and GitLab, so
-it can be dropped into an existing ns-3 tree on its own. `ntn-traffic` and
-`ntn-fapi` live only in this repository.
+Twelve of the modules are also published as standalone repositories on GitHub and
+GitLab. `ntn-traffic` and `ntn-fapi` live only in this repository. A standalone
+module is not self-contained: the examples of every module link `ntn-traffic`,
+several libraries link sibling modules, and the patched SNS3 `satellite` module
+links `ntn-traffic` too, so in practice a standalone module is added to this
+toolkit tree, or to an ns-3.49 tree that already holds the siblings its
+`INSTALL.md` lists.
 
 | Module | Layer | What it gives you | Repository |
 |---|---|---|---|
@@ -169,8 +173,9 @@ to its data path, run count and the script that draws the figure.
 
 ### Conditional handover and xApp routing in detail
 
-Two campaigns shipped with the tree, both reproducible from the committed CSVs
-under `papers/sim_runs/`.
+Two campaigns run with examples in this tree. The run outputs (the CSVs under
+`papers/sim_runs/` in the author's workspace) are not shipped in this
+repository; the examples that produced them are, so the campaigns can be rerun.
 
 **Conditional handover over a LEO shell.** Ten seeds, a 780 km Walker shell at
 86.4 degrees inclination, four algorithms on the same geometry and the same
@@ -210,17 +215,16 @@ this tree exist specifically to make the claims checkable by someone who did not
 write them.
 
 **Provenance on every metric.** Every scenario built on `NtnRealStackHelper`
-writes a health record (`sim_health.csv`) labelling each row with how its value
+writes a health record (`sim_health.csv`) labeling each row with how its value
 was obtained: measured in band, modeled from a closed form, or configured. A
 number that came from an equation cannot be printed as if it came from a packet.
-Measured across the 93 buildable examples, 72 write one; the other 21 do not
-stand up a radio at all (calculators, trace tools, the THz sweeps) and so have
-nothing to attest.
+Examples that do not stand up a radio at all (calculators, trace tools, the THz
+sweeps) have nothing to attest and write none.
 
-**Gates that can fail.** `tools/check_ntn_standards.py` runs 17 gates covering the
-TR 38.821 Set-1 link budget, orbital geometry, the published latency bands and all
-six NTN handover trigger classes, each asserted on its own firing count rather
-than on a handover the radio would have performed anyway. `tools/check_doc_claims.py` fails the build when
+**Gates that can fail.** `tools/check_ntn_standards.py` runs 22 NTN test suites and
+12 further gates covering the TR 38.821 Set-1 link budget, band conformance, the
+published latency bands and all six NTN handover trigger classes, each asserted on
+its own firing count rather than on a handover the radio would have performed anyway. `tools/check_doc_claims.py` fails the build when
 a README makes a capability claim the code contradicts, or quotes a number the
 committed data does not carry. `tools/check_dashboard_producers.py` walks each
 dashboard panel back through the metric schema to the code that emits it.
@@ -247,14 +251,14 @@ output directory, so check `--PrintHelp` before scripting a sweep.
 # 2. The full standards gate set
 python3 tools/check_ntn_standards.py
 
-# 3. Module test suites (41 suites, 690 test cases; a few shown here)
+# 3. Module test suites (42 suites, more than 690 test cases; a few shown here)
 ./test.py -s ntn-cho -s oran-ntn -s thz-ntn -s ntn-constellation
 ```
 
 The Docker image is the reproducible path, because the SNS3 `satellite` tree is a
 compile-time dependency that this repository does not vendor. For a source build,
-`contrib/sns3-patches/fetch-sns3.sh` fetches the exact pinned version with the
-toolkit patch; see [INSTALL.md](INSTALL.md).
+`contrib/sns3-patches/fetch-sns3.sh` fetches the exact pinned version (sns3-satellite
+tag 3.48) and applies the toolkit patch; see [INSTALL.md](INSTALL.md).
 
 ---
 
@@ -355,6 +359,9 @@ Questions and bug reports are welcome as
 
 ## License
 
-GPL-2.0-only, matching ns-3. Vendored upstreams keep their own licenses: the SNS3
-`satellite` module, the `mmwave` module, 5G-LENA `nr`, `netsimulyzer` and the
-`ns3-ai` fork are each governed by the license in their own subtree.
+The toolkit's own code is GPL-2.0-only, matching ns-3. Vendored upstreams keep
+their own licenses: the SNS3 `satellite` module, the `mmwave` module, 5G-LENA
+`nr`, `netsimulyzer` and the `ns3-ai` fork are each governed by the license in
+their own subtree. SNS3 is not in this repository; its `LICENSE` file is GPL-3.0
+while most of its source headers state GPL version 2, so a binary that links it
+(the Docker image included) is labeled `GPL-2.0-only AND GPL-3.0-only`.

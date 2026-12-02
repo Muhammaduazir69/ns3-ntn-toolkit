@@ -55,10 +55,11 @@ class SaginSliceRouter : public Object
     void AddSlice(const ntnslice::SliceProfile& profile);
 
     /// Map a 5G QFI (0..63) to a registered slice. The QFI→S-NSSAI map is
-    /// configurable via SetQfiSlice; defaults follow the common 5QI bands:
-    ///   QFI 1..4  → URLLC   (GBR, delay-critical)
-    ///   QFI 5..9  → eMBB    (non-GBR broadband)
-    ///   QFI 10..63 → mMTC   (background / IoT)
+    /// configurable via SetQfiSlice. The defaults are toolkit bands, not the
+    /// TS 23.501 Table 5.7.4-1 5QI classes (a QFI is not a 5QI):
+    ///   QFI 1..4  → URLLC
+    ///   QFI 5..9  → eMBB
+    ///   QFI 10..63 → mMTC
     void SetQfiSlice(uint8_t qfi, const ntnslice::Snssai& snssai);
     ntnslice::Snssai QfiToSnssai(uint8_t qfi) const;
 

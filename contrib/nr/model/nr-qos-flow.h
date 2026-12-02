@@ -94,6 +94,8 @@ class NR_EXPORT NrQosFlow : public ObjectBase
             8, ///< Non-GBR TCP-based Video (Buffered Streaming, e.g., www, e-mail...)
         NGBR_VIDEO_TCP_DEFAULT =
             9, ///< Non-GBR TCP-based Video (Buffered Streaming, e.g., www, e-mail...)
+        NGBR_SATELLITE =
+            10, ///< Non-GBR TCP-based Video and any service usable over satellite access (PDB 1100 ms)
         NGBR_MC_DELAY_SIGNAL =
             69,            ///< Non-GBR Mission Critical Delay Sensitive Signalling (e.g., MC-PTT)
         NGBR_MC_DATA = 70, ///< Non-GBR Mission Critical Data

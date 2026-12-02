@@ -29,6 +29,11 @@
 #include "ns3/uinteger.h"
 #include "ns3/test.h"
 #include "ns3/thz-ntn-beam-tracking.h"
+#include "ns3/thz-ntn-isac.h"
+#include "ns3/thz-ntn-phy-sat.h"
+#include "ns3/thz-ntn-ris.h"
+#include "ns3/constant-velocity-mobility-model.h"
+#include "ns3/spectrum-value.h"
 #include "ns3/thz-ntn-hardware-impairments.h"
 #include "ns3/thz-ntn-isl-link.h"
 #include "ns3/thz-ntn-link-error-model.h"
@@ -39,6 +44,8 @@
 #include "ns3/walker-constellation.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <map>
 #include <vector>
 
@@ -574,6 +581,197 @@ class ThzIslRingSgp4Test : public TestCase
     }
 };
 
+// ---------------------------------------------------------------------------
+/// Audit 2 regressions for the thz-ntn classes outside the gaseous engine:
+///  (a) EKF beam tracking with ephemeris-aided rates through a pass that
+///      crosses north (azimuth 359 -> 1 deg) under Simulator::Run(): the
+///      azimuth innovation wraps, and the estimate follows the measurements
+///      (a 0.5 deg elevation bias is tracked) instead of the ground truth;
+///  (b) ISAC range and velocity CRB with the RMS bandwidth / duration;
+///  (c) TS 38.214 Table 5.1.3.1-1 spectral efficiency of MCS 17 and 28;
+///  (d) hardware distortion is signal-proportional: SINR saturates at
+///      1 / kappa^2 at high SNR;
+///  (e) an RIS with zero phases reflects specularly, not back to the source;
+///  (f) the bundled absorption table is not used within 4 GHz of a line.
+class ThzAudit2RegressionTest : public TestCase
+{
+  public:
+    ThzAudit2RegressionTest()
+        : TestCase("Audit 2: EKF azimuth wrap, CRB, MCS table, HW distortion, RIS specular, LUT lines")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        // (a) UE on the equator at x; satellite 600 km up, offset west and
+        // north, flying east: its azimuth passes through north.
+        const double re = 6371e3;
+        Ptr<ConstantPositionMobilityModel> ue = CreateObject<ConstantPositionMobilityModel>();
+        ue->SetPosition(Vector(re, 0.0, 0.0));
+        Ptr<ConstantVelocityMobilityModel> sat = CreateObject<ConstantVelocityMobilityModel>();
+        sat->SetPosition(Vector(re + 600e3, -300e3, 400e3));
+        sat->SetVelocity(Vector(0.0, 7000.0, 0.0));
+        Ptr<ThzNtnBeamTracking> bt = CreateObject<ThzNtnBeamTracking>();
+        bt->SetAttribute("TrackingMode", StringValue("EKF"));
+        bt->SetAttribute("MeasurementNoise", DoubleValue(0.05));
+        bt->SetSatelliteMobility(sat);
+        bt->SetUeMobility(ue);
+        double maxAzErr = 0.0;
+        double lastElErr = 0.0;
+        double azFirst = 0.0;
+        double azLast = 0.0;
+        for (int k = 0; k <= 900; ++k)
+        {
+            Simulator::Schedule(MilliSeconds(100 * k), [&, k]() {
+                const auto truth = bt->PredictFromMobility();
+                const double t = Simulator::Now().GetSeconds();
+                const double measEl = truth.first + 0.5; // biased elevation sensor
+                if (k == 0)
+                {
+                    azFirst = truth.second;
+                    bt->Initialize(measEl, truth.second, 0.0, 0.0);
+                    return;
+                }
+                bt->UpdateMeasurement(measEl, truth.second, 20.0, t);
+                const auto est = bt->PredictBeamDirection(t);
+                double dAz = std::fmod(est.second - truth.second + 540.0, 360.0) - 180.0;
+                if (k > 50)
+                {
+                    maxAzErr = std::max(maxAzErr, std::abs(dAz));
+                }
+                lastElErr = est.first - truth.first;
+                azLast = truth.second;
+            });
+        }
+        Simulator::Run();
+        Simulator::Destroy();
+        NS_TEST_ASSERT_MSG_GT(azFirst, 270.0, "pass starts north-west");
+        NS_TEST_ASSERT_MSG_LT(azLast, 90.0, "and ends north-east: it crossed north");
+        NS_TEST_ASSERT_MSG_LT(maxAzErr, 0.5, "azimuth innovation wraps across 0/360 deg");
+        NS_TEST_ASSERT_MSG_EQ_TOL(lastElErr, 0.5, 0.1,
+                                  "the estimate follows the (biased) measurements, not the truth");
+
+        // (b) CRB: sqrt(3) c / (2 pi B sqrt(2 SNR)) and sqrt(3) lambda / (2 pi T sqrt(2 SNR)).
+        Ptr<ThzNtnIsac> isac = CreateObject<ThzNtnIsac>();
+        const double c = 299792458.0;
+        NS_TEST_ASSERT_MSG_EQ_TOL(isac->ComputeCramerRaoBound_range(100.0, 1e9),
+                                  std::sqrt(3.0) * c / (2.0 * M_PI * 1e9 * std::sqrt(200.0)),
+                                  1e-9, "range CRB with the RMS bandwidth B/sqrt(12)");
+        NS_TEST_ASSERT_MSG_EQ_TOL(isac->ComputeCramerRaoBound_velocity(100.0, 300e9, 1e-3),
+                                  std::sqrt(3.0) * (c / 300e9) / (2.0 * M_PI * 1e-3 * std::sqrt(200.0)),
+                                  1e-12, "velocity CRB with the RMS duration T/sqrt(12)");
+
+        // (h) ISAC processing gain and its consistent use. 1 ms dwell, 10 GHz:
+        // no migration -> 10 log10(T B) = 70 dB; at 100 m/s the CPI is
+        // limited to dR / v = 1.5 cm / 100 m/s = 150 us (61.76 dB coherent)
+        // and the 6.67 CPIs add 5 log10(6.67) = 4.12 dB non-coherently.
+        {
+            Ptr<ThzNtnIsac> rad = CreateObject<ThzNtnIsac>();
+            rad->SetAttribute("IntegrationTime_s", DoubleValue(1e-3));
+            NS_TEST_ASSERT_MSG_EQ_TOL(rad->ComputeIntegrationGain_dB(10e9), 70.0, 1e-9,
+                                      "coherent over the whole dwell");
+            rad->SetAttribute("TargetRadialSpeed_m_s", DoubleValue(100.0));
+            const double tc = c / 2e10 / 100.0;
+            NS_TEST_ASSERT_MSG_EQ_TOL(rad->ComputeIntegrationGain_dB(10e9),
+                                      10.0 * std::log10(tc * 10e9) + 5.0 * std::log10(1e-3 / tc),
+                                      1e-9, "range-migration limited CPI + non-coherent");
+            // The max detection range and the sensing result use the same SNR:
+            // at the max range for 13 dB the detector sees 13 dB.
+            Ptr<ThzNtnPhySat> rphy = CreateObject<ThzNtnPhySat>();
+            rphy->SetCenterFrequency(300e9);
+            rphy->SetBandwidth(10e9);
+            rphy->SetTxPower(30.0);
+            rad->SetPhy(rphy);
+            rad->SetIsacMode(SENSING_ONLY);
+            const double rMax = rad->ComputeMaxDetectionRange_km(1.0, 13.0) * 1e3;
+            NS_TEST_ASSERT_MSG_GT(rMax, 100.0, "a 1 m2 target is visible beyond 100 m");
+            NS_TEST_ASSERT_MSG_EQ_TOL(rad->PerformSensing(nullptr, rMax, 1.0).snr_dB, 13.0, 0.01,
+                                      "sensing SNR at the max range equals the threshold");
+            // The noise figure of the PHY enters the per-sample SNR.
+            const double s10 = rad->ComputeRadarSnr_dB(300e9, 30.0, 70.0, 1e3, 1.0, 10e9);
+            rphy->SetNoiseFigure(0.0);
+            NS_TEST_ASSERT_MSG_EQ_TOL(rad->ComputeRadarSnr_dB(300e9, 30.0, 70.0, 1e3, 1.0, 10e9) - s10,
+                                      10.0, 1e-9, "10 dB PHY noise figure in the radar equation");
+        }
+
+        // (c) and (d) on a satellite PHY without an AMC model.
+        Ptr<ThzNtnPhySat> phy = CreateObject<ThzNtnPhySat>();
+        NS_TEST_ASSERT_MSG_EQ_TOL(phy->GetSpectralEfficiencyFromMcs(17), 2.5664, 1e-9, "MCS 17");
+        NS_TEST_ASSERT_MSG_EQ_TOL(phy->GetSpectralEfficiencyFromMcs(28), 5.5547, 1e-9, "MCS 28");
+        Ptr<ThzNtnHardwareImpairments> hw = CreateObject<ThzNtnHardwareImpairments>();
+        phy->SetHardwareImpairments(hw);
+        Ptr<SpectrumValue> noise = phy->CreateNoisePsd();
+        Ptr<SpectrumValue> rx = Create<SpectrumValue>(noise->GetSpectrumModel());
+        *rx = *noise;
+        *rx *= 1e6; // 60 dB SNR
+        const double kappa = hw->ComputeEvmTotal();
+        const double sinr = phy->ComputeSinrFromSpectrum(rx, noise, nullptr);
+        NS_TEST_ASSERT_MSG_EQ_TOL(sinr, -10.0 * std::log10(1e-6 + kappa * kappa), 0.05,
+                                  "SINR saturates at 1/kappa^2 (distortion scales with the signal)");
+
+        // (e) zero phases: the panel is a mirror.
+        Ptr<ThzNtnRis> ris = CreateObject<ThzNtnRis>();
+        ris->SetAttribute("PhaseModel", StringValue("CONTINUOUS"));
+        ris->Configure(16, 16, 300e9, RisDeployment::GROUND);
+        ris->SetPhaseProfile(std::vector<double>(256, 0.0));
+        const double specular = ris->ComputeRisGain_dB(30.0, 0.0, 30.0, 180.0);
+        const double retro = ris->ComputeRisGain_dB(30.0, 0.0, 30.0, 0.0);
+        NS_TEST_ASSERT_MSG_EQ_TOL(specular, ris->ComputeRisGain_dB(0.0, 0.0, 0.0, 0.0), 1e-6,
+                                  "specular reflection at full array gain");
+        NS_TEST_ASSERT_MSG_LT(retro, specular - 20.0, "no coherent retro-reflection");
+        ris->ComputeOptimalPhases(30.0, 0.0, 45.0, 90.0);
+        NS_TEST_ASSERT_MSG_EQ_TOL(ris->ComputeRisGain_dB(30.0, 0.0, 45.0, 90.0),
+                                  10.0 * std::log10(256.0 * 0.8) + 5.0, 1e-6,
+                                  "designed beam: 10 log10(N eta) + element gain");
+
+        // (f) the bundled table near the 380.2 GHz water line, from 15 km.
+        std::string lut;
+        const char* env = std::getenv("THZ_NTN_DATA_DIR");
+        for (const std::string& cand :
+             {std::string(env && *env ? env : ".") + "/hitran2024-lut-subthz.csv",
+              std::string("contrib/thz-ntn/data/hitran2024-lut-subthz.csv")})
+        {
+            if (std::ifstream(cand).good())
+            {
+                lut = cand;
+                break;
+            }
+        }
+        NS_TEST_ASSERT_MSG_EQ(lut.empty(), false, "bundled LUT found");
+        Ptr<ThzNtnMolecularAbsorption> kernel = CreateObject<ThzNtnMolecularAbsorption>();
+        Ptr<ThzNtnMolecularAbsorption> table = CreateObject<ThzNtnMolecularAbsorption>();
+        NS_TEST_ASSERT_MSG_EQ(table->LoadAtmosphericLut(lut), true, "load");
+        NS_TEST_ASSERT_MSG_EQ(table->LutResolvesFrequency(300e9), true, "window: table used");
+        NS_TEST_ASSERT_MSG_EQ(table->LutResolvesFrequency(380.2e9), false, "line: kernel used");
+        for (double f : {380.2e9, 557.7e9, 300e9})
+        {
+            const double k = kernel->ComputeSlantPathAbsorption(f, 90.0, 15.0, 600.0);
+            const double t = table->ComputeSlantPathAbsorption(f, 90.0, 15.0, 600.0);
+            NS_TEST_ASSERT_MSG_EQ_TOL(t, k, 0.02 * k, "table path within 2 % of the kernel");
+        }
+
+        // (g) MAC sub-band absorption on the WGS-84 ellipsoid: a terminal on
+        // the equator at sea level sees the whole atmosphere (about 9 dB at
+        // 300 GHz, zenith), not the 0.18 dB left above 7.1 km, which is
+        // where the spherical 6371 km radius put it.
+        Ptr<ThzNtnMac> mac = CreateObject<ThzNtnMac>();
+        mac->SetMolecularAbsorptionModel(kernel);
+        mac->ConfigureResourceGrid(1e9, 1e9, 300e9);
+        Ptr<ConstantPositionMobilityModel> gnd = CreateObject<ConstantPositionMobilityModel>();
+        gnd->SetPosition(Vector(6378137.0, 0.0, 0.0));
+        Ptr<ConstantPositionMobilityModel> leo = CreateObject<ConstantPositionMobilityModel>();
+        leo->SetPosition(Vector(6378137.0 + 600e3, 0.0, 0.0));
+        mac->UpdateSubBandAvailability(leo, gnd);
+        const auto sbs = mac->GetAvailableSubBands(1e9);
+        NS_TEST_ASSERT_MSG_EQ(sbs.size(), 1u, "one 1 GHz sub-band at 300 GHz");
+        NS_TEST_ASSERT_MSG_EQ_TOL(sbs[0].absorptionLoss_dB,
+                                  kernel->ComputeAbsorptionLoss_dB(300e9, 600e3, 600.0, 0.0, 90.0),
+                                  0.01, "sea-level terminal: full-atmosphere absorption");
+        NS_TEST_ASSERT_MSG_GT(sbs[0].absorptionLoss_dB, 5.0, "not the 7 km residual");
+    }
+};
+
 class ThzNtnInDepthTestSuite : public TestSuite
 {
   public:
@@ -585,6 +783,7 @@ class ThzNtnInDepthTestSuite : public TestSuite
         AddTestCase(new ThzPointingStatisticsTest, Duration::QUICK);
         AddTestCase(new ThzHardwareCeilingTest, Duration::QUICK);
         AddTestCase(new ThzBeamTrackingEkfTest, Duration::QUICK);
+        AddTestCase(new ThzAudit2RegressionTest, Duration::QUICK);
         AddTestCase(new ThzMacAbsorptionAwareTest, Duration::QUICK);
         AddTestCase(new ThzIslRingSgp4Test, Duration::QUICK);
     }

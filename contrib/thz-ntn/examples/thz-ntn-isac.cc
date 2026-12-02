@@ -63,7 +63,12 @@ main(int argc, char* argv[])
     double txPower = 30.0;        // dBm (1 W)
     double bandwidth = 10e9;      // 10 GHz
     uint32_t arraySize = 32;      // 32x32 UM-MIMO
-    double integrationTime = 1e-3; // 1 ms coherent integration
+    double integrationTime = 1e-3; // 1 ms dwell
+    // Closing speed of the debris relative to the satellite. THz radar is a
+    // proximity sensor (rendezvous, co-orbital debris), hence 100 m/s; a
+    // crossing fragment at 7.5 km/s shortens the coherent interval by
+    // range migration (ThzNtnIsac::ComputeIntegrationGain_dB).
+    double radialSpeed = 100.0;
 
     // ---- Parse command-line arguments ----
     CommandLine cmd(__FILE__);
@@ -71,6 +76,9 @@ main(int argc, char* argv[])
     cmd.AddValue("txPower", "Transmit power in dBm [default: 30]", txPower);
     cmd.AddValue("bandwidth", "Signal bandwidth in Hz [default: 10e9]", bandwidth);
     cmd.AddValue("arraySize", "Array elements per side [default: 32]", arraySize);
+    cmd.AddValue("integrationTime", "Dwell (s) [default: 1e-3]", integrationTime);
+    cmd.AddValue("radialSpeed", "Target radial speed (m/s), limits coherent integration "
+                 "[default: 100]", radialSpeed);
     bool companion = true;
     double companionSplit = 0.3;
     double companionGainDbi = 55.0;
@@ -138,6 +146,12 @@ main(int argc, char* argv[])
     isac->SetAntennaArray(array);
     isac->SetPhy(phy);
     isac->SetIsacMode(JOINT_ISAC);
+    isac->SetAttribute("IntegrationTime_s", DoubleValue(integrationTime));
+    isac->SetAttribute("TargetRadialSpeed_m_s", DoubleValue(radialSpeed));
+    const double procGainDb = isac->ComputeIntegrationGain_dB(bandwidth);
+    std::cout << "  Processing gain: " << std::setprecision(1) << procGainDb
+              << " dB (coherent within the range-migration limit, non-coherent across"
+              << " CPIs; NF " << phy->GetNoiseFigure() << " dB)\n\n";
 
     // ---- Resolution capabilities ----
     double rangeRes = isac->ComputeRangeResolution_m(bandwidth);
@@ -195,10 +209,15 @@ main(int argc, char* argv[])
         {
             // Perform sensing
             // Radar equation at the receiver bandwidth (monostatic, Tx and Rx
-            // through the same array), Swerling-0 Pd at Pfa 1e-6.
+            // through the same array) plus the dwell's processing gain, so the
+            // SNR is the one at the detector; Swerling-I Pd at Pfa 1e-6
+            // (ThzNtnIsac::ComputeDetectionProbability). The table used to
+            // print the per-sample SNR (no integration), -39 to -159 dB with
+            // Pd 0 everywhere, while the header announced 1 ms integration.
             SensingResult result;
             result.snr_dB =
-                isac->ComputeRadarSnr_dB(freq, txPower, totalGain, range, rcs_m2, bandwidth);
+                isac->ComputeRadarSnr_dB(freq, txPower, totalGain, range, rcs_m2, bandwidth) +
+                procGainDb;
             result.detectionProbability = isac->ComputeDetectionProbability(result.snr_dB, 1e-6);
 
             // CRB computation
@@ -246,8 +265,13 @@ main(int argc, char* argv[])
             }
         }
 
-        // Maximum detection range (Pd > 0.9, Pfa = 1e-6)
-        double maxRange = isac->ComputeMaxDetectionRange_km(rcs_m2, 13.0);
+        // Maximum detection range (Pd > 0.9, Pfa = 1e-6). The SNR threshold
+        // follows the same Swerling-I law as the Pd column:
+        // Pd = Pfa^(1 / (1 + SNR)) gives SNR = ln(Pfa) / ln(Pd) - 1 = 21.1 dB.
+        // The earlier 13 dB is the non-fluctuating (Swerling 0) value, which
+        // gave a range at which the table's own Pd is only about 0.5.
+        const double snrPd90Db = 10.0 * std::log10(std::log(1e-6) / std::log(0.9) - 1.0);
+        double maxRange = isac->ComputeMaxDetectionRange_km(rcs_m2, snrPd90Db);
         std::cout << "  Max detection range (Pd>0.9): " << std::setprecision(1)
                   << maxRange << " km\n";
         metrics.push_back(
@@ -288,8 +312,9 @@ main(int argc, char* argv[])
 
         // Radar SNR with split resources
         double radarSnr = isac->ComputeRadarSnr_dB(
-            freq, txPower + 10.0 * std::log10(split),
-            totalGain, debrisRange, debrisRcs, bandwidth * split);
+                              freq, txPower + 10.0 * std::log10(split),
+                              totalGain, debrisRange, debrisRcs, bandwidth * split) +
+                          isac->ComputeIntegrationGain_dB(bandwidth * split);
         double pd = isac->ComputeDetectionProbability(radarSnr, 1e-6);
 
         std::cout << std::fixed << std::setprecision(2)

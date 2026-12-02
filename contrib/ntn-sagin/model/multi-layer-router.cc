@@ -7,6 +7,7 @@
 #include "ns3/double.h"
 #include "ns3/log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -140,6 +141,27 @@ MultiLayerRouter::ElevationDeg(const Vector& observer, const Vector& target)
     {
         return 90.0;  // colocated
     }
+    constexpr double kRe = 6371000.0; // mean Earth radius (m)
+    const double ro = observer.GetLength();
+    if (ro > 0.5 * kRe)
+    {
+        // ECEF: elevation about the WGS-84 ellipsoid normal at the observer,
+        // the gradient (x / a^2, y / a^2, z / b^2) (within about
+        // e^2 h / (2 R) of the geodetic normal, 6e-4 deg at 20 km;
+        // GeographicPositions asserts at the poles).
+        constexpr double kA = 6378137.0;
+        constexpr double kB = 6356752.314245;
+        Vector n(observer.x / (kA * kA), observer.y / (kA * kA), observer.z / (kB * kB));
+        const double nLen = n.GetLength();
+        const double up = (n.x * d.x + n.y * d.y + n.z * d.z) / nLen;
+        const double s = std::max(-1.0, std::min(1.0, up / d.GetLength()));
+        return std::asin(s) * 180.0 / M_PI;
+    }
+    // Local frame: atan2(dz, horizontal), exact when the frame is a
+    // topocentric ENU at the observer (NtnEnuProjectionMobilityModel). A frame
+    // that keeps z = altitude over a flat x, y plane overstates the elevation
+    // of a distant satellite (about 5.6 deg for a 550 km satellite 1000 km
+    // away); project satellites with NtnEnuProjectionMobilityModel instead.
     return std::atan2(d.z, horiz) * 180.0 / M_PI;
 }
 

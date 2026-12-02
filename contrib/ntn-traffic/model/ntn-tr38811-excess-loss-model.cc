@@ -80,7 +80,8 @@ Ntn38811ExcessLossModel::GetTypeId()
                           "Enable only when no 3GPP spectrum model is in the path. NT-08: this "
                           "text used to say 'with Doppler'; the channel is frozen at t=0 unless "
                           "NtnRealStackHelper::SetChannelUpdatePeriod is set, so no Doppler "
-                          "process runs by default.",
+                          "process runs by default. Each call draws an independent Rician "
+                          "sample, flat across the band, with no time correlation.",
                           BooleanValue(false),
                           MakeBooleanAccessor(&Ntn38811ExcessLossModel::m_enableFastFading),
                           MakeBooleanChecker())
@@ -235,6 +236,24 @@ static const double kRicianK[4][9] = {
     {24.72, 12.31, 8.05, 6.21, 5.04, 4.42, 3.92, 3.65, 3.59},        // Rural
 };
 
+// --- TR 38.811 V15.4.0 Ka-band LOS columns of the same tables. The S-band values above used
+// to be applied at every carrier; the report gives separate Ka-band columns (suburban LOS
+// sigma 1.6 to 3.6 dB against 0.72 to 1.79 dB at S band). Carriers of 6 GHz and above take
+// these (TR 38.811 6.6.2: S band for f < 6 GHz, Ka band above).
+static const double kSigmaSfKa[4][9] = {
+    {2.9, 2.4, 2.7, 2.4, 2.4, 2.7, 2.6, 2.8, 0.6}, // Dense Urban (Table 6.6.2-1)
+    {4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0}, // Urban (Table 6.6.2-2)
+    {1.9, 1.6, 1.9, 2.3, 2.7, 3.1, 3.0, 3.6, 0.4}, // Suburban (Table 6.6.2-3)
+    {1.9, 1.6, 1.9, 2.3, 2.7, 3.1, 3.0, 3.6, 0.4}, // Rural (= Suburban table)
+};
+// Rician K-factor mean mu_K (dB): Tables 6.7.2-1b/3b/5b/7b, LOS, Ka-band.
+static const double kRicianKKa[4][9] = {
+    {6.1, 13.7, 12.9, 10.3, 9.2, 8.4, 8.0, 7.4, 7.6},          // Dense Urban
+    {40.18, 23.62, 12.48, 8.56, 7.42, 5.97, 4.88, 4.22, 3.81}, // Urban
+    {8.9, 14.0, 11.3, 9.0, 7.5, 6.6, 5.9, 5.5, 5.4},           // Suburban
+    {25.43, 12.72, 8.40, 6.52, 5.24, 4.57, 4.02, 3.70, 3.62},  // Rural
+};
+
 double
 Ntn38811ExcessLossModel::InterpByElevation(const double (&table)[9], double elevDeg) const
 {
@@ -249,13 +268,15 @@ Ntn38811ExcessLossModel::InterpByElevation(const double (&table)[9], double elev
 double
 Ntn38811ExcessLossModel::ShadowSigmaDb(double elevDeg) const
 {
-    return InterpByElevation(kSigmaSf[static_cast<int>(m_scenario)], elevDeg);
+    const auto& table = (m_freqHz >= 6.0e9) ? kSigmaSfKa : kSigmaSf;
+    return InterpByElevation(table[static_cast<int>(m_scenario)], elevDeg);
 }
 
 double
 Ntn38811ExcessLossModel::RicianKdB(double elevDeg) const
 {
-    return InterpByElevation(kRicianK[static_cast<int>(m_scenario)], elevDeg);
+    const auto& table = (m_freqHz >= 6.0e9) ? kRicianKKa : kRicianK;
+    return InterpByElevation(table[static_cast<int>(m_scenario)], elevDeg);
 }
 
 double
@@ -273,8 +294,8 @@ Ntn38811ExcessLossModel::DoCalcRxPower(double txPowerDbm,
     const double elevRad = std::max(elevDeg, 5.0) * M_PI / 180.0;
     const double sinElev = std::sin(elevRad);
 
-    // --- Atmospheric gas absorption (ITU-R P.676), zenith value by band,
-    //     scaled by 1/sin(elev) for the slant path. ---
+    // --- Atmospheric gas absorption: a three-step zenith constant per band (not an
+    //     ITU-R P.676 computation), scaled by 1/sin(elev) for the slant path. ---
     const double zenithGasDb = (m_freqHz < 6.0e9)    ? 0.04   // S/L-band
                                : (m_freqHz < 30.0e9) ? 0.10   // C/Ku-band
                                                      : 0.30;  // Ka-band+
@@ -308,8 +329,9 @@ Ntn38811ExcessLossModel::DoCalcRxPower(double txPowerDbm,
                                    std::pow(groundPos.z - st.lastPos.z, 2));
     const double elevMoved = std::fabs(elevDeg - st.lastElevDeg);
 
-    // --- Shadow fading: log-normal, sigma from TR 38.811 Table 6.6.2-x S-band
-    //     LOS (per scenario, interpolated by elevation). Zero-mean.
+    // --- Shadow fading: log-normal, sigma from the TR 38.811 Table 6.6.2-x LOS
+    //     column of the carrier's band (S band below 6 GHz, Ka band above), per
+    //     scenario, interpolated by elevation. Zero-mean.
     //
     // NT-10: this used to hold one sample until a threshold was crossed and then
     // draw a fully INDEPENDENT replacement, which put a discontinuity inside a

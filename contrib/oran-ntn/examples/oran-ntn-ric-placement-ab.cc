@@ -7,10 +7,12 @@
 //
 // One REAL mmwave NR NTN cell (Ka 20 GHz, SGP4 satellite), healthy at ~18 dB.
 // Periodic deep fades (15 dB extra loss, a real PropagationLossModel in the
-// channel chain) crush the link every fadePeriod. A beam-restoration xApp
-// reacts to 50 ms KPM reports — but BOTH directions of its loop (KPM uplink,
-// control downlink) are delayed by the E2 latency of the chosen RIC
-// placement, computed from the LIVE slant range (OranNtnRicPlacement):
+// channel chain) crush the link every fadePeriod. A beam-restoration rule
+// reacts to 50 ms KPM reports. It is example-local decision logic scheduled
+// directly on the simulator, not an OranNtnXappBase xApp behind a NearRtRic
+// and E2 termination; BOTH directions of its loop (KPM uplink, control
+// downlink) are delayed by the E2 latency of the chosen RIC placement,
+// computed from the LIVE slant range (OranNtnRicPlacement::ComputeE2Delay):
 //
 //   --placement=onboard   processing only (paper "Space RIC")
 //   --placement=gateway   slant/c + processing (2.1-18 ms band at LEO)

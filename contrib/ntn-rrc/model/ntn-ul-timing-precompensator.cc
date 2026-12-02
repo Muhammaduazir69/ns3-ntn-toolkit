@@ -235,6 +235,21 @@ NtnUlTimingPrecompensator::ComputeTa()
                            NtnTimingAdvance::kSpeedOfLight;
     const double common = m_sib.taCommon.GetSeconds() + m_sib.taCommonDriftRate * tau +
                           m_sib.taCommonDriftVariation * tau * tau;
+    if (m_sib.taFrame != TaReferenceFrame::UlSyncReferencePoint)
+    {
+        // Legacy block (BeamCenter / SatelliteSubpoint frame): ta-Common
+        // already holds the service round trip to referencePosEcefM, so the
+        // UE adds only its OWN excess over it. Adding the full service round
+        // trip counted that leg twice, about one service round trip (3.7 ms at
+        // 550 km) of error.
+        const Vector& r = m_sib.referencePosEcefM;
+        const double rx = s.x - r.x;
+        const double ry = s.y - r.y;
+        const double rz = s.z - r.z;
+        const double refService =
+            2.0 * std::sqrt(rx * rx + ry * ry + rz * rz) / NtnTimingAdvance::kSpeedOfLight;
+        return Seconds(service - refService + common);
+    }
     return Seconds(service + common);
 }
 

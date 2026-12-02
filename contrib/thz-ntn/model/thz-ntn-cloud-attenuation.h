@@ -60,7 +60,10 @@ struct P834
  *        ((dB/km)/(g/m^3), equivalently dB per kg/m^2 of integrated liquid):
  *        the double-Debye K_l of eqs. (2)-(11) at T = 273.75 K times the
  *        frequency correction of eq. (13) (A1, A2, A3, f1, f2, sigma1, sigma2).
- *        Stated valid up to 200 GHz; above, it is evaluated and flagged.
+ *        Stated valid up to 200 GHz. Above 200 GHz the eq. (13) correction
+ *        is held at its 200 GHz value (the fitted bracket turns negative near
+ *        725 GHz) and K_l alone carries the frequency dependence; callers
+ *        flag such evaluations as extrapolated.
  */
 double P840CloudMassAbsorptionCoefficient(double freqGHz);
 /// P.840-9 double-Debye specific attenuation coefficient K_l(f, T) of liquid
@@ -102,8 +105,9 @@ P840LwcStatistics P840SiteStatistics(double latDeg, double lonDeg);
  * ExceedancePercent attribute (Mode Exceedance), and every site on the path
  * then uses L(p) of its own statistics. Mode Fixed applies FixedLwc; Off
  * disables the term. Below 5 deg the path factor is held at 1/sin(5 deg) and
- * the evaluation is counted; above 200 GHz the coefficient is extrapolated and
- * the evaluation is counted. GetRunReport() gives the per-run statistics.
+ * the evaluation is counted; above 200 GHz the coefficient is extrapolated
+ * (K_l with the eq. (13) correction held at 200 GHz) and the evaluation is
+ * counted. GetRunReport() gives the per-run statistics.
  */
 class ThzNtnCloudAttenuation : public Object
 {

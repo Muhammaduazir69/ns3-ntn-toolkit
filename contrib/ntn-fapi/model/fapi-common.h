@@ -24,7 +24,7 @@ inline constexpr const char* kScfFapiAddendum = "SCF FAPI 222.10.04";
 /// codes used on the SCF FAPI wire. (2026 realism roadmap §3 T1.)
 enum MessageId : uint16_t
 {
-    // P5 / P7 — TTI-level scheduling and indication.
+    // P7 (slot-level scheduling and indication). No P5 message is defined here.
     kDlTtiRequest        = 0x0080,
     kUlTtiRequest        = 0x0081,
     kSlotIndication      = 0x0082,
@@ -100,7 +100,7 @@ struct CarrierConfig
     uint16_t ulK0[5];             //!< per-numerology UL K0
     uint16_t ulGridSize[5];       //!< per-numerology PRB grid size
     uint16_t numTxAnt;
-    Numerology frequencyShift7p5khz; //!< present per SCF FAPI
+    uint8_t frequencyShift7p5khz; //!< 0 = no shift, 1 = 7.5 kHz UL shift (a flag, not a numerology)
 };
 
 /// Cell-level configuration. SCF FAPI 222.10.02 §3.3.1 Cell_config.

@@ -85,12 +85,20 @@ class NtnChoHelper : public Object
     void SetChoTriggerType(NtnChoAlgorithm::TriggerType trigger);
 
     /**
-     * \brief Set carrier frequency
+     * \brief Set carrier frequency of the closed-form NtnMeasurementModel
+     *
+     * Read at SetupConstellation(). It configures GetMeasurementModel() and
+     * RunChoEvaluation() only; a radio built with NtnRealStackHelper is
+     * configured separately and does not see this value.
      */
     void SetCarrierFrequency(double freqHz);
 
     /**
-     * \brief Set bandwidth
+     * \brief Set bandwidth of the closed-form NtnMeasurementModel
+     *
+     * Read at SetupConstellation(). It configures GetMeasurementModel() and
+     * RunChoEvaluation() only; a radio built with NtnRealStackHelper is
+     * configured separately and does not see this value.
      */
     void SetBandwidth(double bwHz);
 
@@ -110,7 +118,11 @@ class NtnChoHelper : public Object
     void SetQualityThreshold(double sinr_dB);
 
     /**
-     * \brief Set satellite transmit power (per-beam EIRP)
+     * \brief Set satellite transmit power (per-beam EIRP) of the closed-form NtnMeasurementModel
+     *
+     * Read at SetupConstellation(). It configures GetMeasurementModel() and
+     * RunChoEvaluation() only; a radio built with NtnRealStackHelper is
+     * configured separately and does not see this value.
      */
     void SetSatelliteTxPower(double txPower_dBm);
 
@@ -198,12 +210,18 @@ class NtnChoHelper : public Object
      * \brief Run a single-UE CHO evaluation cycle
      *
      * Convenience method for simple scenarios: scans visible satellites,
-     * computes measurements, evaluates CHO conditions, and returns the
-     * selected target cell.
+     * computes measurements with the closed-form NtnMeasurementModel (not a
+     * radio stack), evaluates the CHO conditions once, and returns the
+     * selected target cell. Call it once per evaluation period.
+     *
+     * Cell ids are satId + 1 for every satellite the scan reports (one best
+     * beam per satellite), so they are stable from call to call, and
+     * candidates persist between calls. The trigger evaluated is the one
+     * configured on \p algo.
      *
      * \param uePosition UE ground position
      * \param ueVelocity UE velocity
-     * \param servingCellId Current serving cell
+     * \param servingCellId Current serving cell (satId + 1 of the serving satellite)
      * \param servingSinr_dB Current serving cell SINR
      * \param algo CHO algorithm to use
      * \return Selected target cell ID (0 if no handover needed)

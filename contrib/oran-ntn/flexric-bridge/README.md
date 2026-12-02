@@ -56,7 +56,7 @@ Stub mode uses JSON-on-the-wire framed by 4-byte big-endian length, with the **s
 | Metric | Value |
 |---|---:|
 | xApps shipped | 3 (CHO · beam-mgmt · slice-orch) |
-| E2AP procedure codes implemented | 7 (E2 Setup · Subscription · Indication · Control + 3 NTN extensions) |
+| E2AP procedure codes defined | 7 (E2 Setup · Subscription · Subscription Delete · Indication · Control · Reset · Connection Update); messages built only for the first four plus their responses |
 | E2SM-KPM RAN-function id | **147** (NTN extensions) |
 | E2SM-RC RAN-function id | **148** (NTN extensions) |
 | Stub-mode E2E throughput | **30 000 IND / s** (90 000 indications, 0 % loss, 3.0 s wallclock) |

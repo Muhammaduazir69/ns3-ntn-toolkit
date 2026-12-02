@@ -2,13 +2,13 @@
 
 ## Maintainer
 
-- **Muhammad Uzair** — `muhammaduzairr69@gmail.com`
+- **Muhammad Uzair**: `muhammaduzairr69@gmail.com`
   ORCID: 0009-0002-4104-2680
   Full module design and implementation: HITRAN-2024 absorption,
   D-band ISL channel, UM-MIMO arrays, RIS, ISAC (CRB), beam-tracking,
   examples, tests, documentation.
 
-## Acknowledgements
+## Acknowledgments
 
 - HITRAN-2024 line parameters courtesy of the HITRAN database
   (Gordon et al.); the ``thz-ntn`` module only bundles derived

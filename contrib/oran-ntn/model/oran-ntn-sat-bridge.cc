@@ -503,7 +503,7 @@ OranNtnSatBridge::ComputeFullLinkBudget(uint32_t ueId,
                 "estimator (research model) — throughput is closed-form Shannon, "
                 "not a measured KPI. Not a measured-plane KPM source.");
 
-    E2KpmReport report;
+    E2KpmReport report{};
     report.timestamp = Simulator::Now().GetSeconds();
     report.gnbId = satId;
     report.isNtn = true;
@@ -1088,7 +1088,10 @@ OranNtnSatBridge::ComputeNtnSinrWithFading(uint32_t ueId,
         {
             if (r < pClear)
                 newState = 0;
-            else if (r < pClear + pShadow * 0.3)
+            // P(clear -> shadow) is pShadow. It was pShadow * 0.3, which sent the
+            // remainder to Blocked and made blockage three times likelier than
+            // shadowing at high elevation, the opposite of the table above.
+            else if (r < pClear + pShadow)
                 newState = 1;
             else
                 newState = 2;

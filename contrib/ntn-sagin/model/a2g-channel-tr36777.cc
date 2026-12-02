@@ -117,12 +117,22 @@ GroundPathLossDb(A2gScenario s, A2gLink link, double d3dM, double fcGHz, double 
     const double hBs = (s == A2gScenario::UMa_AV) ? 25.0
                        : (s == A2gScenario::UMi_AV) ? 10.0
                                                     : 35.0;
+    // TR 38.901 Table 7.4.1-1 note 1 (UMa, UMi): d'BP = 4 h'BS h'UT fc / c with
+    // h' = h - hE, and PL1/PL2 switch on the 2D distance. hE = 1 m: exact for
+    // UMi and for UMa with hUT < 13 m; for 13 m <= hUT <= 22.5 m the report
+    // draws a larger hE with probability C / (1 + C), which is not modeled.
+    // The actual heights were used before (1000 m instead of 320 m at 2 GHz,
+    // hUT = 1.5 m), which removed about 9 dB of loss between the two.
+    const double dBpPrime =
+        4.0 * (hBs - 1.0) * std::max(hUtM - 1.0, 0.1) * fcHz / c;
+    const double dh = hBs - hUtM;
+    const double d2dM = std::sqrt(std::max(d3dM * d3dM - dh * dh, 0.0));
     switch (s)
     {
     case A2gScenario::UMa_AV:
     {
-        const double dBp = 4.0 * hBs * hUtM * fcHz / c;
-        double losDb = (d3dM < dBp)
+        const double dBp = dBpPrime;
+        double losDb = (d2dM < dBp)
                            ? 28.0 + 22.0 * L + 20.0 * std::log10(fcGHz)
                            : 28.0 + 40.0 * L + 20.0 * std::log10(fcGHz) -
                                  9.0 * std::log10(dBp * dBp + (hBs - hUtM) * (hBs - hUtM));
@@ -135,8 +145,8 @@ GroundPathLossDb(A2gScenario s, A2gLink link, double d3dM, double fcGHz, double 
     }
     case A2gScenario::UMi_AV:
     {
-        const double dBp = 4.0 * hBs * hUtM * fcHz / c;
-        double losDb = (d3dM < dBp)
+        const double dBp = dBpPrime;
+        double losDb = (d2dM < dBp)
                            ? 32.4 + 21.0 * L + 20.0 * std::log10(fcGHz)
                            : 32.4 + 40.0 * L + 20.0 * std::log10(fcGHz) -
                                  9.5 * std::log10(dBp * dBp + (hBs - hUtM) * (hBs - hUtM));
@@ -305,12 +315,19 @@ A2gChannelTr36777::LosProbability(A2gScenario scenario, double d2dM, double hUtM
     {
     case A2gScenario::UMa_AV:
     {
-        // Below 22.5 m: TR 38.901 UMa ground LOS probability (d1=18, p1=63).
+        // Below 22.5 m: TR 38.901 Table 7.4.2-1 UMa LOS probability (d1=18,
+        // p1=63), with the C'(hUT) factor for 13 m < hUT <= 23 m.
         if (hUtM <= 22.5)
         {
-            return (d2dM <= 18.0)
-                       ? 1.0
-                       : 18.0 / d2dM + std::exp(-d2dM / 63.0) * (1.0 - 18.0 / d2dM);
+            if (d2dM <= 18.0)
+            {
+                return 1.0;
+            }
+            const double base = 18.0 / d2dM + std::exp(-d2dM / 63.0) * (1.0 - 18.0 / d2dM);
+            const double cPrime = (hUtM <= 13.0) ? 0.0 : std::pow((hUtM - 13.0) / 10.0, 1.5);
+            return std::min(1.0,
+                            base * (1.0 + cPrime * 1.25 * std::pow(d2dM / 100.0, 3.0) *
+                                              std::exp(-d2dM / 150.0)));
         }
         // 22.5 m < h <= 100 m: sigmoid; above 100 m the eNB is fully below the
         // UAV so P_LOS = 1 (TR 36.777 UMa-AV upper threshold).

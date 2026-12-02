@@ -13,8 +13,11 @@
  *     handover emerges from REAL orbital dynamics — no teleports.
  *   - UEs: 3GPP TR 38.811 §6.1.1.1 class mobility (NtnTr38811MobilityModel,
  *     ECEF) — pedestrians/vehicles/IoT moving under the pass.
- *   - Radio: real mmwave NR NTN cell (NtnRealStackHelper: SpectrumPhy + MAC +
- *     HARQ + RLC/PDCP + RRC + EPC); serving SINR/TBLER MEASURED off the PHY.
+ *   - Radio: real NR NTN cells (NtnRealStackHelper; 5G-LENA nr FR1 by default,
+ *     mmwave FR2 with --radio=mmwave: SpectrumPhy + MAC + HARQ + RLC/PDCP +
+ *     RRC + core); serving SINR/TBLER MEASURED off the PHY. Handover execution
+ *     needs the nr backend; on mmwave TriggerHandover refuses and every
+ *     execution is counted as a failure.
  *
  * Novel 6G handover mechanisms (selectable, implemented in NtnChoAlgorithm):
  *   --trigger=tte-aware  TTE-aware CHO (the toolkit's Rel-17 baseline novelty)
@@ -23,6 +26,10 @@
  *   --trigger=pcho       trajectory-prediction CHO: forecast serving outage +
  *                        max predicted time-of-stay candidate
  *   --rachLess           RCHO: ephemeris/GNSS TA pre-compensation skips RACH
+ *   --trigger=t1         serving time-to-exit fallback (no absolute
+ *                        t1-Threshold is configured here), not condEventT1
+ *   --trigger=d1         D1 thresholds on the moving beam center (no fixed
+ *                        reference locations are configured here)
  *
  * Decision inputs (Wave 2 M1, P0-2): every quantity the CHO decides on is
  * MEASURED. The serving SINR comes from the UE PHY; the candidate is the UE's
@@ -211,6 +218,10 @@ ChoTick()
     // Live ephemeris slant ranges -> RACH-less TA pre-compensation (RCHO).
     g_cho->UpdateCandidateSlantRange(attCell, attSlant);
     g_cho->UpdateCandidateSlantRange(othCell, othSlant);
+    // Topocentric elevations for --trigger=elevation, so it does not depend on
+    // the spherical slant-range relation.
+    g_cho->UpdateCandidateElevation(attCell, attElev);
+    g_cho->UpdateCandidateElevation(othCell, othElev);
     g_cho->EvaluateConditions();
 
     uint16_t chosen = g_cho->SelectBestCandidate();
@@ -297,7 +308,9 @@ main(int argc, char* argv[])
     cmd.AddValue("radio", "Radio spine: nr (5G-LENA FR1, 30 kHz SCS) | mmwave (FR2)", radio);
     cmd.AddValue("tteMin", "Minimum TTE for CHO admission (s)", tteMinSec);
     cmd.AddValue("trigger",
-                 "Handover trigger: a3|d1|t1|ta|elevation|d2|tte-aware|ltm|pcho",
+                 "Handover trigger: a3|d1|t1|ta|elevation|d2|tte-aware|ltm|pcho (t1 = serving "
+                 "time-to-exit fallback, d1 = moving beam-center fallback; neither is given "
+                 "its standardized absolute epoch or fixed reference locations here)",
                  trigger);
     cmd.AddValue("rachLess", "RACH-less execution (ephemeris TA pre-comp)", rachLess);
     cmd.AddValue("satsPerPlane", "Walker in-plane satellites (spacing)", satsPerPlane);
@@ -548,6 +561,11 @@ main(int argc, char* argv[])
         Ptr<NtnOrbitPredictor> orbit = choHelper->GetOrbitPredictor();
         NS_ABORT_MSG_IF(!orbit || orbit->CountFrozenSatellites() > 0,
                         "CHO predictor still has stationary satellites");
+        // Cover the whole pass so serving and candidate exit times are compared
+        // rather than tied at the 120 s default horizon (see the
+        // MaxPredictionWindow attribute of NtnTteEstimator).
+        choHelper->GetTteEstimator()->SetAttribute("MaxPredictionWindow",
+                                                   TimeValue(Seconds(600.0)));
     }
 
     g_cho = choHelper->CreateChoAlgorithm();
@@ -594,6 +612,11 @@ main(int argc, char* argv[])
     }
     cfg.rachLess = rachLess;
     cfg.tteMinimum = Seconds(tteMinSec);
+    // The elevation trigger's slant-range fallback needs the shell flown.
+    cfg.orbitAltitudeKm = altitudeKm;
+    // Earth-moving cells: the time-to-exit trigger is not gated on D1 (see
+    // ntn-cho-handover-traffic).
+    cfg.tteRequireD1 = false;
     // PCHO outage threshold sits just under the opening measured SINR so the
     // genuinely-declining pass crosses it during the run.
     cfg.qualityThreshold_dB = 8.0;

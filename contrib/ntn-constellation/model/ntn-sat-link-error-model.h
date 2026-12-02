@@ -63,7 +63,12 @@ class NtnSatLinkErrorModel : public ErrorModel
     double CurrentElevationDeg() const;
 
     /// Total atmospheric excess loss (dB) applied to the current geometry:
-    /// gaseous plus rain plus scintillation. Zero when all three are disabled.
+    /// A_G + sqrt(A_R^2 + A_S^2) (ITU-R P.618-13 eq. (64)), all three at the
+    /// 0.01 % exceedance the rain rate is quoted for. This is a design margin
+    /// held constant for a geometry, not a fade process: the scintillation
+    /// term is the fade depth exceeded 0.01 % of the time, applied in clear
+    /// sky too. Scintillation is dropped for a lower end above 10 km. Zero
+    /// when all three are disabled.
     double CurrentExcessLossDb() const;
 
     /// Telemetry from the last DoCorrupt() call.
@@ -76,9 +81,10 @@ class NtnSatLinkErrorModel : public ErrorModel
     double LastScintillationDb() const { return m_lastScintDb; }
 
     /// Wave 7B: one documented Earth-space budget for a ground station (VSAT
-    /// class) to LEO-600 Ka link, so examples stop inventing EIRP values.
+    /// class) to LEO Ka link, so examples stop inventing EIRP values.
     ///  - satellite to ground (downlink, 20 GHz): TR 38.821 Table 6.1.1.1-1
-    ///    Set-1 LEO-600 Ka EIRP density 4 dBW/MHz over the noise bandwidth;
+    ///    Set-1 Ka EIRP density over the noise bandwidth, 4 dBW/MHz (LEO-600)
+    ///    for satAltKm below 900 km and 10 dBW/MHz (LEO-1200) from 900 km up;
     ///    ground G/T 15.9 dB/K (Table 6.1.1.1-2 VSAT).
     ///  - ground to satellite (uplink, 30 GHz): VSAT 33 dBm into 43.2 dBi
     ///    (46.2 dBW); satellite Ka G/T 13 dB/K (Table 6.1.1.1-1).
@@ -141,8 +147,11 @@ class NtnSatLinkErrorModel : public ErrorModel
     double BlerFor(double esNoDb) const;
     /// CON-2: elevation at the lower endpoint, from the two ECEF positions.
     double ElevationDegFor(const Vector& lower, const Vector& upper) const;
-    /// CON-2: gaseous + rain + scintillation for an elevation, in dB.
+    /// CON-2: gaseous, rain and scintillation for an elevation, combined by
+    /// CombineExcess(), in dB.
     double ExcessLossDbFor(double elevationDeg) const;
+    /// ITU-R P.618-13 eq. (64) combination of the three terms (dB).
+    static double CombineExcess(double gasDb, double rainDb, double scintDb);
 
     Ptr<MobilityModel> m_tx;
     Ptr<MobilityModel> m_rx;

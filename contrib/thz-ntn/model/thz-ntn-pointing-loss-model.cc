@@ -151,7 +151,13 @@ ThzNtnPointingLossModel::DoCalcRxPower(double txPowerDbm,
     // ...plus a fresh per-call Rayleigh jitter sample, so pointing jitter shows
     // up as honest SINR variance instead of a static offset.
     double errJitterDeg = m_pointingError->GetPointingErrorSample_deg();
-    double errTotalDeg = std::sqrt(errRmsDeg * errRmsDeg + errJitterDeg * errJitterDeg);
+    // The Rayleigh sample IS the vibration term, so the vibration RMS that
+    // ComputePointingError_deg() RSS-combines into errRmsDeg is taken out
+    // before the sample is added; otherwise vibration is counted twice
+    // (mean square 3 sigma^2 instead of 2 sigma^2).
+    const double vibDeg = m_pointingError->GetVibrationRms_deg();
+    const double errDetSq = std::max(0.0, errRmsDeg * errRmsDeg - vibDeg * vibDeg);
+    double errTotalDeg = std::sqrt(errDetSq + errJitterDeg * errJitterDeg);
 
     m_lastLossDb = m_pointingError->ComputePointingLoss_dB(errTotalDeg, m_beamwidth3dBDeg);
 

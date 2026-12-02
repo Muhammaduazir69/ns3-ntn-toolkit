@@ -50,11 +50,14 @@ struct MimoArrayConfig
     std::string polarization{"V"};
 };
 
-/// RIS (Reconfigurable Intelligent Surface) descriptor matching Sionna RT 2.0
-/// `rt.RIS` arguments (Roadmap §4.2.3). When supplied on a Request the server
-/// instantiates one `rt.RIS` in the scene with the supplied geometry + phase
-/// profile, then runs the path solver with `los_only=False` so reflections off
-/// the surface contribute to the returned `path_loss_db`.
+/// RIS (Reconfigurable Intelligent Surface) descriptor (Roadmap §4.2.3),
+/// modeled on the `rt.RIS` arguments of Sionna RT 0.x. Sionna RT 1.x and 2.x,
+/// including the 2.0.1 the server is tested against, have NO `rt.RIS`: there
+/// the server refuses a request that carries a RIS (error reply with
+/// `ris_applied` false) and the transport reports the query as failed. On a
+/// server that has `rt.RIS`, one surface is added with the supplied geometry
+/// and phase profile and the solver runs with `los_only=False`. The `normal`
+/// is sent on the wire but the server does not use it (orientation is fixed).
 ///
 /// `phase_profile`:
 ///   "focus" — focuses on `focal_xyz` (steered constructive overlay)
@@ -117,35 +120,48 @@ class SionnaTransport : public Object
         /// TRUE when absent, and the Python test exercises both values. But the
         /// C++ Request had no such field and the UDP transport never emitted
         /// the key, so every query from ns-3 arrived without it and the server
-        /// took the default: max_depth = 0, reflection, diffraction and
-        /// scattering all off. The bridge therefore never ray-traced anything
+        /// took the default: max_depth = 0, reflection, refraction and
+        /// diffraction all off. The bridge therefore never ray-traced anything
         /// beyond the direct path, while being described as a ray-traced
         /// channel. Kept defaulting to true so behaviour does not change
-        /// silently; set it false to actually trace.
+        /// silently; set it false to trace with max_depth 3, specular
+        /// reflection, refraction, first-order diffraction and edge
+        /// diffraction. Diffuse reflection (scattering) is not enabled.
         bool los_only = true;
         /// Optional MIMO array config (Roadmap §4.2.2). When present, the
         /// transport forwards the (rows, cols, spacing, pattern, pol) per
         /// side; when absent the server falls back to its SISO defaults.
         std::optional<MimoArrayConfig> tx_array;
         std::optional<MimoArrayConfig> rx_array;
-        /// Optional RIS surface (Roadmap §4.2.3). When present, the server
-        /// adds an `rt.RIS` to the scene at the supplied (pos, normal) with
-        /// rows × cols reconfigurable elements and the given phase profile,
-        /// then runs the exact-paths solver so reflections off the surface
-        /// contribute to `path_loss_db`.
+        /// Optional RIS surface (Roadmap §4.2.3). Honored only by a server
+        /// whose Sionna has `rt.RIS` (0.x); otherwise the query fails with
+        /// `Response::ris_applied == false`. See RisConfig.
         std::optional<RisConfig> ris;
     };
 
     struct Response
     {
-        double path_loss_db; //!< +inf on failure; caller falls back to FSPL
-        uint32_t n_paths;
-        double compute_ms;   //!< server-side compute, not RTT
-        bool ok;
+        /// +inf on failure; caller falls back to FSPL. With arrays this is
+        /// minus 10 log10 of the sum of |a|^2 over all paths and all antenna
+        /// element pairs: the single-element path loss minus the ideal
+        /// matched beamforming gain 10 log10(Ntx Nrx) for one path, and an
+        /// upper bound on that gain with several paths. It is not the output
+        /// of a codebook or SVD precoder.
+        double path_loss_db{std::numeric_limits<double>::infinity()};
+        uint32_t n_paths{0};
+        double compute_ms{0.0}; //!< server-side compute, not RTT
+        bool ok{false};
         /// Number of antenna ports reported by the server (1 when SISO).
         /// (Roadmap §4.2.2.)
         uint16_t tx_ports{1};
         uint16_t rx_ports{1};
+        /// True when the server found no traced path and answered closed-form
+        /// free space. The transport then returns ok == false and +inf, so
+        /// the reply is counted as a fallback and never as ray traced.
+        bool fspl_fallback{false};
+        /// True only when the request carried a RIS and the server confirmed
+        /// that it applied it. A RIS request without that confirmation fails.
+        bool ris_applied{false};
     };
 
     static TypeId GetTypeId();

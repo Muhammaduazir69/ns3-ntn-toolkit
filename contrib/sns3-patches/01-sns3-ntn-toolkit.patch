@@ -1,0 +1,1051 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt	2026-11-24 04:44:48.294997654 +0500
++++ b/CMakeLists.txt	2026-11-24 04:43:37.949242929 +0500
+@@ -573,7 +573,7 @@
+     ${libantenna}
+     ${libcsma}
+     ${libstats}
+-    ${libtraffic}
++    ${libntn-traffic}
+     ${libflow-monitor}
+     ${libapplications}
+     ${libconfig-store}
+diff -ruN a/examples/sat-arq-fwd-example.cc b/examples/sat-arq-fwd-example.cc
+--- a/examples/sat-arq-fwd-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-arq-fwd-example.cc	2026-11-24 04:43:37.949489011 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-arq-rtn-example.cc b/examples/sat-arq-rtn-example.cc
+--- a/examples/sat-arq-rtn-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-arq-rtn-example.cc	2026-11-24 04:43:37.949688039 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-beam-position-tracer.cc b/examples/sat-beam-position-tracer.cc
+--- a/examples/sat-beam-position-tracer.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-beam-position-tracer.cc	2026-11-24 04:43:46.037710305 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-cbr-example.cc b/examples/sat-cbr-example.cc
+--- a/examples/sat-cbr-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-cbr-example.cc	2026-11-24 04:43:37.950264080 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-cbr-full-example.cc b/examples/sat-cbr-full-example.cc
+--- a/examples/sat-cbr-full-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-cbr-full-example.cc	2026-11-24 04:43:37.950438386 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-cbr-stats-example.cc b/examples/sat-cbr-stats-example.cc
+--- a/examples/sat-cbr-stats-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-cbr-stats-example.cc	2026-11-24 04:43:37.950662756 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-cbr-user-defined-example.cc b/examples/sat-cbr-user-defined-example.cc
+--- a/examples/sat-cbr-user-defined-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-cbr-user-defined-example.cc	2026-11-24 04:43:37.950843352 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-constellation-example.cc b/examples/sat-constellation-example.cc
+--- a/examples/sat-constellation-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-constellation-example.cc	2026-11-24 04:43:37.951057371 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+@@ -280,4 +280,4 @@
+     simulationHelper->RunSimulation();
+ 
+     return 0;
+-}
++} 
+diff -ruN a/examples/sat-dama-http-sim-tn9.cc b/examples/sat-dama-http-sim-tn9.cc
+--- a/examples/sat-dama-http-sim-tn9.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-dama-http-sim-tn9.cc	2026-11-24 04:43:37.951233237 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-dama-sim-tn9.cc b/examples/sat-dama-sim-tn9.cc
+--- a/examples/sat-dama-sim-tn9.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-dama-sim-tn9.cc	2026-11-24 04:43:37.951393941 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-dama-verification-sim.cc b/examples/sat-dama-verification-sim.cc
+--- a/examples/sat-dama-verification-sim.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-dama-verification-sim.cc	2026-11-24 04:43:37.951585838 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-dynamic-frequency-plan-example.cc b/examples/sat-dynamic-frequency-plan-example.cc
+--- a/examples/sat-dynamic-frequency-plan-example.cc	2026-11-24 04:44:48.307948563 +0500
++++ b/examples/sat-dynamic-frequency-plan-example.cc	2026-11-24 04:43:37.951755703 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-essa-example.cc b/examples/sat-essa-example.cc
+--- a/examples/sat-essa-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-essa-example.cc	2026-11-24 04:43:37.952021837 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-fwd-link-beam-hopping-example.cc b/examples/sat-fwd-link-beam-hopping-example.cc
+--- a/examples/sat-fwd-link-beam-hopping-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-fwd-link-beam-hopping-example.cc	2026-11-24 04:43:37.952189852 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-fwd-system-test-example.cc b/examples/sat-fwd-system-test-example.cc
+--- a/examples/sat-fwd-system-test-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-fwd-system-test-example.cc	2026-11-24 04:43:37.952345276 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-generic-launcher.cc b/examples/sat-generic-launcher.cc
+--- a/examples/sat-generic-launcher.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-generic-launcher.cc	2026-11-24 04:43:37.952528972 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ #include <stdint.h>
+ 
+diff -ruN a/examples/sat-group-example.cc b/examples/sat-group-example.cc
+--- a/examples/sat-group-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-group-example.cc	2026-11-24 04:43:37.952686226 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-gw-handover-example.cc b/examples/sat-gw-handover-example.cc
+--- a/examples/sat-gw-handover-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-gw-handover-example.cc	2026-11-24 04:43:37.952862850 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-handover-example.cc b/examples/sat-handover-example.cc
+--- a/examples/sat-handover-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-handover-example.cc	2026-11-24 04:43:37.953048689 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ #include <stdint.h>
+ 
+diff -ruN a/examples/sat-http-example.cc b/examples/sat-http-example.cc
+--- a/examples/sat-http-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-http-example.cc	2026-11-24 04:43:37.953209163 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-iot-example.cc b/examples/sat-iot-example.cc
+--- a/examples/sat-iot-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-iot-example.cc	2026-11-24 04:43:37.953402800 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-link-budget-example.cc b/examples/sat-link-budget-example.cc
+--- a/examples/sat-link-budget-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-link-budget-example.cc	2026-11-24 04:43:37.953562435 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-list-position-ext-fading-example.cc b/examples/sat-list-position-ext-fading-example.cc
+--- a/examples/sat-list-position-ext-fading-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-list-position-ext-fading-example.cc	2026-11-24 04:43:37.953730030 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-logon-example.cc b/examples/sat-logon-example.cc
+--- a/examples/sat-logon-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-logon-example.cc	2026-11-24 04:43:37.953862939 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-lora-constellation-example.cc b/examples/sat-lora-constellation-example.cc
+--- a/examples/sat-lora-constellation-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-lora-constellation-example.cc	2026-11-24 04:43:37.954109663 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-lora-example.cc b/examples/sat-lora-example.cc
+--- a/examples/sat-lora-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-lora-example.cc	2026-11-24 04:43:37.954312862 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-lora-handover-example.cc b/examples/sat-lora-handover-example.cc
+--- a/examples/sat-lora-handover-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-lora-handover-example.cc	2026-11-24 04:43:37.954475846 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-lora-regenerative-example.cc b/examples/sat-lora-regenerative-example.cc
+--- a/examples/sat-lora-regenerative-example.cc	2026-11-24 04:44:48.307998766 +0500
++++ b/examples/sat-lora-regenerative-example.cc	2026-11-24 04:43:37.954699206 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-mobility-beam-tracer.cc b/examples/sat-mobility-beam-tracer.cc
+--- a/examples/sat-mobility-beam-tracer.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-mobility-beam-tracer.cc	2026-11-24 04:43:46.041423335 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ #include <iostream>
+ 
+diff -ruN a/examples/sat-mobility-example.cc b/examples/sat-mobility-example.cc
+--- a/examples/sat-mobility-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-mobility-example.cc	2026-11-24 04:43:37.955258586 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+@@ -48,6 +48,7 @@
+     LogComponentEnable("sat-mobility-example", LOG_LEVEL_INFO);
+ 
+     // Variables
++    uint32_t beamId = 17;
+     uint32_t endUsersPerUt(1);
+     uint32_t utsPerBeam(1);
+ 
+@@ -77,12 +78,6 @@
+     simulationHelper->AddDefaultUiArguments(cmd);
+     cmd.Parse(argc, argv);
+ 
+-    /// Set regeneration mode
+-    Config::SetDefault("ns3::SatConf::ForwardLinkRegenerationMode",
+-                       EnumValue(SatEnums::REGENERATION_NETWORK));
+-    Config::SetDefault("ns3::SatConf::ReturnLinkRegenerationMode",
+-                       EnumValue(SatEnums::REGENERATION_NETWORK));
+-
+     /// Set default values
+     Config::SetDefault("ns3::SatEnvVariables::EnableSimulationOutputOverwrite", BooleanValue(true));
+     Config::SetDefault("ns3::SatHelper::PacketTraceEnabled", BooleanValue(true));
+@@ -92,21 +87,14 @@
+     Config::SetDefault("ns3::SatSGP4MobilityModel::UpdatePositionPeriod",
+                        TimeValue(updatePositionPeriod));
+ 
+-    Config::SetDefault("ns3::SatGwMac::DisableSchedulingIfNoDeviceConnected", BooleanValue(true));
+-    Config::SetDefault("ns3::SatOrbiterMac::DisableSchedulingIfNoDeviceConnected",
+-                       BooleanValue(true));
+-
+     simulationHelper->SetSimulationTime(simLength);
+     simulationHelper->SetUserCountPerUt(endUsersPerUt);
+     simulationHelper->SetUtCountPerBeam(utsPerBeam);
+ 
+     // Set beam ID
+-    std::set<uint32_t> beamSetAll = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
+-                                     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+-                                     31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+-                                     46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+-                                     61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72};
+-    simulationHelper->SetBeamSet(beamSetAll);
++    std::stringstream beamsEnabled;
++    beamsEnabled << beamId;
++    simulationHelper->SetBeams(beamsEnabled.str());
+ 
+     simulationHelper->LoadScenario("leo-iss");
+ 
+diff -ruN a/examples/sat-mobility-position-generator.cc b/examples/sat-mobility-position-generator.cc
+--- a/examples/sat-mobility-position-generator.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-mobility-position-generator.cc	2026-11-24 04:43:46.045066399 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ #include <iostream>
+ 
+diff -ruN a/examples/sat-multi-application-fwd-example.cc b/examples/sat-multi-application-fwd-example.cc
+--- a/examples/sat-multi-application-fwd-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-multi-application-fwd-example.cc	2026-11-24 04:43:37.955863117 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/ipv4-l3-protocol.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-multi-application-rtn-example.cc b/examples/sat-multi-application-rtn-example.cc
+--- a/examples/sat-multi-application-rtn-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-multi-application-rtn-example.cc	2026-11-24 04:43:37.956037766 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/ipv4-l3-protocol.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-multicast-example.cc b/examples/sat-multicast-example.cc
+--- a/examples/sat-multicast-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-multicast-example.cc	2026-11-24 04:43:37.956268966 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+@@ -468,8 +468,7 @@
+             }
+ 
+             // randomize users
+-            Ptr<UniformRandomVariable> r = CreateObject<UniformRandomVariable>();
+-            Shuffle(ids.begin(), ids.end(), r);
++            std::random_shuffle(ids.begin(), ids.end());
+ 
+             // set source GW or UT users
+             groupSource = users.Get(sources[i]);
+diff -ruN a/examples/sat-ncr-example.cc b/examples/sat-ncr-example.cc
+--- a/examples/sat-ncr-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-ncr-example.cc	2026-11-24 04:43:37.956428941 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-nrtv-example.cc b/examples/sat-nrtv-example.cc
+--- a/examples/sat-nrtv-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-nrtv-example.cc	2026-11-24 04:43:37.956601306 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-profiling-sim.cc b/examples/sat-profiling-sim.cc
+--- a/examples/sat-profiling-sim.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-profiling-sim.cc	2026-11-24 04:43:37.956769071 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-profiling-sim-tn8.cc b/examples/sat-profiling-sim-tn8.cc
+--- a/examples/sat-profiling-sim-tn8.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-profiling-sim-tn8.cc	2026-11-24 04:43:37.956931935 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-crdsa-collision-example.cc b/examples/sat-random-access-crdsa-collision-example.cc
+--- a/examples/sat-random-access-crdsa-collision-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-random-access-crdsa-collision-example.cc	2026-11-24 04:43:37.957122782 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-crdsa-example.cc b/examples/sat-random-access-crdsa-example.cc
+--- a/examples/sat-random-access-crdsa-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-random-access-crdsa-example.cc	2026-11-24 04:43:37.957290257 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-dynamic-load-control-example.cc b/examples/sat-random-access-dynamic-load-control-example.cc
+--- a/examples/sat-random-access-dynamic-load-control-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-random-access-dynamic-load-control-example.cc	2026-11-24 04:43:37.957461413 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-example.cc b/examples/sat-random-access-example.cc
+--- a/examples/sat-random-access-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-random-access-example.cc	2026-11-24 04:43:37.957647799 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-slotted-aloha-collision-example.cc b/examples/sat-random-access-slotted-aloha-collision-example.cc
+--- a/examples/sat-random-access-slotted-aloha-collision-example.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-random-access-slotted-aloha-collision-example.cc	2026-11-24 04:43:37.957820485 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-random-access-slotted-aloha-example.cc b/examples/sat-random-access-slotted-aloha-example.cc
+--- a/examples/sat-random-access-slotted-aloha-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-random-access-slotted-aloha-example.cc	2026-11-24 04:43:37.958044835 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-ra-sim-tn9-comparison.cc b/examples/sat-ra-sim-tn9-comparison.cc
+--- a/examples/sat-ra-sim-tn9-comparison.cc	2026-11-24 04:44:48.308998851 +0500
++++ b/examples/sat-ra-sim-tn9-comparison.cc	2026-11-24 04:43:37.958313819 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-regeneration-collisions-example.cc b/examples/sat-regeneration-collisions-example.cc
+--- a/examples/sat-regeneration-collisions-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-regeneration-collisions-example.cc	2026-11-24 04:43:37.958530008 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-regeneration-example.cc b/examples/sat-regeneration-example.cc
+--- a/examples/sat-regeneration-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-regeneration-example.cc	2026-11-24 04:43:37.958731296 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-rtn-link-da-example.cc b/examples/sat-rtn-link-da-example.cc
+--- a/examples/sat-rtn-link-da-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-rtn-link-da-example.cc	2026-11-24 04:43:37.958935054 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-rtn-link-ra-example.cc b/examples/sat-rtn-link-ra-example.cc
+--- a/examples/sat-rtn-link-ra-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-rtn-link-ra-example.cc	2026-11-24 04:43:37.959093408 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-rtn-system-test-example.cc b/examples/sat-rtn-system-test-example.cc
+--- a/examples/sat-rtn-system-test-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-rtn-system-test-example.cc	2026-11-24 04:43:37.959315378 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-trace-input-external-fading-example.cc b/examples/sat-trace-input-external-fading-example.cc
+--- a/examples/sat-trace-input-external-fading-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-trace-input-external-fading-example.cc	2026-11-24 04:43:37.959493444 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-trace-input-fading-example.cc b/examples/sat-trace-input-fading-example.cc
+--- a/examples/sat-trace-input-fading-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-trace-input-fading-example.cc	2026-11-24 04:43:37.959672540 +0500
+@@ -23,7 +23,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-trace-input-interference-example.cc b/examples/sat-trace-input-interference-example.cc
+--- a/examples/sat-trace-input-interference-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-trace-input-interference-example.cc	2026-11-24 04:43:37.959863473 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-trace-input-rx-power-example.cc b/examples/sat-trace-input-rx-power-example.cc
+--- a/examples/sat-trace-input-rx-power-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-trace-input-rx-power-example.cc	2026-11-24 04:43:37.960050464 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-trace-output-example.cc b/examples/sat-trace-output-example.cc
+--- a/examples/sat-trace-output-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-trace-output-example.cc	2026-11-24 04:43:37.960214189 +0500
+@@ -24,7 +24,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-training-example.cc b/examples/sat-training-example.cc
+--- a/examples/sat-training-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-training-example.cc	2026-11-24 04:43:37.960395875 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-tutorial-example.cc b/examples/sat-tutorial-example.cc
+--- a/examples/sat-tutorial-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-tutorial-example.cc	2026-11-24 04:43:37.960573931 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/examples/sat-vhts-example.cc b/examples/sat-vhts-example.cc
+--- a/examples/sat-vhts-example.cc	2026-11-24 04:44:48.309998937 +0500
++++ b/examples/sat-vhts-example.cc	2026-11-24 04:43:37.960797871 +0500
+@@ -25,7 +25,7 @@
+ #include "ns3/internet-module.h"
+ #include "ns3/network-module.h"
+ #include "ns3/satellite-module.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ using namespace ns3;
+ 
+diff -ruN a/helper/satellite-helper.cc b/helper/satellite-helper.cc
+--- a/helper/satellite-helper.cc	2026-11-24 04:44:48.312999194 +0500
++++ b/helper/satellite-helper.cc	2026-11-24 04:43:37.961187095 +0500
+@@ -390,6 +390,8 @@
+ {
+     NS_LOG_FUNCTION(this);
+ 
++    (void)(m_scenarioPath + "beams/rtnConf.txt");
++
+     m_satConf->Initialize(m_rtnConfFileName,
+                           m_fwdConfFileName,
+                           m_gwPosFileName,
+diff -ruN a/model/satellite-bbframe-container.cc b/model/satellite-bbframe-container.cc
+--- a/model/satellite-bbframe-container.cc	2026-11-24 04:44:48.320999878 +0500
++++ b/model/satellite-bbframe-container.cc	2026-11-24 04:43:37.961448829 +0500
+@@ -29,7 +29,6 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <deque>
+-#include <random>
+ #include <utility>
+ #include <vector>
+ 
+@@ -287,8 +286,7 @@
+ 
+         if (nonEmptyQueues.empty() == false)
+         {
+-            std::default_random_engine rng = std::default_random_engine{};
+-            std::shuffle(nonEmptyQueues.begin(), nonEmptyQueues.end(), rng);
++            std::random_shuffle(nonEmptyQueues.begin(), nonEmptyQueues.end());
+ 
+             nextFrame = (*nonEmptyQueues.begin())->front();
+             (*nonEmptyQueues.begin())->pop_front();
+diff -ruN a/model/satellite-frame-allocator.cc b/model/satellite-frame-allocator.cc
+--- a/model/satellite-frame-allocator.cc	2026-11-24 04:44:48.324000134 +0500
++++ b/model/satellite-frame-allocator.cc	2026-11-24 04:43:37.961818402 +0500
+@@ -28,7 +28,6 @@
+ 
+ #include <algorithm>
+ #include <limits>
+-#include <random>
+ #include <utility>
+ #include <vector>
+ 
+@@ -1369,8 +1368,7 @@
+     }
+ 
+     // sort UTs using random method.
+-    std::default_random_engine rng = std::default_random_engine{};
+-    std::shuffle(uts.begin(), uts.end(), rng);
++    std::random_shuffle(uts.begin(), uts.end());
+ 
+     return uts;
+ }
+@@ -1388,8 +1386,7 @@
+     }
+ 
+     // sort available carriers using random methods.
+-    std::default_random_engine rng = std::default_random_engine{};
+-    std::shuffle(carriers.begin(), carriers.end(), rng);
++    std::random_shuffle(carriers.begin(), carriers.end());
+ 
+     return carriers;
+ }
+@@ -1410,8 +1407,7 @@
+     if (rcIndices.size() > 2)
+     {
+         // sort RCs in UT using random method.
+-        std::default_random_engine rng = std::default_random_engine{};
+-        std::shuffle(rcIndices.begin() + 1, rcIndices.end(), rng);
++        std::random_shuffle(rcIndices.begin() + 1, rcIndices.end());
+     }
+ 
+     return rcIndices;
+diff -ruN a/stats/satellite-stats-resources-granted-helper.cc b/stats/satellite-stats-resources-granted-helper.cc
+--- a/stats/satellite-stats-resources-granted-helper.cc	2026-11-24 04:44:48.339001417 +0500
++++ b/stats/satellite-stats-resources-granted-helper.cc	2026-11-24 04:43:37.962280873 +0500
+@@ -345,7 +345,7 @@
+ 
+ } // end of `void InstallProbe (Ptr<Node>, R (C::*) (P, P));`
+ 
+-// template <typename R, typename C, typename P>
++template <typename R, typename C, typename P>
+ void
+ SatStatsResourcesGrantedHelper::UpdateIdentifierOnProbes()
+ {
+@@ -358,6 +358,7 @@
+         Ptr<Probe> probe = it->first;
+         Ptr<Node> node = it->second.first;
+         uint32_t identifier = it->second.second;
++        R (C::*collectorTraceSink)(P, P);
+ 
+         switch (GetOutputType())
+         {
+@@ -367,76 +368,19 @@
+             break;
+ 
+         case SatStatsHelper::OUTPUT_SCALAR_FILE: {
+-            if (!m_terminalCollectors.DisconnectWithProbe(probe->GetObject<Probe>(),
+-                                                          "Output",
+-                                                          identifier,
+-                                                          &ScalarCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error disconnecting trace file on handover");
+-            }
+-
+-            identifier = GetIdentifierForUtUser(node);
+-
+-            if (!m_terminalCollectors.ConnectWithProbe(probe->GetObject<Probe>(),
+-                                                       "Output",
+-                                                       identifier,
+-                                                       &ScalarCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error connecting trace file on handover");
+-            }
+-
+-            it->second.second = identifier;
++            collectorTraceSink = &ScalarCollector::TraceSinkUinteger32;
+             break;
+         }
+ 
+         case SatStatsHelper::OUTPUT_SCATTER_FILE: {
+-            if (!m_terminalCollectors.DisconnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &UnitConversionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error disconnecting trace file on handover");
+-            }
+-
+-            identifier = GetIdentifierForUtUser(node);
+-
+-            if (!m_terminalCollectors.ConnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &UnitConversionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error connecting trace file on handover");
+-            }
+-
+-            it->second.second = identifier;
++            collectorTraceSink = &UnitConversionCollector::TraceSinkUinteger32;
+             break;
+         }
+ 
+         case SatStatsHelper::OUTPUT_HISTOGRAM_FILE:
+         case SatStatsHelper::OUTPUT_PDF_FILE:
+         case SatStatsHelper::OUTPUT_CDF_FILE: {
+-            if (!m_terminalCollectors.DisconnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &DistributionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error disconnecting trace file on handover");
+-            }
+-
+-            identifier = GetIdentifierForUtUser(node);
+-
+-            if (!m_terminalCollectors.ConnectWithProbe(probe->GetObject<Probe>(),
+-                                                       "Output",
+-                                                       identifier,
+-                                                       &DistributionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error connecting trace file on handover");
+-            }
+-
+-            it->second.second = identifier;
++            collectorTraceSink = &DistributionCollector::TraceSinkUinteger32;
+             break;
+         }
+ 
+@@ -446,53 +390,14 @@
+             break;
+ 
+         case SatStatsHelper::OUTPUT_SCATTER_PLOT: {
+-            if (!m_terminalCollectors.DisconnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &UnitConversionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error disconnecting trace file on handover");
+-            }
+-
+-            identifier = GetIdentifierForUtUser(node);
+-
+-            if (!m_terminalCollectors.ConnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &UnitConversionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error connecting trace file on handover");
+-            }
+-
+-            it->second.second = identifier;
++            collectorTraceSink = &UnitConversionCollector::TraceSinkUinteger32;
+             break;
+         }
+ 
+         case SatStatsHelper::OUTPUT_HISTOGRAM_PLOT:
+         case SatStatsHelper::OUTPUT_PDF_PLOT:
+         case SatStatsHelper::OUTPUT_CDF_PLOT: {
+-            if (!m_terminalCollectors.DisconnectWithProbe(
+-                    probe->GetObject<Probe>(),
+-                    "Output",
+-                    identifier,
+-                    &DistributionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error disconnecting trace file on handover");
+-            }
+-
+-            identifier = GetIdentifierForUtUser(node);
+-
+-            if (!m_terminalCollectors.ConnectWithProbe(probe->GetObject<Probe>(),
+-                                                       "Output",
+-                                                       identifier,
+-                                                       &DistributionCollector::TraceSinkUinteger32))
+-            {
+-                NS_FATAL_ERROR("Error connecting trace file on handover");
+-            }
+-
+-            it->second.second = identifier;
++            collectorTraceSink = &DistributionCollector::TraceSinkUinteger32;
+             break;
+         }
+ 
+@@ -500,6 +405,26 @@
+             NS_FATAL_ERROR("SatStatsResourcesGrantedHelper - Invalid output type");
+             break;
+         }
++
++        if (!m_terminalCollectors.DisconnectWithProbe(probe->GetObject<Probe>(),
++                                                      "Output",
++                                                      identifier,
++                                                      collectorTraceSink))
++        {
++            NS_FATAL_ERROR("Error disconnecting trace file on handover");
++        }
++
++        identifier = GetIdentifierForUtUser(node);
++
++        if (!m_terminalCollectors.ConnectWithProbe(probe->GetObject<Probe>(),
++                                                   "Output",
++                                                   identifier,
++                                                   collectorTraceSink))
++        {
++            NS_FATAL_ERROR("Error connecting trace file on handover");
++        }
++
++        it->second.second = identifier;
+     }
+ } // end of `void UpdateIdentifierOnProbes ();`
+ 
+diff -ruN a/stats/satellite-stats-resources-granted-helper.h b/stats/satellite-stats-resources-granted-helper.h
+--- a/stats/satellite-stats-resources-granted-helper.h	2026-11-24 04:44:48.339001417 +0500
++++ b/stats/satellite-stats-resources-granted-helper.h	2026-11-24 04:43:37.962458319 +0500
+@@ -60,7 +60,7 @@
+     /**
+      * Change identifier used on probes, when handovers occur.
+      */
+-    // template <typename R, typename C, typename P>
++    template <typename R, typename C, typename P>
+     void UpdateIdentifierOnProbes();
+ 
+   protected:
+diff -ruN a/test/satellite-per-packet-if-test.cc b/test/satellite-per-packet-if-test.cc
+--- a/test/satellite-per-packet-if-test.cc	2026-11-24 04:44:48.341001588 +0500
++++ b/test/satellite-per-packet-if-test.cc	2026-11-24 04:43:37.962733743 +0500
+@@ -35,7 +35,7 @@
+ #include "ns3/string.h"
+ #include "ns3/test.h"
+ #include "ns3/timer.h"
+-#include "ns3/traffic-module.h"
++#include "ns3/ntn-traffic-module.h"
+ 
+ #include <iomanip>
+ 

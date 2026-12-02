@@ -20,6 +20,8 @@
 #include <ns3/double.h>
 #include <ns3/log.h>
 #include <ns3/mobility-model.h>
+#include <ns3/random-variable-stream.h>
+#include <ns3/rng-seed-manager.h>
 #include <ns3/simulator.h>
 #include <ns3/string.h>
 
@@ -196,7 +198,7 @@ OranNtnChannelModel::OranNtnChannelModel()
       m_markovFading(true),
       m_correlatedShadowFading(false),
       m_rainRate_mm_h(25.0),
-      m_rng(std::random_device{}()),
+      m_rng(DefaultSeed()),
       m_normalDist(0.0, 1.0),
       m_uniformDist(0.0, 1.0)
 {
@@ -217,11 +219,30 @@ OranNtnChannelModel::DoDispose()
     PropagationLossModel::DoDispose();
 }
 
+uint32_t
+OranNtnChannelModel::DefaultSeed()
+{
+    // Reproducible under ns-3 seeding: the engine used to be seeded from
+    // std::random_device, so two runs with the same RngSeed/RngRun drew
+    // different fading. A stream variable takes the next automatic ns-3
+    // stream, so the draw depends on (seed, run, creation order) only.
+    Ptr<UniformRandomVariable> u = CreateObject<UniformRandomVariable>();
+    return u->GetInteger(0, 0xFFFFFFFEU);
+}
+
 int64_t
 OranNtnChannelModel::DoAssignStreams(int64_t stream)
 {
     NS_LOG_FUNCTION(this << stream);
-    m_rng.seed(static_cast<uint32_t>(stream));
+    // The stream fixes WHICH sequence; the run number must still select an
+    // independent replication (it was ignored: every --RngRun gave the same
+    // fading once AssignStreams had been called).
+    std::seed_seq seq{static_cast<uint32_t>(RngSeedManager::GetSeed()),
+                      static_cast<uint32_t>(RngSeedManager::GetRun()),
+                      static_cast<uint32_t>(RngSeedManager::GetRun() >> 32),
+                      static_cast<uint32_t>(stream),
+                      static_cast<uint32_t>(static_cast<uint64_t>(stream) >> 32)};
+    m_rng.seed(seq);
     return 1;
 }
 

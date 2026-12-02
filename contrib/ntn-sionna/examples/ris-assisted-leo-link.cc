@@ -19,7 +19,16 @@
  *     wrapping NtnAtmosphericLossChain — the exact adapter used in
  *     ntn-sionna-ris-relay-traffic.cc).
  *
- * The RIS reflection gain remains an analytic probe column. (SIONNA-07: a
+ * RIS column, read this first: the probe sends a RIS descriptor to the Sionna
+ * server. Sionna RT 1.x/2.x (the server is tested on 2.0.1) has no rt.RIS, so
+ * such a server REFUSES the RIS query. The run then aborts (default,
+ * RequireLiveTransport), or with --allowFallback=1 it continues with the RIS
+ * channel on free space; the column is then labeled "not a RIS gain" and the
+ * health record carries ris_applied=0. A RIS gain appears only with a server
+ * that confirms ris_applied (a Sionna that still has rt.RIS). --rows/--cols
+ * and --phaseProfile have no effect otherwise.
+ *
+ * The RIS reflection delta is a probe column beside the packet path. (SIONNA-07: a
  * chained PropagationLossModel CAN return a positive delta, as the per-UE gain
  * model in ntn-sionna-mimo-traffic does; the probe stays off the packet path
  * because without a live server both probe channels fall back to free space
@@ -79,8 +88,8 @@ Tick(Time now)
     {
         return;
     }
-    // Analytic RIS-reflection probe (POSITIVE power delta — no real-plane
-    // gain-adapter exists, so it stays an analytic column).
+    // RIS probe: rx(RIS channel) - rx(no-RIS channel). It is a RIS gain only
+    // when the server applied the RIS; see the file header.
     const double txDbm = 30.0;
     const double rxNo = g_chNoRis->CalcRxPower(txDbm, g_satEnu, g_ueMob);
     const double rxYes = g_chRis->CalcRxPower(txDbm, g_satEnu, g_ueMob);
@@ -153,7 +162,8 @@ main(int argc, char* argv[])
     std::printf("\n=== ris-assisted-leo-link (MEASURED real radio + RIS analytic probe) ===\n"
                 "  serving cell: real NR (%s) link, 1 UE, real SGP4 pass\n"
                 "  ITU-R atmospheric excess chained on the packet path (no double-count)\n"
-                "  RIS reflection gain remains an analytic probe (no real-plane gain-adapter)\n"
+                "  RIS delta is a probe column; it is a RIS gain only if the server applies\n"
+                "  the RIS (ris_applied=1). Sionna RT 1.x/2.x servers have no RIS model\n"
                 "  freq=%.3f GHz alt=%.0f km RIS=%ux%u phase=%s\n\n",
                 radio.c_str(), freqHz / 1e9, altKm, risRows, risCols, phaseProfile.c_str());
 
@@ -262,7 +272,7 @@ main(int argc, char* argv[])
     g_chRis->SetAtmosphericChain(chainRis);
 
     std::printf("# %6s  %7s  %9s  %9s  %8s  %9s\n",
-                "t_s", "elev", "ris_gain", "sinr_dB", "tbler", "goodput");
+                "t_s", "elev", "ris_delta", "sinr_dB", "tbler", "goodput");
     rs.RegisterPeriodicCallback(Seconds(1.0), &Tick);
 
     Simulator::Stop(Seconds(duration));
@@ -289,6 +299,13 @@ main(int argc, char* argv[])
         rs.AddHealthRow("sionna_ray_traced_queries",
                         std::to_string(baseNoRis->GetRayTraced()),
                         "sionna-bridge counter");
+        // The RIS channel is traced only when the server confirmed the RIS on
+        // every query. Otherwise ris_delta is not a RIS gain.
+        rs.AddHealthRow("ris_applied",
+                        baseRis->AllQueriesRayTraced() ? "1" : "0",
+                        baseRis->AllQueriesRayTraced()
+                            ? "server confirmed the RIS on every query"
+                            : "server did not apply the RIS: ris_delta is NOT a RIS gain");
     }
     rs.WriteHealthReport();
 
@@ -304,12 +321,14 @@ main(int argc, char* argv[])
                 "  MEASURED DL SINR mean:        %.2f dB\n"
                 "  measured DL TBLER (mean):     %.4f\n"
                 "  measured DL throughput:       %.3f Mbps\n"
-                "  analytic RIS gain (n=%zu):     min=%.3f max=%.3f mean=%.3f dB\n"
-                "  -> headline SINR/TBLER/goodput are MEASURED; RIS reflection delta is an\n"
-                "     analytic probe (no real-plane gain-adapter exists). Measured-radio RIS\n"
-                "     counterpart: ntn-sionna-ris-relay-traffic.cc.\n",
+                "  RIS probe delta (n=%zu):       min=%.3f max=%.3f mean=%.3f dB  [%s]\n"
+                "  -> headline SINR/TBLER/goodput are MEASURED; the RIS delta is a probe\n"
+                "     beside the packet path (no real-plane gain-adapter exists). Measured-radio\n"
+                "     RIS counterpart: ntn-sionna-ris-relay-traffic.cc.\n",
                 rs.GetMeanDlSinrDb(), rs.GetMeanDlTbler(), rs.GetRxThroughputMbps(),
-                g_gains.size(), gMin, gMax, gMean);
+                g_gains.size(), gMin, gMax, gMean,
+                baseRis->AllQueriesRayTraced() ? "RIS applied by the server"
+                                               : "RIS NOT applied: not a RIS gain");
 
     Simulator::Destroy();
 
@@ -326,5 +345,6 @@ main(int argc, char* argv[])
     {
         std::printf("raytrace_live=1\n");
     }
+    std::printf("ris_applied=%d\n", baseRis->AllQueriesRayTraced() ? 1 : 0);
     return 0;
 }

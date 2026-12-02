@@ -15,18 +15,22 @@
  *   * the real MAC's MmWavePhySapProvider::SetSlotAllocInfo(SlotAllocInfo) is
  *     translated into a FAPI DL_TTI.request (0x80) built from the actual DL DCIs
  *     (rnti/mcs/tbSize and the REAL mmwave HARQ process id);
- *   * the real per-TB decode (mmwave RxPacketTraceUe, m_corrupt) drives the FAPI
- *     RX_DATA.indication (0x85) / CRC.indication (0x86).
+ *   * the real per-TB decode at the UE (mmwave RxPacketTraceUe, m_corrupt) is
+ *     recorded in RX_DATA.indication (0x85) / CRC.indication (0x86) shaped
+ *     structs. These are UE-side PDSCH decode outcomes: in SCF FAPI the two
+ *     messages report PUSCH reception at the gNB, and a PDSCH outcome travels
+ *     as HARQ-ACK in UCI.indication, which the module does not emit.
  *
- * Every FAPI message thus has a REAL producer and a REAL consumer tied to actual
- * mmwave slot timing. The example prints the request->indication latency measured
- * across the SAP (DL_TTI.request -> CRC.indication, aligned by SFN/slot) and the
- * scheduling-pipeline latency (DL_TTI.request -> SLOT.indication) — that latency
- * IS CI gate 15. A P5 CONFIG.request is consumed at bring-up from the real PHY
- * config, so "FAPI configures the PHY" is genuinely true.
+ * The bridge is a passive tap: every SAP call is forwarded unchanged and no PHY
+ * consumes a FAPI struct. The example prints the time from DL_TTI.request to the
+ * UE PDSCH decode of the same SFN/slot (CI gate 15; a scheduling-to-decode time,
+ * not a FAPI request/response pair) and the scheduling-pipeline latency
+ * (DL_TTI.request -> SLOT.indication). The carrier and cell configuration
+ * structs are READ from the running PHY; no P5 message is modeled and FAPI does
+ * not configure the PHY.
  *
  * Usage:
- *   ./ns3 run "ntn-fapi-real-stack --duration=20 --numUes=4 --scsKhz=30"
+ *   ./ns3 run "ntn-fapi-real-stack --duration=20 --numUes=4"
  */
 
 #include "ns3/config.h"
@@ -113,7 +117,7 @@ main(int argc, char* argv[])
     CommandLine cmd(__FILE__);
     cmd.AddValue("duration", "Simulation duration (s)", duration);
     cmd.AddValue("numUes", "Number of UEs on the serving cell", numUes);
-    cmd.AddValue("scsKhz", "Sub-carrier spacing (kHz): 15/30/60/120", scsKhz);
+    cmd.AddValue("scsKhz", "Ignored: printed only. The mmwave cell keeps its own numerology", scsKhz);
     cmd.AddValue("altitude", "Satellite altitude (km)", altitudeKm);
     cmd.AddValue("satEirpDbm", "-1 = TR 38.821 Set-1 S-band EIRP density (34 dBW/MHz); otherwise conducted power at the array input (dBm)", satEirpDbm);
     cmd.AddValue("radio", "Radio backend: mmwave (FR2, FAPI SAP bridge) or nr (FR1)", radio);
@@ -160,9 +164,10 @@ main(int argc, char* argv[])
     std::cout << "\n=== ntn-fapi REAL-STACK (real SCF-222 L1/L2 SAP on a live mmwave NR cell) ===\n"
               << "  FAPI SLOT.indication  <- real MmWaveEnbPhySapUser::SlotIndication(SfnSf)\n"
               << "  FAPI DL_TTI.request   <- real MmWavePhySapProvider::SetSlotAllocInfo(SlotAllocInfo)\n"
-              << "  FAPI CRC.indication   <- real per-TB decode (mmwave m_corrupt)\n"
+              << "  FAPI CRC.indication   <- real per-TB decode at the UE (mmwave m_corrupt); "
+                 "a PDSCH decode outcome, not a gNB PUSCH CRC\n"
               << "  requested scs: " << scsKhz << " kHz (FAPI-7: not applied; the mmwave cell "
-              << "keeps its own numerology, printed with CONFIG.request), " << numUes << " UEs, "
+              << "keeps its own numerology, printed with the carrier config), " << numUes << " UEs, "
               << duration << " s\n\n";
 
     NodeContainer satNodes;
@@ -231,7 +236,7 @@ main(int argc, char* argv[])
             DynamicCast<mmwave::MmWaveEnbNetDevice>(rs.GetEnbDevices().Get(0));
         NS_ABORT_MSG_IF(!enb, "expected an MmWaveEnbNetDevice on the mmwave backend");
         g_bridge = CreateObject<NtnFapiSapBridge>();
-        g_bridge->InstallEnb(enb); // interposes decorators + consumes P5 CONFIG.request
+        g_bridge->InstallEnb(enb); // interposes decorators + reads the PHY carrier/cell config
         // P0-9: the RACH.indication TimingAdvance is the residual the gNB would
         // measure: the true service-link round trip (gNB on the satellite,
         // NtnTimingAdvance from the live SGP4 geometry) minus what UE 0
@@ -257,9 +262,15 @@ main(int argc, char* argv[])
                       << g_bridge->GetResidualTimingAdvance().GetNanoSeconds() << " ns\n";
         }
         const auto& cc = g_bridge->GetCarrierConfig();
-        std::cout << "  P5 CONFIG.request consumed: cellId=" << g_bridge->GetCellConfig().phyCellId
+        // dlGridSize is indexed by numerology; only the configured one is set.
+        uint16_t numRb = 0;
+        for (uint16_t g : cc.dlGridSize)
+        {
+            numRb = std::max(numRb, g);
+        }
+        std::cout << "  carrier config read from PHY: cellId=" << g_bridge->GetCellConfig().phyCellId
                   << " dlFreq=" << cc.dlFrequency / 1e3 << " MHz dlBW=" << cc.dlBandwidth
-                  << " MHz numRb=" << cc.dlGridSize[0] << " slots/ms="
+                  << " MHz numRb=" << numRb << " slots/ms="
                   << enb->GetPhy()->GetConfigurationParameters()->GetSlotsPerSubframe() << "\n\n";
     }
 
@@ -297,21 +308,23 @@ main(int argc, char* argv[])
         const double minLatUs = g_bridge->GetMinSapLatencySec() * 1e6;
         const double maxLatUs = g_bridge->GetMaxSapLatencySec() * 1e6;
         const double pipeUs = g_bridge->GetMeanSchedPipelineSec() * 1e6;
-        std::cout << "\n--- FAPI SAP (CI gate 15: real request->indication latency) ---\n"
+        std::cout << "\n--- FAPI SAP (CI gate 15: DL_TTI.request to UE PDSCH decode) ---\n"
                   << "  SLOT.indication fired:        " << g_bridge->GetSlotIndicationCount()
                   << " (real PHY slot cadence)\n"
                   << "  DL_TTI.request emitted:       " << g_bridge->GetDlTtiRequestCount()
                   << " (with DL data: " << g_bridge->GetDlTtiWithDataCount() << ")\n"
                   << "  RX_DATA.indication emitted:   " << g_bridge->GetRxDataIndicationCount() << "\n"
-                  << "  CRC.indication emitted:       " << g_bridge->GetCrcIndicationCount() << "\n"
+                  << "  CRC.indication emitted:       " << g_bridge->GetCrcIndicationCount()
+                  << " (UE-side PDSCH decode outcomes)\n"
                   << "  matched (SFN/slot-aligned):   " << g_bridge->GetMatchedLatencyCount() << "\n"
                   << "  sched-pipeline latency (mean): DL_TTI.request -> SLOT.indication = "
                   << pipeUs << " us\n"
-                  << "  SAP latency  DL_TTI.request -> CRC.indication (SFN/slot aligned):\n"
+                  << "  SAP latency  DL_TTI.request -> UE PDSCH decode (SFN/slot aligned):\n"
                   << "    mean=" << meanLatUs << " us  min=" << minLatUs
                   << " us  max=" << maxLatUs << " us  last=" << g_bridge->GetLastSapLatencySec() * 1e6
                   << " us\n"
-                  << "  -> every FAPI message had a REAL mmwave producer + consumer at real slot timing.\n";
+                  << "  -> every FAPI struct was filled from a real mmwave SAP call or decode at real "
+                     "slot timing; none is consumed by the PHY.\n";
     }
     std::cout << "  UE 0 application delivered:   " << (realRxBytes / 1000)
               << " KB  goodput=" << goodputMbps << " Mbps (application, UE 0 only)\n";
@@ -331,7 +344,8 @@ main(int argc, char* argv[])
         std::cout << "  RACH.indication: " << g_bridge->GetRachIndicationCount()
                   << " emitted; last TimingAdvance index "
                   << (rach.preambles.empty() ? -1 : int(rach.preambles[0].timingAdvance))
-                  << " (0..3846, unit 16x64 Tc/2^mu; residual "
+                  << " (0..3846, unit 16x64 Tc/2^mu; 65535 = out of range, "
+                  << g_bridge->GetRachTaOutOfRangeCount() << " such; residual "
                   << g_bridge->GetResidualTimingAdvance().GetNanoSeconds() << " ns)\n";
     }
 

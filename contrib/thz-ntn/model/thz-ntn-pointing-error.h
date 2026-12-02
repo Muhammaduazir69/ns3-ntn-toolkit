@@ -126,6 +126,12 @@ class ThzNtnPointingError : public Object
      */
     void SetVibrationRms_deg(double rms);
 
+    /// Configured RMS platform vibration (deg).
+    double GetVibrationRms_deg() const
+    {
+        return m_vibrationRms_deg;
+    }
+
     /**
      * \brief Set the beam tracking update rate
      * \param rate tracking update rate in Hz

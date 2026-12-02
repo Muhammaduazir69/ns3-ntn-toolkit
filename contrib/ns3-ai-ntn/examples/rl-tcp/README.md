@@ -123,6 +123,13 @@ python run_rl_tcp.py --use_rl --rl_algo=DeepQ --result --show_log --seed=10
 - `--output_dir`: Directory of figures relative from `YOUR_NS3_DIRECTORY`, defaults to `./rl_tcp_results`.
 - `--seed`: Python side seed for numpy and torch.
 
+The RL agents explore with probability 1 until the replay memory is full (2000
+steps for the deep Q agent) and decay it afterwards. Their reward is
+`segmentsAcked - bytesInFlight - cWnd` in raw units, which favors a small
+window; they are interface demonstrations, not tuned congestion controllers.
+On the C++ side `--error_p` installs a packet error model on the bottleneck
+devices when it is above 0.
+
 ## Results
 
 When `--show_log` is enabled, the Python side output will have the following format:

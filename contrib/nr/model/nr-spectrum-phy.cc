@@ -84,6 +84,7 @@ NrSpectrumPhy::DoDispose()
     }
 
     m_channel = nullptr;
+    m_servingCellTxMobility = nullptr;
 
     if (m_interferenceData)
     {
@@ -748,6 +749,12 @@ NrSpectrumPhy::StartRx(Ptr<SpectrumSignalParameters> params)
 
             if (dlCtrlRxParams->cellId == GetCellId())
             {
+                // ntn-patch 27: remember who transmits the serving cell's downlink, so the UE
+                // can compute its uplink timing advance from the geometry (TS 38.213 4.2).
+                if (dlCtrlRxParams->txPhy)
+                {
+                    m_servingCellTxMobility = dlCtrlRxParams->txPhy->GetMobility();
+                }
                 m_interferenceCtrl->StartRxMimo(params);
                 StartRxDlCtrl(dlCtrlRxParams);
 
@@ -1355,6 +1362,8 @@ NrSpectrumPhy::StartRxData(const Ptr<NrSpectrumSignalParametersDataFrame>& param
                         << m_firstRxStart.As(Time::US) << " now:" << Simulator::Now().As(Time::US)
                         << " firstRxDuration:" << m_firstRxDuration.As(Time::US)
                         << " duration:" << params->duration.As(Time::US) << ")");
+            // NTN patch: counted, so the drop is visible when logging is compiled out.
+            ++m_dataRxDroppedMisaligned;
             return;
         }
 
@@ -1415,10 +1424,10 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
     {
     case TX:
         // NTN patch (07 family): a half-duplex UE that is transmitting does not receive this
-        // downlink control. Over NTN the UE keeps the slot timing it acquired at attach and
-        // has no Timing Advance, so as the slant range drifts the round-trip-shifted symbols
-        // slide across slot boundaries and can overlap its own uplink. Counted, see
-        // GetDlCtrlRxDropCount(); a lost DL CTRL costs the UE a DCI.
+        // downlink control. Over NTN the UE's timing-advanced uplink (ntn-patch 27) leaves
+        // 2 x slant / c ahead of its downlink frame, so on a TDD carrier it can be on air when
+        // a later downlink control arrives. Counted, see GetDlCtrlRxDropCount(); a lost DL CTRL
+        // costs the UE a DCI.
         ++m_dlCtrlRxDroppedHalfDuplex;
         NS_LOG_WARN("Dropping received DL CTRL: half-duplex UE is transmitting");
         return;
@@ -1442,7 +1451,7 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
                           << "and scheduling EndRx with delay " << params->duration);
         // store the DCIs
         m_rxControlMessageList = params->ctrlMsgList;
-        Simulator::Schedule(params->duration, &NrSpectrumPhy::EndRxCtrl, this);
+        m_endRxDlCtrlEvent = Simulator::Schedule(params->duration, &NrSpectrumPhy::EndRxCtrl, this);
         ChangeState(RX_DL_CTRL, params->duration);
         break;
     }
@@ -1451,6 +1460,27 @@ NrSpectrumPhy::StartRxDlCtrl(const Ptr<NrSpectrumSignalParametersDlCtrlFrame>& p
         break;
     }
     }
+}
+
+bool
+NrSpectrumPhy::AbortDlCtrlRxForUplink()
+{
+    NS_LOG_FUNCTION(this);
+    if (m_isGnb || m_state != RX_DL_CTRL || !m_endRxDlCtrlEvent.IsPending())
+    {
+        return false;
+    }
+    // ntn-patch 27: a half-duplex UE whose timing-advanced uplink starts while a downlink
+    // control is still arriving transmits and gives up that PDCCH occasion (TS 38.213 11.1:
+    // a UE scheduled to transmit in flexible symbols does not receive in them). Counted with
+    // the other DL CTRL receptions lost to the UE's own transmission.
+    m_endRxDlCtrlEvent.Cancel();
+    m_interferenceCtrl->EndRx();
+    m_rxControlMessageList.clear();
+    ++m_dlCtrlRxDroppedHalfDuplex;
+    NS_LOG_WARN("Dropping the DL CTRL being received: half-duplex UE starts its uplink");
+    ChangeState(IDLE, Seconds(0));
+    return true;
 }
 
 void
@@ -1915,6 +1945,13 @@ NrSpectrumPhy::ProcessReceivedPacketBurst()
             if (itTb == m_transportBlocks.end())
             {
                 // Packet for other device...
+                // NTN patch: a gNB has no "other device" on the uplink of its own cell, so a
+                // PUSCH without an expected TB is a lost transmission (it arrived outside the
+                // slot it was granted for). Count it.
+                if (gnbRx)
+                {
+                    ++m_ulDataRxNoExpectedTb;
+                }
                 continue;
             }
             auto& tbInfo = itTb->second;

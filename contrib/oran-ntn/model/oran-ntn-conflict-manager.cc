@@ -286,7 +286,18 @@ OranNtnConflictManager::DetectConflict(const PendingAction& newAction,
         return false;
     }
 
-    // Same resource key = conflict
+    // The candidate may have been reached through the family or UE index
+    // rather than the exact resource key. Two UE-specific actions of the SAME
+    // type for DIFFERENT UEs (two handovers of two UEs onto one gNB, two MCS
+    // overrides for two UEs) touch different per-UE parameters and are not in
+    // conflict; without this the family index made the second one lose.
+    const E2RcAction& a = newAction.action;
+    const E2RcAction& b = existing.action;
+    if (a.actionType == b.actionType && a.targetUeId != 0 && b.targetUeId != 0 &&
+        a.targetUeId != b.targetUeId)
+    {
+        return false;
+    }
     return true;
 }
 
@@ -301,7 +312,12 @@ OranNtnConflictManager::MatchPolicy(const E2RcAction& action) const
     {
         return nullptr;
     }
-    static thread_local std::vector<A1Policy> policies;
+    // One buffer per call slot: ResolveConflict calls this twice and compares
+    // the two results, so the second call must not overwrite the storage the
+    // first result points into.
+    static thread_local std::vector<A1Policy> buffers[2];
+    static thread_local unsigned slot = 0;
+    std::vector<A1Policy>& policies = buffers[slot++ & 1u];
     policies = m_a1Source();
 
     const A1Policy* best = nullptr;
@@ -389,7 +405,17 @@ OranNtnConflictManager::ResolveConflict(const PendingAction& a1,
         {
             conflict.resolution = "a1_guided:policy";
             // Lower policy priority value wins (0 = highest), per A1Policy.
-            conflict.winnerId = (p1->priority <= p2->priority) ? a1.xappId : a2.xappId;
+            // When both actions fall under the same policy, or two of equal
+            // rank, the policy cannot separate them and xApp priority breaks
+            // the tie (it used to hand the win to whichever action came last).
+            if (p1->priority == p2->priority)
+            {
+                conflict.winnerId = (a1.xappPriority <= a2.xappPriority) ? a1.xappId : a2.xappId;
+            }
+            else
+            {
+                conflict.winnerId = (p1->priority < p2->priority) ? a1.xappId : a2.xappId;
+            }
         }
         else if (p1 || p2)
         {
@@ -430,6 +456,7 @@ OranNtnConflictManager::CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
     NS_LOG_FUNCTION(this << xappId << static_cast<uint32_t>(action.actionType));
 
     PruneOldActions();
+    m_lastRejectingConflict.reset();
 
     std::string resourceKey = GetResourceKey(action);
 
@@ -448,6 +475,7 @@ OranNtnConflictManager::CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
     newAction.action = action;
     newAction.submissionTime = Simulator::Now();
     newAction.processed = false;
+    newAction.id = m_nextActionId++;
 
     // ORAN-08: look wider than the exact resource key.
     //
@@ -473,7 +501,9 @@ OranNtnConflictManager::CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
     // INDIRECT), and the UE index (cross-family IMPLICIT). Duplicates are
     // suppressed so a pair reachable through two indices is judged once.
     std::vector<const PendingAction*> candidates;
-    std::set<const PendingAction*> seen;
+    // Deduplicated on the action id, not the object address: an accepted
+    // action is stored as a separate copy under each index.
+    std::set<uint64_t> seen;
     auto gather = [&](const std::string& key) {
         auto it = m_recentActions.find(key);
         if (it == m_recentActions.end())
@@ -482,7 +512,7 @@ OranNtnConflictManager::CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
         }
         for (const auto& e : it->second)
         {
-            if (seen.insert(&e).second)
+            if (seen.insert(e.id).second)
             {
                 candidates.push_back(&e);
             }
@@ -518,6 +548,7 @@ OranNtnConflictManager::CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
                          << conflict.winnerId);
             if (!allowed)
             {
+                m_lastRejectingConflict = conflict;
                 return false;
             }
         }

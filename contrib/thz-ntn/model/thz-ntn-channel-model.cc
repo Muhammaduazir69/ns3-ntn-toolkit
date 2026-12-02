@@ -16,6 +16,7 @@
 
 #include "thz-ntn-free-space-loss.h"
 #include "thz-ntn-hardware-impairments.h"
+#include "thz-ntn-link-geometry.h"
 #include "thz-ntn-molecular-absorption.h"
 #include "thz-ntn-pointing-error.h"
 #include "thz-ntn-scintillation.h"
@@ -29,6 +30,7 @@
 #include <ns3/node.h>
 #include <ns3/string.h>
 
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 
@@ -386,19 +388,14 @@ ThzNtnChannelModel::DoCalcRxPower(double txPowerDbm,
     double scintillation_dB = m_thzFsl->GetLastScintillationLoss_dB();
     double pointing_dB = m_thzFsl->GetLastPointingLoss_dB();
 
-    // Determine if ISL from altitudes
-    double altA_km = posA.z / 1000.0;
-    double altB_km = posB.z / 1000.0;
-    bool isIsl = (altA_km > ISL_ALTITUDE_THRESHOLD_KM &&
-                  altB_km > ISL_ALTITUDE_THRESHOLD_KM);
-
-    // Compute elevation for info struct
-    double lower = std::min(altA_km, altB_km);
-    double upper = std::max(altA_km, altB_km);
-    double dh = std::sqrt(dx * dx + dy * dy);
-    double dv = (upper - lower) * 1000.0;
-    double elevationDeg = (dh > 1.0) ? std::atan2(dv, dh) * 180.0 / M_PI : 90.0;
-    elevationDeg = std::max(0.0, std::min(90.0, elevationDeg));
+    // ISL flag and elevation for the info struct from the shared geometry
+    // (WGS-84 altitude for ECEF ends, z for flat local frames; reading z as
+    // the altitude is wrong in ECEF).
+    const ThzNtnLinkGeometry geom =
+        ThzNtnLinkGeometry::Compute(PeekPointer(a), PeekPointer(b));
+    bool isIsl = (geom.lowerAltKm > ISL_ALTITUDE_THRESHOLD_KM &&
+                  geom.upperAltKm > ISL_ALTITUDE_THRESHOLD_KM);
+    double elevationDeg = std::max(0.0, std::min(90.0, geom.elevationDeg));
 
     // Build and store the signal info
     ThzNtnSignalInfo info;
@@ -540,9 +537,19 @@ ThzNtnChannelModel::ParseBandName(const std::string& band)
 std::string
 ThzNtnChannelModel::MakeLinkKey(Ptr<MobilityModel> a, Ptr<MobilityModel> b) const
 {
-    // Use the Object UID as a stable node identifier
+    // Node ids when both mobility models are aggregated to a Node; the object
+    // addresses otherwise (a bare MobilityModel used to dereference null).
+    Ptr<Node> na = a->GetObject<Node>();
+    Ptr<Node> nb = b->GetObject<Node>();
     std::ostringstream oss;
-    oss << a->GetObject<Node>()->GetId() << "-" << b->GetObject<Node>()->GetId();
+    if (na && nb)
+    {
+        oss << na->GetId() << "-" << nb->GetId();
+    }
+    else
+    {
+        oss << "m" << PeekPointer(a) << "-m" << PeekPointer(b);
+    }
     return oss.str();
 }
 

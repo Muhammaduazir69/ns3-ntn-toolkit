@@ -143,7 +143,9 @@ try:
             stepIdx += 1
             print("Send act:", action)
 
-        obs, reward, done, _, info = env.step(action)
+        obs, reward, terminated, truncated, info = env.step(action)
+        # the run ends on a terminal state or at the simulation stop time
+        done = terminated or truncated
 
         if done:
             print("Simulation ended")

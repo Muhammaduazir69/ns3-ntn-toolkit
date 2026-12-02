@@ -29,8 +29,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <netinet/in.h>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -44,13 +46,31 @@ namespace
 //  UDP mock servers (in-thread, no Python dep) used by the sim-time tests.
 // ---------------------------------------------------------------------------
 
+/// Id of a request datagram ("id":<n>), echoed by the mock servers the way
+/// sionna-server.py echoes it. -1 when the request carries none.
+long long
+RequestId(const char* req)
+{
+    const char* k = std::strstr(req, "\"id\"");
+    const char* c = k ? std::strchr(k, ':') : nullptr;
+    return c ? std::atoll(c + 1) : -1;
+}
+
 /// One-shot UDP echo that responds with a hand-crafted Sionna-style JSON.
+/// \p extraJson is appended to every reply (for example
+/// ",\"fspl_fallback\": true"); the first reply is held back by
+/// \p firstReplyDelayMs to imitate a cold server.
 class MockSionnaServer
 {
   public:
-    MockSionnaServer(uint16_t port, double pathLossDb)
+    MockSionnaServer(uint16_t port,
+                     double pathLossDb,
+                     std::string extraJson = "",
+                     uint32_t firstReplyDelayMs = 0)
         : m_port(port),
           m_pathLossDb(pathLossDb),
+          m_extraJson(std::move(extraJson)),
+          m_firstReplyDelayMs(firstReplyDelayMs),
           m_running(false),
           m_sock(-1),
           m_received(0)
@@ -110,7 +130,7 @@ class MockSionnaServer
             socklen_t plen = sizeof(peer);
             ssize_t n = ::recvfrom(m_sock,
                                    buf,
-                                   sizeof(buf),
+                                   sizeof(buf) - 1,
                                    0,
                                    reinterpret_cast<struct sockaddr*>(&peer),
                                    &plen);
@@ -118,13 +138,19 @@ class MockSionnaServer
             {
                 break;
             }
-            ++m_received;
+            buf[n] = '\0';
+            if (++m_received == 1 && m_firstReplyDelayMs > 0)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(m_firstReplyDelayMs));
+            }
             char rsp[256];
             int rlen = std::snprintf(rsp,
                                      sizeof(rsp),
-                                     "{\"id\":1,\"path_loss_db\":%.4f,"
-                                     "\"n_paths\":1,\"compute_ms\":1.0}",
-                                     m_pathLossDb);
+                                     "{\"id\":%lld,\"path_loss_db\":%.4f,"
+                                     "\"n_paths\":1,\"compute_ms\":1.0%s}",
+                                     RequestId(buf),
+                                     m_pathLossDb,
+                                     m_extraJson.c_str());
             ::sendto(m_sock,
                      rsp,
                      rlen,
@@ -136,6 +162,8 @@ class MockSionnaServer
 
     uint16_t m_port;
     double m_pathLossDb;
+    std::string m_extraJson;
+    uint32_t m_firstReplyDelayMs;
     std::atomic<bool> m_running;
     int m_sock;
     std::atomic<uint64_t> m_received;
@@ -339,14 +367,18 @@ class FsplUdpMockServer
             char rsp[512];
             int rlen = std::snprintf(rsp,
                                      sizeof(rsp),
-                                     "{\"id\":1,\"path_loss_db\":%.6f,"
+                                     "{\"id\":%lld,\"path_loss_db\":%.6f,"
                                      "\"n_paths\":1,\"compute_ms\":0.05,"
                                      "\"tx_ports\":%d,\"rx_ports\":%d,"
-                                     "\"ris_elements\":%u}",
+                                     "\"ris_elements\":%u%s}",
+                                     RequestId(buf),
                                      pl,
                                      tx_ports,
                                      rx_ports,
-                                     static_cast<unsigned>(risElements));
+                                     static_cast<unsigned>(risElements),
+                                     // this mock does model a RIS, and says so
+                                     std::strstr(buf, "\"ris\"") ? ",\"ris_applied\": true"
+                                                                 : "");
             ::sendto(m_sock,
                      rsp,
                      rlen,
@@ -3055,19 +3087,11 @@ class SionnaLosOnlyOnTheWireTest : public TestCase
     }
 
   private:
-    /// Rebuild the request JSON exactly as SionnaUdpTransport does, so the test
-    /// pins the wire format rather than a reimplementation of it.
+    /// The request JSON as SionnaUdpTransport::Query emits it. This used to be
+    /// a copy of the emitting code kept inside the test, which could not fail.
     static std::string EmittedJson(const SionnaTransport::Request& req)
     {
-        std::ostringstream os;
-        os.precision(6);
-        os << "{\"tx\":[" << req.tx_x << "," << req.tx_y << "," << req.tx_z
-           << "],\"rx\":[" << req.rx_x << "," << req.rx_y << "," << req.rx_z
-           << "],\"freq_hz\":" << req.freq_hz
-           << ",\"id\":" << req.request_id
-           << ",\"los_only\":" << (req.los_only ? "true" : "false");
-        os << "}";
-        return os.str();
+        return SionnaUdpTransport::BuildRequestJson(req, 7);
     }
 
     void DoRun() override
@@ -3088,12 +3112,113 @@ class SionnaLosOnlyOnTheWireTest : public TestCase
                               "asking for a traced result must be expressible on the wire; "
                               "without this field there was no way to request one");
 
+        // Coordinates and frequency keep their precision on the wire: an ECEF
+        // position was rounded to 10 m with 6 significant digits.
+        req.tx_x = 6378137.125;
+        req.freq_hz = 28.05e9;
+        const std::string ecef = EmittedJson(req);
+        NS_TEST_ASSERT_MSG_NE(ecef.find("6378137.125"), std::string::npos,
+                              "an ECEF coordinate must not be rounded on the wire: " << ecef);
+        NS_TEST_ASSERT_MSG_NE(ecef.find("28050000000"), std::string::npos,
+                              "the carrier frequency must not be rounded on the wire: " << ecef);
+        NS_TEST_ASSERT_MSG_NE(ecef.find("\"id\":7"), std::string::npos,
+                              "the wire id is the one the transport assigns");
+
         // Default must stay LOS-only so behaviour does not change under anyone
         // who has not opted in.
         SionnaTransport::Request dflt{};
         NS_TEST_ASSERT_MSG_EQ(dflt.los_only, true,
                               "the default must remain LOS-only, matching what the bridge has "
                               "always actually done");
+    }
+};
+
+/// A reply is matched to its request by id. The first query times out on a
+/// slow server; its late reply must be discarded, not returned for the next
+/// query (which is for another tx/rx pair).
+class SionnaUdpStaleReplyTest : public TestCase
+{
+  public:
+    SionnaUdpStaleReplyTest()
+        : TestCase("UDP transport discards a late reply to an earlier request")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const uint16_t port = 38793;
+        MockSionnaServer mock(port, 123.0, "", /*firstReplyDelayMs=*/300);
+        NS_TEST_ASSERT_MSG_EQ(mock.Start(), true, "mock bind");
+        Ptr<SionnaUdpTransport> udp = CreateObject<SionnaUdpTransport>();
+        udp->SetServer("127.0.0.1", port);
+        udp->SetTimeoutMs(100);
+
+        SionnaTransport::Request req{};
+        req.tx_z = 550e3;
+        req.freq_hz = 2.0e9;
+        const auto first = udp->Query(req);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        const auto second = udp->Query(req);
+        mock.Stop();
+
+        NS_TEST_ASSERT_MSG_EQ(first.ok, false, "the first query times out");
+        NS_TEST_ASSERT_MSG_EQ(udp->GetTimeouts(), 1u, "exactly one timeout");
+        NS_TEST_ASSERT_MSG_EQ(second.ok, true, "the second query gets its own reply");
+        NS_TEST_ASSERT_MSG_EQ(udp->GetStaleReplies(), 1u,
+                              "the late reply to the first query is discarded");
+    }
+};
+
+/// A server-side free-space substitution and an unconfirmed RIS are failed
+/// queries: the channel counts them as fallbacks, never as ray traced.
+class SionnaServerFallbackAndRisFlagsTest : public TestCase
+{
+  public:
+    SionnaServerFallbackAndRisFlagsTest()
+        : TestCase("fspl_fallback and a RIS the server did not apply are not ray traced")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const uint16_t port = 38794;
+        MockSionnaServer mock(port, 150.0, ",\"fspl_fallback\": true");
+        NS_TEST_ASSERT_MSG_EQ(mock.Start(), true, "mock bind");
+        Ptr<SionnaUdpTransport> udp = CreateObject<SionnaUdpTransport>();
+        udp->SetServer("127.0.0.1", port);
+        udp->SetTimeoutMs(500);
+        auto ch = CreateObject<NtnSionnaChannel>();
+        ch->SetTransport(udp);
+        auto a = CreateObject<ConstantPositionMobilityModel>();
+        a->SetPosition(Vector(0.0, 0.0, 550e3));
+        auto b = CreateObject<ConstantPositionMobilityModel>();
+        ch->CalcRxPower(30.0, a, b);
+        mock.Stop();
+        NS_TEST_ASSERT_MSG_EQ(ch->GetRayTraced(), 0u,
+                              "a free-space answer from the server is not ray traced");
+        NS_TEST_ASSERT_MSG_EQ(ch->GetFallbacks(), 1u, "it is counted as a fallback");
+
+        // This mock says nothing about a RIS, like a server without rt.RIS
+        // that ignored the field: the query must fail.
+        const uint16_t port2 = 38795;
+        MockSionnaServer plain(port2, 150.0);
+        NS_TEST_ASSERT_MSG_EQ(plain.Start(), true, "mock bind");
+        Ptr<SionnaUdpTransport> udp2 = CreateObject<SionnaUdpTransport>();
+        udp2->SetServer("127.0.0.1", port2);
+        udp2->SetTimeoutMs(500);
+        SionnaTransport::Request req{};
+        req.tx_z = 550e3;
+        req.freq_hz = 2.0e9;
+        const auto noRis = udp2->Query(req);
+        req.ris = RisConfig{};
+        const auto withRis = udp2->Query(req);
+        plain.Stop();
+        NS_TEST_ASSERT_MSG_EQ(noRis.ok, true, "a plain query succeeds");
+        NS_TEST_ASSERT_MSG_EQ(withRis.ok, false,
+                              "a RIS request the server did not confirm must fail");
+        NS_TEST_ASSERT_MSG_EQ(withRis.ris_applied, false, "and report ris_applied false");
     }
 };
 
@@ -3446,6 +3571,8 @@ class NtnSionnaTestSuite : public TestSuite
         AddTestCase(new DopplerSynthBasicTest, Duration::QUICK);
         AddTestCase(new DopplerSynthSeriesTest, Duration::QUICK);
         AddTestCase(new SionnaLosOnlyOnTheWireTest, Duration::QUICK);
+        AddTestCase(new SionnaUdpStaleReplyTest, Duration::QUICK);
+        AddTestCase(new SionnaServerFallbackAndRisFlagsTest, Duration::QUICK);
         AddTestCase(new SionnaFallbackIsVisibleTest, Duration::QUICK);
     AddTestCase(new SionnaCalibratorReportsItsOwnLimitsTest, TestCase::Duration::QUICK);
     AddTestCase(new SionnaProvenanceLineTest, TestCase::Duration::QUICK);

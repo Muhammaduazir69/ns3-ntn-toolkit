@@ -47,6 +47,12 @@ struct BreachEvent
     //! a handful of packets. Consumers should not read latencyBreach as a
     //! negative verdict when this is set.
     bool latencyVerdictWithheld{false};
+    //! True when too few packets were recorded to judge the reliability
+    //! target: fewer than 100 in all (none included), or no loss among fewer
+    //! than 1 / (1 - target) packets (a 0.99999 target cannot be confirmed on
+    //! 50 deliveries). reliabilityBreach is then false and is not a "met"
+    //! verdict.
+    bool reliabilityVerdictWithheld{false};
 };
 
 class SliceIsolationMonitor : public Object

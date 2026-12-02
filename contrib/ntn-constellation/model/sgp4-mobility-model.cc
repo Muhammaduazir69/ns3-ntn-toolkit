@@ -39,6 +39,9 @@ NS_OBJECT_ENSURE_REGISTERED(Sgp4MobilityModel);
 namespace
 {
 
+/// TLEs loaded with a failing line checksum, all models of the process.
+uint64_t g_tleChecksumMismatches = 0;
+
 constexpr double kPi = M_PI;
 constexpr double kTwoPi = 2.0 * M_PI;
 constexpr double kDegToRad = kPi / 180.0;
@@ -153,6 +156,24 @@ Sgp4MobilityModel::SetElements(const KeplerianElements& elements)
     m_elements = elements;
     m_fromRealTle = false; // SetTle sets it again after this call
     m_cacheValid = false;
+    // Drop any TLE loaded earlier. Propagate() takes the Vallado branch
+    // whenever a ready record exists, so keeping it meant GetElements() showed
+    // the new orbit while GetPosition() went on flying the old TLE. SetTle()
+    // installs a fresh record right after this call.
+    m_vallado.reset();
+}
+
+Ptr<MobilityModel>
+Sgp4MobilityModel::Copy() const
+{
+    Ptr<Sgp4MobilityModel> copy = CreateObject<Sgp4MobilityModel>(*this);
+    if (m_vallado)
+    {
+        // The copy constructor shares the record; give the copy its own so a
+        // SetUseVallado() on one object cannot touch the other.
+        copy->m_vallado = std::make_shared<ValladoState>(*m_vallado);
+    }
+    return copy;
 }
 
 bool
@@ -171,7 +192,18 @@ Sgp4MobilityModel::SetElementsSgp4(const KeplerianElements& elements)
     }
     SetUseVallado(true);
     m_fromRealTle = false; // the TLE was generated from Walker/Kepler elements
-    return IsUsingSgp4();
+    // The TLE carries only five catalog digits (norad_id mod 100000); keep the
+    // caller's identifier so shells above 1000 satellites (99000 + index) do
+    // not wrap onto 0, 1, 2, ...
+    m_elements.norad_id = elements.norad_id;
+    if (!IsUsingSgp4())
+    {
+        // SGP4 rejected the synthesized set: fall back to Kepler + J2 on the
+        // caller's elements, as documented.
+        SetElements(elements);
+        return false;
+    }
+    return true;
 }
 
 bool
@@ -183,13 +215,21 @@ Sgp4MobilityModel::SetTle(const TleRecord& tle)
         NS_LOG_WARN("Sgp4MobilityModel::SetTle: parse failed");
         return false;
     }
+    if (!tle.ChecksumOk())
+    {
+        // Counted, not rejected: hand-made and synthetic lines often carry no
+        // valid modulo-10 digit. NS_LOG_WARN is compiled out of the optimized
+        // build, so the counters are what a run can assert on.
+        ++m_tleChecksumMismatches;
+        ++g_tleChecksumMismatches;
+        NS_LOG_WARN("Sgp4MobilityModel::SetTle: line checksum mismatch for catalog number "
+                    << el.norad_id << "; the element set is loaded as given");
+    }
     SetElements(el);
     // Retain the raw lines so the Vallado backend can (re)initialise; both lines
-    // must be present and TLE-sized.
-    if (!m_vallado)
-    {
-        m_vallado = std::make_shared<ValladoState>();
-    }
+    // must be present and TLE-sized. Always a fresh record: one inherited
+    // through the copy constructor may still be shared with the original.
+    m_vallado = std::make_shared<ValladoState>();
     m_fromRealTle = true;
     m_vallado->line1 = tle.line1;
     m_vallado->line2 = tle.line2;
@@ -263,7 +303,7 @@ Sgp4MobilityModel::InitVallado()
 }
 
 void
-Sgp4MobilityModel::Propagate(double unix_s, Vector& pos_eci, Vector& vel_eci)
+Sgp4MobilityModel::Propagate(double baseUnix, double relS, Vector& pos_eci, Vector& vel_eci)
     const
 {
     // ---- Full Vallado SGP4 path (drag/B* included) ----
@@ -275,7 +315,7 @@ Sgp4MobilityModel::Propagate(double unix_s, Vector& pos_eci, Vector& vel_eci)
         // (about 2.46e6 days in a double), so positions stepped by up to 0.3 m along track and any
         // velocity taken from them by differences was off by decimeters per second.
         const double epochUnix = (m_vallado->rec.jdsatepoch - 2440587.5) * 86400.0;
-        const double tsince_min = (unix_s - epochUnix) / 60.0;
+        const double tsince_min = ((baseUnix - epochUnix) + relS) / 60.0;
         double r[3];
         double v[3];
         if (sgp4(kWGeoSys, m_vallado->rec, tsince_min, r, v) && m_vallado->rec.error == 0)
@@ -294,7 +334,7 @@ Sgp4MobilityModel::Propagate(double unix_s, Vector& pos_eci, Vector& vel_eci)
                                                       << "); falling back to Kepler+J2");
     }
 
-    const double dt = unix_s - m_elements.epoch_unix_s;
+    const double dt = (baseUnix - m_elements.epoch_unix_s) + relS;
     const double a = m_elements.semi_major_axis_m;
     const double e = m_elements.eccentricity;
     const double i = m_elements.inclination_rad;
@@ -390,6 +430,55 @@ Sgp4MobilityModel::GetUt1MinusUtc()
     return g_ut1MinusUtc;
 }
 
+uint64_t
+Sgp4MobilityModel::GetTotalTleChecksumMismatchCount()
+{
+    return g_tleChecksumMismatches;
+}
+
+void
+Sgp4MobilityModel::AdvanceCachedEci(Vector& posEci, Vector& velEci) const
+{
+    posEci = m_cachedEci;
+    velEci = m_cachedEciVel;
+    const double dt = (Simulator::Now() - m_cacheTime).GetSeconds();
+    const double h = m_cacheSpanS;
+    if (dt <= 0.0 || h <= 0.0)
+    {
+        return;
+    }
+    // Cubic Hermite interpolation between the propagated states at the start
+    // and the end of the grain. Serving the start state unchanged froze the
+    // satellite in inertial space for a whole grain and then moved it by
+    // v x grain (760 m at LEO for 100 ms) in one step, while the velocity
+    // accessor kept reporting 7.6 km/s. The Hermite error is of order
+    // |d4r/dt4| h^4 / 384, about 1e-6 m for a 100 ms grain at LEO; the
+    // millimetre-level jitter that remained came from the time resolution of
+    // a Unix time in a double, removed in Propagate().
+    const double s = std::min(1.0, dt / h);
+    const double s2 = s * s;
+    const double s3 = s2 * s;
+    const double h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+    const double h10 = s3 - 2.0 * s2 + s;
+    const double h01 = -2.0 * s3 + 3.0 * s2;
+    const double h11 = s3 - s2;
+    // Time derivatives of the basis (d/dt = (1/h) d/ds).
+    const double d00 = (6.0 * s2 - 6.0 * s) / h;
+    const double d10 = 3.0 * s2 - 4.0 * s + 1.0;
+    const double d01 = (-6.0 * s2 + 6.0 * s) / h;
+    const double d11 = 3.0 * s2 - 2.0 * s;
+    const Vector& p0 = m_cachedEci;
+    const Vector& v0 = m_cachedEciVel;
+    const Vector& p1 = m_cachedEciEnd;
+    const Vector& v1 = m_cachedEciVelEnd;
+    posEci = Vector(h00 * p0.x + h10 * h * v0.x + h01 * p1.x + h11 * h * v1.x,
+                    h00 * p0.y + h10 * h * v0.y + h01 * p1.y + h11 * h * v1.y,
+                    h00 * p0.z + h10 * h * v0.z + h01 * p1.z + h11 * h * v1.z);
+    velEci = Vector(d00 * p0.x + d10 * v0.x + d01 * p1.x + d11 * v1.x,
+                    d00 * p0.y + d10 * v0.y + d01 * p1.y + d11 * v1.y,
+                    d00 * p0.z + d10 * v0.z + d01 * p1.z + d11 * v1.z);
+}
+
 Vector
 Sgp4MobilityModel::EciToEcef(const Vector& eci, double unix_s)
 {
@@ -417,12 +506,17 @@ Sgp4MobilityModel::EnsureCache() const
     {
         return;
     }
-    const double unix_s = base + now.GetSeconds();
     Vector pos_eci;
     Vector vel_eci;
-    Propagate(unix_s, pos_eci, vel_eci);
+    Propagate(base, now.GetSeconds(), pos_eci, vel_eci);
     m_cachedEci = pos_eci;
     m_cachedEciVel = vel_eci;
+    // Second Hermite node at the end of the grain.
+    m_cacheSpanS = m_cacheGrain.GetSeconds();
+    if (m_cacheSpanS > 0.0)
+    {
+        Propagate(base, now.GetSeconds() + m_cacheSpanS, m_cachedEciEnd, m_cachedEciVelEnd);
+    }
     m_cacheTime = now;
     m_cacheBaseUnixS = base;
     m_cacheValid = true;
@@ -432,7 +526,10 @@ Vector
 Sgp4MobilityModel::GetEciPosition() const
 {
     EnsureCache();
-    return m_cachedEci;
+    Vector posEci;
+    Vector velEci;
+    AdvanceCachedEci(posEci, velEci);
+    return posEci;
 }
 
 Vector
@@ -441,7 +538,10 @@ Sgp4MobilityModel::GetEcefPosition() const
     EnsureCache();
     const double unix_s = SimBaseUnix() +
                             Simulator::Now().GetSeconds();
-    return EciToEcef(m_cachedEci, unix_s);
+    Vector posEci;
+    Vector velEci;
+    AdvanceCachedEci(posEci, velEci);
+    return EciToEcef(posEci, unix_s);
 }
 
 void
@@ -451,7 +551,7 @@ Sgp4MobilityModel::GetEcefStateAt(Time offset, Vector& posEcef, Vector& velEcef)
         SimBaseUnix() + Simulator::Now().GetSeconds() + offset.GetSeconds();
     Vector posEci;
     Vector velEci;
-    Propagate(unix_s, posEci, velEci);
+    Propagate(SimBaseUnix(), Simulator::Now().GetSeconds() + offset.GetSeconds(), posEci, velEci);
     posEcef = EciToEcef(posEci, unix_s);
     // v_ecef = R(v_eci) - omega x r_ecef, the same transport GetEcefVelocity uses.
     const Vector vRot = EciToEcef(velEci, unix_s);
@@ -466,8 +566,11 @@ Sgp4MobilityModel::GetEcefVelocity() const
     const double unix_s = SimBaseUnix() +
                             Simulator::Now().GetSeconds();
     // ECEF velocity = R(ECI->ECEF) * vel_eci - omega x r_ecef
-    Vector v_eci_in_ecef = EciToEcef(m_cachedEciVel, unix_s);
-    Vector r_ecef = EciToEcef(m_cachedEci, unix_s);
+    Vector posEci;
+    Vector velEci;
+    AdvanceCachedEci(posEci, velEci);
+    Vector v_eci_in_ecef = EciToEcef(velEci, unix_s);
+    Vector r_ecef = EciToEcef(posEci, unix_s);
     const double w = kEarthRotationRadS;
     Vector omega_cross_r(-w * r_ecef.y, w * r_ecef.x, 0.0);
     return Vector(v_eci_in_ecef.x - omega_cross_r.x,

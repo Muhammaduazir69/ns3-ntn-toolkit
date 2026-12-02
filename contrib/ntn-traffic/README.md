@@ -28,7 +28,7 @@
 
 Most satellite network studies compute their KPIs from a closed form: slant range over the speed of light for latency, a Shannon bound for throughput, a threshold for loss. That is fast, and it makes the mechanism under study impossible to falsify, because the KPI cannot disagree with the model that produced it. `ntn-traffic` exists so that it can disagree.
 
-`NtnRealStackHelper` assembles a genuine NR cell, either the mmWave backend or 5G-LENA `nr` at FR1, and puts it under satellite mobility: a real SpectrumPhy, an LDPC error model, RLC and PDCP with timers relaxed to the slant round trip, RRC, and an EPC with GTP tunneling. Delay, jitter and loss then come from an in-band header that carries a sequence number and a transmit timestamp through the tunnel, so they are properties of packets that crossed the air interface. Every scenario writes a health record that labels each KPI as measured, modeled or configured, so a reader can tell the difference without reading the code. This module is the spine the other toolkit modules build their examples on, which is why it ships only inside the toolkit tree.
+`NtnRealStackHelper` assembles a genuine NR cell, either the mmWave backend or 5G-LENA `nr` at FR1, and puts it under satellite mobility: a real SpectrumPhy, an LDPC error model, RLC and PDCP with timers relaxed to the slant round trip, RRC, and an EPC with GTP tunneling. Delay, jitter and loss then come from an in-band header that carries a sequence number and a transmit timestamp through the tunnel, so they are properties of packets that crossed the radio stack. By default the service-link propagation delay is not on the radio channel: it is added to the backhaul leg as one mean over the UEs, so the application delay carries the slant while HARQ, CQI and random-access timing stay terrestrial (`ntn_timing_model` in `sim_health.csv` says which mode a run used). Every scenario writes a health record that labels each KPI as measured, modeled or configured, so a reader can tell the difference without reading the code. This module is the spine the other toolkit modules build their examples on, which is why it ships only inside the toolkit tree.
 
 ## System design
 
@@ -42,10 +42,10 @@ Most satellite network studies compute their KPIs from a closed form: slant rang
 
 | Area | API | Notes |
 |---|---|---|
-| Build | `Build(gnbNodes, ueNodes)`, `SetRadioBackend`, `SetCarrierFrequencyHz`, `SetBandwidthHz`, `SetSatEirpDbm`, `SetUeTxPowerDbm` | Both node sets must already carry a `MobilityModel` (SGP4, TR 38.811, HAPS). Default carrier 2 GHz. |
+| Build | `Build(gnbNodes, ueNodes)`, `SetRadioBackend`, `SetCarrierFrequencyHz`, `SetBandwidthHz`, `SetSatEirpDbm`, `SetUeTxPowerDbm` | Both node sets must already carry a `MobilityModel` (SGP4, TR 38.811, HAPS). Default backend mmwave; default carrier 2.185 GHz (n256 downlink), 20 MHz. |
 | Payload | `SetPayloadOption`, `SetFeederGeometry`, `ComputePayloadExtraDelay` | `Transparent` (slant/c: the feeder is crossed once, TR 38.821 Table 4.2-2), `RegenerativeRu` (slant/c + 0.25 ms), `RegenerativeRuDu` (slant/c + 0.15 ms), `FullGnb` (slant/c + 0.05 ms, default); feeder delay re-evaluated every second from live geometry. |
-| HARQ and RLC | `SetHarqEnabled`, `SetNtnHarqProfile`, `SetRlcAmEnabled` | HARQ is off by default because terrestrial timers break over the slant; the NTN profile rescales the HARQ timeout and process count from the geometry. Shipped runs carry RLC UM. |
-| Uplink timing | `SetKOffsetConsumption`, `ComputeKOffsetSlots`, `GetGnbN2Delay` | Opt-in, nr backend: K_offset = ceil(RTT / slot) + 1, programmed into the UL DCI to PUSCH gap (TS 38.213 Section 4.2). Uses a vendored nr patch that raises the `N2Delay` cap. |
+| HARQ and RLC | `SetHarqEnabled`, `SetNtnHarqProfile`, `SetRlcAmEnabled` | mmwave backend: HARQ is off by default because terrestrial timers break over the slant; the NTN profile rescales the HARQ timeout and process count from the geometry. nr backend: HARQ always runs (16 to 32 processes sized to the slant) and `SetHarqEnabled` has no effect. `SetRlcAmEnabled(true)` selects RLC AM on both backends; shipped runs carry RLC UM. |
+| Uplink timing | `SetKOffsetConsumption`, `ComputeKOffsetSlots`, `GetGnbN2Delay` | Opt-in, nr backend: K_offset = ceil(RTT / slot) + 1, added to the UL DCI to PUSCH gap. This is the K_offset half of TS 38.213 Section 4.2 only; there is no UE timing advance, so with `SetAirInterfaceDelay(true)` the PUSCH reaches the gNB about one round trip after the granted slot (see Scope and limitations). Uses a vendored nr patch that raises the `N2Delay` cap. |
 | Channel | `AddExtraPropagationLoss`, `AddSpectrumChannelLoss`, `SetChannelUpdatePeriod`, `SetTddPattern` | Chains module physics (THz, Sionna RT, A2G) onto the live channel; the 3GPP channel regenerates every 100 ms so clusters follow the satellite. |
 | Traffic | `InstallTraffic(profile, start, stop)`, `InstallOranFlow(ueIdx, fiveQi, sst, sd, profile, start, stop)` | Canned mixes backed by `NtnOranApplication`. |
 | Measurement | `EnableAiFlowMonitor(prefix)`, `Collect()`, `GetMeanDlSinrDb`, `GetMeanDlTbler`, `GetRxThroughputMbps`, `GetMeanDelayMs`, `GetUeRecentSinrDb`, `WriteHealthReport()` | `sim_health.csv` gates assert trace provenance (transport blocks decoded, SINR from the PHY trace, an active error model); its `air_interface` tag is derived from the carrier per TS 38.104. |
@@ -124,7 +124,7 @@ All build to `build/contrib/ntn-traffic/examples/`.
 | `ntn-nr-fr1-demo` | The 5G-LENA backend at FR1: 30 kHz SCS, 2.185 GHz (band n256 downlink), 20 MHz. | `./ns3 run "ntn-nr-fr1-demo --simTime=2 --numerology=1"` |
 | `ntn-nr-deep-integration-demo` | Native NR stats, three-slice BWPs with the QoS scheduler, MIMO with measured rank, armed A3 + X2 handover (no handover fires here by design). | `./ns3 run ntn-nr-deep-integration-demo` |
 | `ntn-nr-handover-pass` | A real NR A3-RSRP + X2 handover on a 600 km pass; one handover at the shipped defaults. Keep `--numUes=1`. | `./ns3 run ntn-nr-handover-pass` |
-| `ntn-scalability-load-regimes` | Offered load measured from application counters, wall clock, peak RSS, and whether a run is bound by geometry or by the packet plane. Appends rows to `scalability_regimes.csv`. | `./ns3 run "ntn-scalability-load-regimes --regime=embb --sats=66 --ues=30 --duration=60"` |
+| `ntn-scalability-load-regimes` | Offered load measured from application counters, wall clock, peak RSS, and whether a run is bound by geometry or by the packet plane. Appends rows to `scalability_regimes.csv`. Runtime: the defaults take about 49 min of wall time (about 49 s per simulated second at 30 UEs; cost grows linearly with duration and about N^1.7 with UEs, all in the per-receiver channel computation). For a quick check use `--duration=4 --ues=10`. | `./ns3 run "ntn-scalability-load-regimes --regime=embb --sats=66 --ues=30 --duration=60"` |
 | `ntn-cbr-leo-link` | CBR over one point-to-point LEO link with a TR 38.821-derived delay and a receive error model; FlowMonitor summary. | `./ns3 run "ntn-cbr-leo-link --simTime=10 --intervalMs=5"` |
 | `nrtv-p2p-example` | NRTV video over a point-to-point link; writes a gnuplot client trace. | `./ns3 run "nrtv-p2p-example --time=10 --protocol=UDP"` |
 | `nrtv-variables-plot` | Histograms of the NRTV traffic-model distributions. | `./ns3 run "nrtv-variables-plot --numOfSamples=100000"` |
@@ -133,6 +133,7 @@ All build to `build/contrib/ntn-traffic/examples/`.
 
 ```bash
 ./test.py -s ntn-real-stack-helper
+./test.py -s ntn-real-stack-depth
 ./test.py -s ntn-oran-application
 ./test.py -s ntn-oran-ai-flow-monitor
 ./test.py -s ntn-spectrum-seam
@@ -142,7 +143,7 @@ All build to `build/contrib/ntn-traffic/examples/`.
 ./test.py -s nrtv
 ```
 
-Eight suites, 55 test cases in all. `ntn-real-stack-helper` alone has 40, among them EIRP budget gates, X2 and feeder delays that follow geometry, K_offset consumed and not consumed, one-way delay bounded by the speed of light, slice BWP isolation, beam-gain angle dependence, channel update period, an independent budget oracle, and health gates that can fail.
+Nine suites, 118 test cases in all. `ntn-real-stack-helper` alone has 67, among them EIRP budget gates, X2 and feeder delays that follow geometry, K_offset consumed and not consumed, one-way delay bounded by the speed of light, slice BWP isolation, beam-gain angle dependence, channel update period, an independent budget oracle, and health gates that can fail.
 
 ## Dependencies
 
@@ -151,15 +152,17 @@ ns-3.49 `core`, `network`, `internet`, `applications`, `point-to-point`, `propag
 ## Scope and limitations
 
 - **mmwave backend numerology.** On the mmwave path the S-band carrier runs with FR2 numerology (60 kHz SCS) on a terrestrial 8 x 8 array gNB, with the satellite EIRP applied as a conducted transmit power; it is not a reflector beam with a 3 dB footprint. Use `SetRadioBackend` for 5G-LENA at FR1.
-- **HARQ off, RLC UM by default.** Turn them on deliberately; the defaults reflect what the terrestrial timers tolerate over the slant.
-- **Multi-UE uplink.** K_offset consumption enables single-UE or downlink-heavy uplink under a real air-interface delay; full multi-UE uplink also needs per-UE timing advance and NTN-aware SRS and PUCCH timing, which the vendored nr v5.2 still lacks.
+- **HARQ and RLC defaults.** mmwave: HARQ off, RLC UM. nr: HARQ always on, RLC UM. `SetHarqEnabled` acts on mmwave only. With `SetDlHarqFeedbackDisabled` the nr scheduler sends each TB once: there is no blind retransmission or PDSCH aggregation, so on RLC UM the residual loss is close to the first-transmission BLER.
+- **Delay on the radio.** By default the radio channel has zero propagation delay and the slant is folded into the backhaul as one mean over the UEs. HARQ round trip, CQI aging, random access and SR timing are then terrestrial, and per-UE delay differs from the per-UE `rtt_ms` in `ue_kpi.csv`. `doppler_hz` and `rtt_ms` there are geometry; no frequency offset enters the PHY.
+- **Uplink under a real air-interface delay.** With `SetAirInterfaceDelay(true)` and `SetKOffsetConsumption(true)` the uplink timing follows TS 38.213 4.2: each UE applies N_TA = 2 x its own slant / c, recomputed for every PUSCH, PUCCH and SRS from the live geometry, and counts K2 + K_offset from the downlink slot that carried the DCI (nr patch 27, `NrUePhy::NtnUplinkTimingAdvance`). The uplink of every UE reaches the gNB in the slot it was scheduled for; `ntn-real-stack-ul-timing-advance` checks two UEs at 600 and 632 km slant with zero misaligned or orphan receptions and the offered load carried. Not modeled: N_TA,offset, the TA command granularity, and K_offset on the PUCCH HARQ-ACK (sent on the first PUCCH occasion K1 slots after the PDSCH). On a TDD carrier the UE is half-duplex and gives up the downlink control that reaches it while its advanced uplink is on air (`halfduplex_dlctrl_rx_drops`); with nr's all-flexible default pattern this costs DCIs, and a pattern whose period equals the round trip in slots avoids it. Paired FDD is still refused with the air-interface delay. Misses are counted (`ul_data_rx_no_expected_tb`, `data_rx_misaligned_drops`, `ul_timing_advance_late_grants`).
+- **Satellite power.** On nr (outside the Legacy profile) the gNB spreads its power over the BWP, so the EIRP density is constant (TR 38.821 Table 6.1.1.1-1) and the default density follows the orbit class (LEO-600, LEO-1200, GEO).
 - **TDL tap table.** `NtnTdlSpectrumPropagationLossModel` uses a documented stand-in, not TR 38.811 Table 6.9.2, so "NTN-TDL" is not claimable.
 - **Multi-UE NR handover.** `ntn-nr-handover-pass` with more than one UE hits a limitation of the vendored 5G-LENA X2 data-forwarding path; the A3 and X2 decision itself fires.
 - Half-duplex collisions are dropped and counted (`halfduplex_*_drops` in `sim_health.csv`) rather than fatal; read them next to `phy_rx_tb`.
 
 ## Standards
 
-3GPP TR 38.811 (NTN channel, shadow fading, beam pattern), TR 38.821 (Set-1 LEO-600 link budget), TS 38.101-5 (NTN FR1 bands n255 and n256), TS 38.213 (K_offset), TS 38.104 (frequency ranges), TS 23.501 (5QI, QFI, S-NSSAI), TS 38.415, TS 28.552 (KPM), RFC 3550 (jitter).
+3GPP TR 38.811 (NTN channel, shadow fading, beam pattern), TR 38.821 (Set-1 link budget), TS 38.101-5 (NTN FR1 bands n254 pairing, n255 and n256), TS 38.213 (K_offset), TS 38.104 (frequency ranges), TS 23.501 (5QI, QFI, S-NSSAI), TS 38.415, TS 28.552 (KPM), RFC 3550 (jitter).
 
 ## Citation
 

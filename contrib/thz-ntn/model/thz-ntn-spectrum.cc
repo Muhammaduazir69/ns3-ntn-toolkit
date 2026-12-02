@@ -9,6 +9,8 @@
 
 #include "thz-ntn-spectrum.h"
 
+#include "thz-ntn-molecular-absorption.h"
+
 #include <ns3/log.h>
 
 #include <algorithm>
@@ -60,30 +62,51 @@ ThzNtnSpectrum::InitWindowDatabase()
 std::vector<ThzNtnSpectrum::AtmosphericWindow>
 ThzNtnSpectrum::GetStandardWindows()
 {
-    // Five primary atmospheric transmission windows for satellite-ground THz
-    // links.  Parameters derived from HITRAN radiative transfer simulations
-    // under ITU-R P.835 midlatitude summer standard atmosphere at zenith.
-    std::vector<AtmosphericWindow> windows;
-
-    // Window 1: 140 GHz (D-band low)
-    // Excellent transmittance, moderate bandwidth.  Mature technology baseline.
-    windows.push_back({140.0, 20.0, 0.85, 1.2, true});
-
-    // Window 2: 220 GHz (TeraLink candidate)
-    // Good balance of bandwidth and transmittance.  Preferred for LEO feeder.
-    windows.push_back({220.0, 30.0, 0.75, 2.5, true});
-
-    // Window 3: 340 GHz
-    // Moderate transmittance, useful for shorter LEO passes at high elevation.
-    windows.push_back({340.0, 25.0, 0.55, 4.8, true});
-
-    // Window 4: 410 GHz
-    // Narrow usable bandwidth, suited for high-gain fixed ground terminals.
-    windows.push_back({410.0, 15.0, 0.45, 6.5, true});
-
-    // Window 5: 460 GHz
-    // Marginal for satellite-ground; borderline for high-altitude platforms.
-    windows.push_back({460.0, 10.0, 0.35, 8.2, true});
+    // Five candidate transmission windows for satellite-ground THz links.
+    // The center frequencies and nominal bandwidths are design choices. The
+    // attenuation and transmittance columns are NOT tabulated: they are
+    // computed once, on first use, by the module's own gaseous engine
+    // (ThzNtnMolecularAbsorption, ITU-R P.676-13 Annex 1 line-by-line on the
+    // ITU-R P.835-6 Sec. 1.1 mean annual global reference atmosphere, zenith
+    // path from sea level to 100 km), sampled at the lower edge, the center
+    // and the upper edge of each window:
+    //   maxZenithAttenuation_dB = largest of the three samples,
+    //   peakTransmittance       = 10^(-smallest of the three / 10),
+    //   suitableForSatGround    = maxZenithAttenuation_dB <= 20 dB (20 dB at
+    //                             zenith is already 40 dB at 30 deg elevation).
+    // An earlier revision carried hand-written values (1.2, 2.5, 4.8, 6.5,
+    // 8.2 dB) attributed to HITRAN simulations; the engine gives about 1.6,
+    // 4.3, 15.9, 30.4 and 76.7 dB at the five centers.
+    static const std::vector<AtmosphericWindow> cached = []() {
+        struct Nominal
+        {
+            double centerGHz;
+            double bandwidthGHz;
+        };
+        // 140 GHz D-band, 220 GHz, 340 GHz, 410 GHz, 460 GHz.
+        const Nominal nominal[] = {{140.0, 20.0},
+                                   {220.0, 30.0},
+                                   {340.0, 25.0},
+                                   {410.0, 15.0},
+                                   {460.0, 10.0}};
+        Ptr<ThzNtnMolecularAbsorption> gas = CreateObject<ThzNtnMolecularAbsorption>();
+        std::vector<AtmosphericWindow> w;
+        for (const auto& n : nominal)
+        {
+            double aMin = std::numeric_limits<double>::max();
+            double aMax = 0.0;
+            for (double off : {-0.5, 0.0, 0.5})
+            {
+                const double fHz = (n.centerGHz + off * n.bandwidthGHz) * 1e9;
+                const double a = gas->ComputeSlantPathAbsorption(fHz, 90.0, 0.0, 100.0);
+                aMin = std::min(aMin, a);
+                aMax = std::max(aMax, a);
+            }
+            w.push_back({n.centerGHz, n.bandwidthGHz, std::pow(10.0, -aMin / 10.0), aMax, aMax <= 20.0});
+        }
+        return w;
+    }();
+    std::vector<AtmosphericWindow> windows = cached;
 
     return windows;
 }
@@ -170,9 +193,13 @@ ThzNtnSpectrum::GetWindowTransmittance(double freqGHz, double elevationDeg) cons
         return 0.0;
     }
 
-    // Scale zenith attenuation by 1/sin(elevation) for slant path
+    // Scale the zenith attenuation of the best in-band sample (the one
+    // peakTransmittance is computed from) by 1/sin(elevation). The worst-case
+    // column was used here before, so the result mixed the best-case
+    // transmittance at zenith with the worst-case growth off zenith.
     double elevRad = elev * M_PI / 180.0;
-    double slantAtten_dB = win->maxZenithAttenuation_dB / std::sin(elevRad);
+    const double zenithBest_dB = -10.0 * std::log10(std::max(win->peakTransmittance, 1e-300));
+    double slantAtten_dB = zenithBest_dB / std::sin(elevRad);
 
     // Compute frequency-dependent transmittance scaling
     // Transmittance rolls off away from window centre
@@ -187,9 +214,7 @@ ThzNtnSpectrum::GetWindowTransmittance(double freqGHz, double elevationDeg) cons
     }
 
     // Convert slant attenuation to transmittance
-    double transmittance = win->peakTransmittance * freqFactor *
-                           std::pow(10.0, -slantAtten_dB / 10.0) /
-                           std::pow(10.0, -win->maxZenithAttenuation_dB / 10.0);
+    double transmittance = freqFactor * std::pow(10.0, -slantAtten_dB / 10.0);
 
     // Clamp to [0, 1]
     transmittance = std::max(0.0, std::min(1.0, transmittance));

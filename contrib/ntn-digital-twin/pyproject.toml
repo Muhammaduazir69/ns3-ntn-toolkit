@@ -13,7 +13,7 @@ authors = [
     {name = "Muhammad Uzair", email = "muhammaduzairr69@gmail.com"},
 ]
 dependencies = [
-    "ntn-constellation",   # local dep — sibling package in this repo
+    "ntn-constellation",   # local dep, sibling package in this repo
     "fastapi>=0.110",
     "uvicorn>=0.27",
     "pydantic>=2.6",

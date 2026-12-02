@@ -594,6 +594,20 @@ class OranNtnA1TestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ_TOL(tteMin, 15.0, 0.01,
                                     "TTE minimum threshold should be 15.0");
 
+        // Audit 2: an update keeps the policy in force even when the caller
+        // builds the new statement from a fresh struct (active defaults to
+        // false); it used to deactivate the policy at the Near-RT RIC.
+        A1NtnPolicy upd;
+        upd.type = A1PolicyType::HO_THRESHOLD;
+        upd.scope = "global";
+        upd.param1 = 20.0;
+        upd.param2 = -3.0;
+        NS_TEST_ASSERT_MSG_EQ(policyMgr->UpdatePolicy(policyId, upd), true, "update accepted");
+        policies = a1Adapter->GetActivePolicies();
+        NS_TEST_ASSERT_MSG_EQ(policies.size(), 1u, "updated policy still enforced");
+        NS_TEST_ASSERT_MSG_EQ_TOL(a1Adapter->GetThreshold(A1PolicyType::HO_THRESHOLD, "tte_min"),
+                                  20.0, 0.01, "updated TTE minimum in force");
+
         // Delete policy
         policyMgr->DeletePolicy(policyId);
         policies = a1Adapter->GetActivePolicies();
@@ -1861,7 +1875,7 @@ class OranNtnKpmCanonicalBuildTestCase : public TestCase
 
         // TB.TotNbrDl / TB.ErrTotNbrDl — canonical TS 28.552 DL TB counters.
         // No integrating absolute-TB counter is plumbed yet, so both are
-        // present=false; TB.ErrTotNbrDl carries the measured HARQ BLER fraction.
+        // present=false with value 0 (a BLER fraction is not a TB count).
         NS_TEST_ASSERT_MSG_EQ(idx.count(oranntn::kpm::kTbTotNbrDl),
                               1u,
                               "TB.TotNbrDl present");
@@ -1877,8 +1891,8 @@ class OranNtnKpmCanonicalBuildTestCase : public TestCase
             "false",
             "TB.ErrTotNbrDl marked not-present");
         NS_TEST_EXPECT_MSG_EQ(v[idx[oranntn::kpm::kTbErrTotNbrDl]].value,
-                              0.02,
-                              "TB.ErrTotNbrDl carries measured HARQ BLER");
+                              0.0,
+                              "TB.ErrTotNbrDl not measured: no fraction in a counter column");
     }
 };
 
@@ -5382,14 +5396,19 @@ class OranNtnSpaceRicCandidatesAreBeamsTest : public TestCase
         const auto log = ric->GetDecisionLog();
         bool sawHandover = false;
         uint32_t chosenBeam = 999;
+        uint32_t hoCount = 0;
         for (const auto& d : log)
         {
             if (d.actionType == E2RcActionType::HANDOVER_TRIGGER && d.targetUeId == 100)
             {
                 sawHandover = true;
                 chosenBeam = d.targetBeamId;
+                ++hoCount;
             }
         }
+        // Audit 2: one report, one decision. The loop ran several times in
+        // 5 s and used to re-issue the same handover from the stale report.
+        NS_TEST_ASSERT_MSG_EQ(hoCount, 1u, "one autonomous handover per fresh measurement");
 
         NS_TEST_ASSERT_MSG_EQ(sawHandover, true,
                               "a UE at -8 dB with 3 s of coverage left must trigger an autonomous "

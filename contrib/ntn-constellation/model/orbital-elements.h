@@ -11,12 +11,11 @@
 // TLE record can be parsed into these elements via TleRecord::ToKeplerian.
 // All angles are in radians, distances in metres, time in seconds.
 //
-// The v2.1 toolkit uses a Kepler + J2 secular propagator that is accurate
-// to within a few km over hours of propagation for the typical Walker
-// constellation geometries this module ships (Starlink-A, OneWeb, etc.).
-// Full Vallado SGP4 is a Q4 2026 follow-on inside T5; the TleRecord
-// parser already extracts the SGP4-specific drag (Bstar) field so the
-// upgrade is a backend swap.
+// Sgp4MobilityModel propagates a TLE with Vallado SGP4 (raw lines, drag term
+// B* included) and classical elements with Kepler + J2 secular rates, which
+// are accurate to a few km over hours for the Walker geometries this module
+// ships. The Keplerian view of a TLE produced here feeds the Kepler + J2
+// path and the provenance accessors.
 
 #include <cstdint>
 #include <string>
@@ -46,7 +45,7 @@ struct KeplerianElements
     double arg_perigee_rad{0.0};     //!< omega
     double mean_anomaly_rad{0.0};    //!< M at epoch
     double epoch_unix_s{0.0};        //!< UTC seconds since Unix epoch
-    double bstar{0.0};               //!< SGP4 drag term (read-only in T5 v1)
+    double bstar{0.0};               //!< SGP4 drag term as parsed (SGP4 itself reads the raw lines)
     uint32_t norad_id{0};            //!< satellite catalog number
     std::string name;
 

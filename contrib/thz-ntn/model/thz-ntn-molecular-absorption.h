@@ -404,6 +404,15 @@ class ThzNtnMolecularAbsorption : public Object
     /// configured atmosphere (profile and water-vapour scale).
     bool LutMatchesAtmosphere() const;
 
+  public:
+    /// Audit 2: false within kLutLineGuardGhz of a P.676-13 catalogue line,
+    /// where a 1 GHz table cannot resolve the line; the slant integration
+    /// then evaluates the kernel there.
+    bool LutResolvesFrequency(double freqHz) const;
+    static constexpr double kLutLineGuardGhz = 4.0;
+
+  protected:
+
     // Configuration
     std::string m_humidityProfile;  //!< reference atmosphere name
     ProfileKind m_profileKind;      //!< parsed reference atmosphere

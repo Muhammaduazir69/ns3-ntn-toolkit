@@ -122,16 +122,45 @@ LoadTleDump(const std::string& path)
     {
         return out;
     }
-    std::string a;
-    std::string b;
-    std::string c;
-    while (std::getline(f, a) && std::getline(f, b) && std::getline(f, c))
+    // Line-oriented: a "1 " line followed by a "2 " line is one element set,
+    // named by the non-TLE line just before it (empty for a two-line file).
+    // Blank lines and CR line ends are tolerated. Reading strict three-line
+    // groups shifted every later group after one blank or stray line, and a
+    // two-line file came back empty, with no error.
+    auto isLine = [](const std::string& s, char tag) {
+        return s.size() >= 69 && s[0] == tag && s[1] == ' ';
+    };
+    std::string line;
+    std::string name;
+    std::string pending1;
+    while (std::getline(f, line))
     {
-        if (b.size() < 69 || c.size() < 69 || b[0] != '1' || c[0] != '2')
+        if (!line.empty() && line.back() == '\r')
         {
-            continue; // not a TLE triple
+            line.pop_back();
         }
-        out.push_back({a, b, c});
+        if (isLine(line, '1'))
+        {
+            pending1 = line;
+            continue;
+        }
+        if (isLine(line, '2') && !pending1.empty())
+        {
+            out.push_back({name, pending1, line});
+            pending1.clear();
+            name.clear();
+            continue;
+        }
+        pending1.clear();
+        if (line.find_first_not_of(" \t") == std::string::npos)
+        {
+            continue; // blank line
+        }
+        name = line;
+        if (name.rfind("0 ", 0) == 0)
+        {
+            name = name.substr(2); // 3LE "0 NAME" form
+        }
     }
     return out;
 }

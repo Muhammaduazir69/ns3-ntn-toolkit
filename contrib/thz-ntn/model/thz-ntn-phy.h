@@ -17,7 +17,7 @@
  *   - mmWaveInterference for spectrum-based interference accumulation
  *   - MmWaveAmc for MCS/CQI selection from measured SINR
  *   - MobilityModel-derived Doppler computation
- *   - THz-specific noise: kTBF + shot noise + hardware impairments
+ *   - THz-specific noise: kTBF + shot noise; hardware distortion kappa^2 P_rx in the SINR
  *
  * References:
  *   [1] J. M. Jornet and I. F. Akyildiz, "Channel modeling and capacity
@@ -91,7 +91,7 @@ enum ThzNtnLinkState
  *   - mmWaveInterference for spectrum-based interference accumulation
  *   - MmWaveAmc for actual MCS/CQI selection from SINR
  *   - MobilityModel for Doppler computation from velocity vectors
- *   - ThzNtnHardwareImpairments for THz-specific noise contributions
+ *   - ThzNtnHardwareImpairments for the signal-proportional distortion term
  */
 class ThzNtnPhy : public Object
 {
@@ -148,7 +148,7 @@ class ThzNtnPhy : public Object
      * Creates a SpectrumValue representing the noise PSD including:
      *   - Thermal noise: kTF per sub-band
      *   - Shot noise: 2*q*I_photo per sub-band
-     *   - Hardware impairment noise via ThzNtnHardwareImpairments
+     *   - (hardware impairments are signal-proportional and enter the SINR, not this PSD)
      *
      * \return the noise PSD as a SpectrumValue
      */
@@ -274,7 +274,7 @@ class ThzNtnPhy : public Object
     /**
      * \brief Compute total noise floor in dBm
      *
-     * N_floor = 10*log10(k * T * B * F) + shot noise + HW impairment noise
+     * N_floor = 10*log10(k * T * B * F) + shot noise (hardware distortion is not noise)
      * where T is the configurable noise temperature, B is bandwidth from
      * SpectrumModel, F is noise figure.
      *

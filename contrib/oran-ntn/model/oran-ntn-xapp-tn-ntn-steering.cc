@@ -196,6 +196,8 @@ OranNtnXappTnNtnSteering::ProcessKpmReport(const E2KpmReport& report)
         state.ntnSinr = report.sinr_dB;
         state.ntnThroughput = report.throughput_Mbps;
         state.ntnLoad = report.prbUtilization;
+        state.ntnTte = report.tte_s;
+        state.ntnGnbId = report.gnbId;
 
         NS_LOG_DEBUG("UE " << report.ueId << " NTN report:"
                      << " SINR=" << report.sinr_dB << " dB"
@@ -208,6 +210,7 @@ OranNtnXappTnNtnSteering::ProcessKpmReport(const E2KpmReport& report)
         state.tnSinr = report.sinr_dB;
         state.tnThroughput = report.throughput_Mbps;
         state.tnLoad = report.prbUtilization;
+        state.tnGnbId = report.gnbId;
 
         NS_LOG_DEBUG("UE " << report.ueId << " TN report:"
                      << " SINR=" << report.sinr_dB << " dB"
@@ -305,16 +308,51 @@ OranNtnXappTnNtnSteering::DecisionCycle()
         double scoreDiff = std::abs(tnScore - ntnScore);
         double confidence = std::min(1.0, scoreDiff / (tnScore + ntnScore + 1e-9));
 
-        E2RcAction action = BuildAction(E2RcActionType::HANDOVER_TRIGGER,
-                                        0, // target gNB determined by RIC
-                                        ueId,
-                                        confidence);
-        // parameter1: target network type (0=TN, 1=NTN, 2=dual)
-        action.parameter1 = static_cast<double>(optimal);
-        // parameter2: steering score of chosen network
-        action.parameter2 = (optimal == NetworkSelection::TERRESTRIAL) ? tnScore
-                          : (optimal == NetworkSelection::SATELLITE)   ? ntnScore
-                          : std::max(tnScore, ntnScore);
+        // A HANDOVER_TRIGGER carries the CANDIDATE cell and its measured
+        // quality in the fields every consumer reads (OranNtnXappBase::
+        // CheckPolicyCompliance applies the A1 SINR and TTE floors to
+        // parameter1 and parameter2, as for ho-predict). This action used to
+        // put the network type (0/1/2) and the steering score there, so every
+        // steering handover failed the A1 floors, and it named no target cell.
+        //   target      : the cell of the latest report of the chosen network
+        //                 (0 for dual connectivity, which is not a handover of
+        //                 the primary cell and has no single target)
+        //   parameter1  : measured SINR of that network (dB)
+        //   parameter2  : its time to exit (s): the NTN report's TTE; a
+        //                 terrestrial cell does not move out of coverage (+inf)
+        const double inf = std::numeric_limits<double>::infinity();
+        uint32_t target = 0;
+        double candSinr = 0.0;
+        double candTte = inf;
+        if (optimal == NetworkSelection::TERRESTRIAL)
+        {
+            target = state.tnGnbId;
+            candSinr = state.tnSinr;
+        }
+        else if (optimal == NetworkSelection::SATELLITE)
+        {
+            target = state.ntnGnbId;
+            candSinr = state.ntnSinr;
+            candTte = state.ntnTte;
+        }
+        else
+        {
+            candSinr = std::min(state.tnSinr, state.ntnSinr); // both legs must hold
+            candTte = state.ntnTte;
+        }
+        E2RcAction action = BuildAction(E2RcActionType::HANDOVER_TRIGGER, target, ueId, confidence);
+        action.parameter1 = candSinr;
+        action.parameter2 = candTte;
+        // E2SM-RC Style 3: the control goes to the E2 node serving the UE, which
+        // is the cell of the network the UE is on now (the target cell may not
+        // be an E2 node of this RIC at all, e.g. a terrestrial gNB).
+        if (action.servingGnbId == 0)
+        {
+            action.servingGnbId =
+                (oldNetwork == NetworkSelection::TERRESTRIAL) ? state.tnGnbId : state.ntnGnbId;
+        }
+        NS_LOG_DEBUG("UE " << ueId << ": steer to network " << static_cast<int>(optimal)
+                           << " (scores TN " << tnScore << ", NTN " << ntnScore << ")");
 
         bool accepted = SubmitAction(action);
         RecordDecision(accepted, confidence, _elapsed_ms());

@@ -73,6 +73,8 @@ class SaginA2gPropagationLossModel : public PropagationLossModel
     {
         bool los{false};
         double sfDb{0.0};
+        double gLos{0.0}; //!< standard Gaussian behind the LOS state
+        double zSf{0.0};  //!< standard Gaussian behind the shadow fading
         Vector posA{0, 0, 0};
         Vector posB{0, 0, 0};
         bool valid{false};

@@ -38,13 +38,14 @@ ContactGraphScheduler::GetTypeId()
                                           MakeDoubleAccessor(&ContactGraphScheduler::m_gateHysteresisDeg),
                                           MakeDoubleChecker<double>(0.0))
                             .AddAttribute("IslMinTangentAltM",
-                                          "CON-3: minimum tangent height (m) above the ellipsoid "
+                                          "CON-3: minimum tangent height (m) above a sphere of the "
+                                          "WGS-84 equatorial radius "
                                           "an inter-satellite link must clear. The limb test used "
                                           "to accept a ray grazing the surface at exactly one "
                                           "Earth radius, which crosses the full depth of the "
                                           "atmosphere twice and is not a usable crosslink. "
                                           "80 km clears the mesosphere. 0 restores the grazing "
-                                          "behaviour.",
+                                          "behavior.",
                                           DoubleValue(80.0e3),
                                           MakeDoubleAccessor(&ContactGraphScheduler::m_islMinTangentAltM),
                                           MakeDoubleChecker<double>(0.0))
@@ -93,12 +94,24 @@ ContactGraphScheduler::IsLimbClear(const Vector& a, const Vector& b, double minT
     const double cy = a.y + tt * dy;
     const double cz = a.z + tt * dz;
     const double cr = std::sqrt(cx * cx + cy * cy + cz * cz);
-    // CON-3: a MARGIN above the ellipsoid, not a graze. `cr >= kEarthRadiusM`
+    // CON-3: a MARGIN above the equatorial-radius sphere, not a graze (the
+    // sphere is conservative by up to 21.4 km over the poles; the margin-skip
+    // bound in IslQuietTimeS uses the same sphere). `cr >= kEarthRadiusM`
     // accepted a ray skimming the surface, which crosses the full depth of the
     // atmosphere twice and is not a usable crosslink at any wavelength this
     // toolkit models.
     return cr >= kEarthRadiusM + minTangentAltM;
 }
+
+namespace
+{
+/// Upper bound of the GSL elevation rate (deg/s) used to skip samples. The
+/// largest rate is overhead, (v_sat + v_rot) / h: 1.0 deg/s at 460 km,
+/// 2.37 deg/s at 200 km and 3.17 deg/s at 150 km. The former 2.0 deg/s was
+/// exceeded below about 235 km, so a VLEO pass with a high mask could come up
+/// late. 3.2 deg/s holds from 150 km up.
+constexpr double kMaxGslElevRateDegS = 3.2;
+} // namespace
 
 ContactGraphScheduler::ContactGraphScheduler() = default;
 
@@ -201,7 +214,15 @@ ContactGraphScheduler::ElevationDeg(const Vector& p, double latDeg, double lonDe
     const double dy = p.y - gs.y;
     const double dz = p.z - gs.z;
     const double rng = std::sqrt(dx * dx + dy * dy + dz * dz);
-    return std::asin((dx * up.x + dy * up.y + dz * up.z) / rng) * 180.0 / M_PI;
+    if (rng <= 0.0)
+    {
+        return 90.0;
+    }
+    // Clamp: for a satellite on the station's normal the ratio rounds to just
+    // above 1 for about one station in eight, and asin then returns NaN, which
+    // reads as "below the mask" at zenith.
+    const double sinEl = (dx * up.x + dy * up.y + dz * up.z) / rng;
+    return std::asin(std::max(-1.0, std::min(1.0, sinEl))) * 180.0 / M_PI;
 }
 
 bool
@@ -403,6 +424,11 @@ ContactGraphScheduler::Tick()
         // The first tick establishes the contacts that are up at t = 0 on the
         // grid (there is no earlier sample to bisect against), then looks ahead.
         SamplePass(t);
+        // SamplePass consumed a refresh-counter step. Rewind it so this first
+        // look-ahead is an ISL refresh tick: with SetIslRefreshEvery(k > 1) it
+        // otherwise was not, and ISL transitions in (0, (k - 1) dt] were not
+        // projected.
+        m_tickN = 0;
         m_lookaheadInit = true;
         for (auto& c : m_gslCand)
         {
@@ -423,10 +449,10 @@ void
 ContactGraphScheduler::SamplePass(double t)
 {
 
-    // P7: sparse GSL sampling. Elevation changes no faster than kMaxElevRate deg/s at any LEO altitude
-    // used here (0.9 deg/s overhead at 460 km), so a satellite e degrees below the mask cannot cross it
-    // for (e / rate) seconds. Decisions stay on the sampling grid and match the full scan.
-    constexpr double kMaxElevRate = 2.0;
+    // P7: sparse GSL sampling. Elevation changes no faster than kMaxGslElevRateDegS at any altitude
+    // from 150 km up, so a satellite e degrees below the mask cannot cross it for (e / rate)
+    // seconds. Decisions stay on the sampling grid and match the full scan.
+    constexpr double kMaxElevRate = kMaxGslElevRateDegS;
     for (auto& c : m_gslCand)
     {
         if (!c.up && t < c.nextCheck)
@@ -697,7 +723,7 @@ void
 ContactGraphScheduler::LookaheadPass(double t, bool publishUpdates)
 {
     const double H = m_dt.GetSeconds();
-    constexpr double kMaxElevRate = 2.0; // deg/s, as in SamplePass (P7)
+    constexpr double kMaxElevRate = kMaxGslElevRateDegS; // deg/s, as in SamplePass (P7)
 
     auto gslUpdate = [this](uint32_t sat, uint32_t gs, Ptr<Sgp4MobilityModel> mob, double lat,
                             double lon, double alt, const Vector& gsE) {

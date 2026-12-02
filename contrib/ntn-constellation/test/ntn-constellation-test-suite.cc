@@ -49,7 +49,7 @@ class TleParseChecksumTest : public TestCase
 {
   public:
     TleParseChecksumTest()
-        : TestCase("TLE parser extracts ISS elements and verifies checksum")
+        : TestCase("TLE parser extracts ISS elements (stale checksum digits do not block parsing)")
     {
     }
 
@@ -67,6 +67,9 @@ class TleParseChecksumTest : public TestCase
 
         KeplerianElements el{};
         NS_TEST_ASSERT_MSG_EQ(tle.ToKeplerian(el), true, "parse ok");
+        // This copy's checksum digits are stale: parsing does not depend on
+        // them, and ChecksumOk() reports them.
+        NS_TEST_EXPECT_MSG_EQ(tle.ChecksumOk(), false, "stale checksum digits reported");
         NS_TEST_EXPECT_MSG_EQ(el.norad_id, 25544u, "NORAD ID");
         // Inclination ~ 51.6447 deg.
         NS_TEST_ASSERT_MSG_EQ_TOL(el.inclination_rad * 180.0 / M_PI,
@@ -528,6 +531,19 @@ class SatLinkErrorAtmosphericChainTest : public TestCase
                                   "a heavy 0.01 percent rain rate at 20 GHz must cost many dB; "
                                   "this is the term whose absence made the budget optimistic");
             NS_TEST_ASSERT_MSG_GT(wetDb - dryDb, 5.0, "rain must move the total, not just a field");
+            // ITU-R P.618-13 eq. (64): A_G + sqrt(A_R^2 + A_S^2), not the
+            // linear sum of the three terms.
+            NS_TEST_ASSERT_MSG_EQ_TOL(wetDb,
+                                      wet->LastGaseousDb() +
+                                          std::sqrt(wet->LastRainDb() * wet->LastRainDb() +
+                                                    wet->LastScintillationDb() *
+                                                        wet->LastScintillationDb()),
+                                      1e-9,
+                                      "P.618 eq. (64) combination of rain and scintillation");
+            NS_TEST_ASSERT_MSG_LT(wetDb,
+                                  wet->LastGaseousDb() + wet->LastRainDb() +
+                                      wet->LastScintillationDb() - 1e-6,
+                                  "below the linear sum when both fades are present");
             // And it must reach the budget, not merely be reported.
             NS_TEST_ASSERT_MSG_LT(wet->CurrentEsNoDb(), dry->CurrentEsNoDb() - 5.0,
                                   "the excess loss must be subtracted from Es/No; a term that is "
@@ -1776,7 +1792,7 @@ class CalibrationHarnessEndToEndTest : public TestCase
 {
   public:
     CalibrationHarnessEndToEndTest()
-        : TestCase("§4.4.11: the calibration HARNESS gates residuals correctly")
+        : TestCase("§4.4.11: harness self-test, link budgets (reference + 0.3 dB, no toolkit prediction)")
     {
     }
 
@@ -1970,7 +1986,7 @@ class CalibrationHarnessStarlinkTest : public TestCase
 {
   public:
     CalibrationHarnessStarlinkTest()
-        : TestCase("§4.4.11: harness against Starlink latency samples")
+        : TestCase("§4.4.11: harness self-test, Starlink latency (reference + 2 ms, no toolkit prediction)")
     {
     }
 
@@ -1989,8 +2005,10 @@ class CalibrationHarnessStarlinkTest : public TestCase
                                true,
                                "load latency");
         CalibrationHarness h;
-        // Toolkit-predicted RTT = reference + 2 ms constant offset;
-        // all should pass under the default 5 ms gate.
+        // Harness self-test: the "prediction" is the reference plus a 2 ms
+        // constant, so this checks the subtraction and the gate only. No
+        // toolkit latency prediction is compared with the corpus here.
+        // All should pass under the default 5 ms gate.
         for (const auto& s : r.StarlinkLatency())
         {
             h.Compare(s.station_id,
@@ -3085,6 +3103,8 @@ class SatLinkAltitudeFrameCacheTest : public TestCase
             sat->SetPosition(Vector(300e3, 0, Re + 600e3));
             m->SetEndpoints(sat, ecefAbove(20e3));
             const double gas20 = (m->CurrentExcessLossDb(), m->LastGaseousDb());
+            // Tropospheric scintillation is not charged to a 20 km lower end.
+            NS_TEST_ASSERT_MSG_EQ(m->LastScintillationDb(), 0.0, "no scintillation above 10 km");
             auto ground = CreateObject<ntncon::NtnSatLinkErrorModel>();
             ground->SetAttribute("CarrierHz", DoubleValue(20e9));
             ground->SetEndpoints(sat, ecefAbove(20e3));

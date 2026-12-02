@@ -5,23 +5,24 @@
 #ifndef NTN_CONSTELLATION_SGP4_MOBILITY_MODEL_H
 #define NTN_CONSTELLATION_SGP4_MOBILITY_MODEL_H
 
-// Kepler + J2 secular propagator with a TLE-compatible interface
-// (Roadmap §3 T5). Despite the class name, this is NOT a full SGP4
-// implementation.
+// Satellite mobility with two propagators behind one interface.
 //
-// The v2.1 baseline uses an analytic Kepler propagator with secular J2
-// corrections to RAAN and argument-of-perigee. This is accurate to within
-// a few km over hours of propagation for the typical near-circular LEO
-// constellations this module targets (Walker-Delta Starlink shell 1,
-// OneWeb, Kuiper). Full Vallado SGP4 — including atmospheric drag — is
-// planned for Q4 2026 (T5 follow-on); until then the TLE drag term (B*)
-// is parsed by TleRecord but UNUSED by this propagator. The
-// classical-element interface is identical so the backend swap is
-// transparent to consumers.
+//   SetTle() / SetElementsSgp4(): Vallado SGP4/SDP4 (the satellite module's
+//     sgp4unit port, WGS-72, drag term B* included, deep space for periods
+//     of 225 min and above). This is the default for any TLE.
+//   SetElements(): analytic Kepler propagation with the J2 secular rates of
+//     RAAN and argument of perigee, accurate to a few km over hours for
+//     near-circular LEO shells. B* is not used on this path.
 //
-// Position is cached at 100 ms grain per roadmap §3 T5 to avoid
-// re-evaluating Kepler's equation on every DoGetPosition() call from
-// densely scheduled events.
+// GetPropagatorName() / IsUsingSgp4() report which one is in effect.
+//
+// The propagated inertial state is cached (100 ms grain by default) so
+// densely scheduled DoGetPosition() calls do not re-run the propagator.
+// The propagator is evaluated at both ends of a grain and the state inside
+// it is a cubic Hermite interpolation of the two (positions and
+// velocities), so the returned position is continuous and consistent with
+// the returned velocity (interpolation error of order 1e-6 m at LEO for the
+// default 100 ms grain).
 //
 // Two coordinate-system surfaces:
 //   GetPosition() / DoGetPosition() returns ECEF metres (rotates with
@@ -77,25 +78,35 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
   public:
     static TypeId GetTypeId();
     /// ns-3.48: copy for MobilityModel::Copy() (spectrum wraparound); keeps the dynamics.
-    Ptr<MobilityModel> Copy() const override
-    {
-        return CreateObject<Sgp4MobilityModel>(*this);
-    }
+    /// The copy owns its SGP4 record (it is not shared with the original).
+    Ptr<MobilityModel> Copy() const override;
     Sgp4MobilityModel();
     ~Sgp4MobilityModel() override = default;
 
-    /// Install classical elements directly.
+    /// Install classical elements directly (Kepler + J2 path). Any TLE
+    /// loaded earlier is dropped, so the object flies these elements.
     void SetElements(const KeplerianElements& elements);
 
     /// Install classical elements and propagate them with Vallado SGP4: the
     /// elements are written as a synthesized TLE (MakeTleFromElements) and
     /// loaded through SetTle(). Use this where a generated shell must run SGP4;
     /// SetElements() keeps the Kepler + J2 path. Returns false (and leaves the
-    /// Kepler + J2 elements installed) if the TLE cannot be formed.
+    /// Kepler + J2 elements installed) if the TLE cannot be formed or SGP4
+    /// rejects it. The elements are read as SGP4 mean elements with the Kozai
+    /// mean motion, so the Brouwer semi-major axis SGP4 flies differs from the
+    /// requested one by a fraction of a km to a few km (larger near polar
+    /// inclinations).
     bool SetElementsSgp4(const KeplerianElements& elements);
     /// Convenience: parse a TLE record and install it.
-    /// Returns false on parse failure.
+    /// Returns false on parse failure. The modulo-10 line checksums are
+    /// verified; a mismatch does not reject the set (synthetic lines are
+    /// common) but is logged and counted, see GetTleChecksumMismatchCount().
     bool SetTle(const TleRecord& tle);
+
+    /// SetTle() calls on this object whose TLE failed the line checksum.
+    uint64_t GetTleChecksumMismatchCount() const { return m_tleChecksumMismatches; }
+    /// The same count over every Sgp4MobilityModel of the process.
+    static uint64_t GetTotalTleChecksumMismatchCount();
 
     /// Select the full Vallado SGP4 propagator (drag/B* included, the default since
     /// TWIN-01) or, with false, the Kepler + J2-secular backend. Vallado mode requires a TLE-sourced
@@ -149,7 +160,9 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
     /// @return the UT1 - UTC value in use (s)
     static double GetUt1MinusUtc();
 
-    /// Cache granularity for the position lookup. Default 100 ms.
+    /// Cache granularity for the position lookup. Default 100 ms. The
+    /// propagator runs at both ends of a grain; inside it the state is a
+    /// cubic Hermite interpolation of the two (see the file comment).
     void SetCacheGranularity(Time grain) { m_cacheGrain = grain; }
 
     /// Inertial-frame position (ECI metres) at sim time.
@@ -218,7 +231,12 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
     Vector DoGetGeocentricPosition() const override;
 
     /// Propagate to absolute time `unix_s` and fill ECI position/velocity.
-    void Propagate(double unix_s, Vector& pos_eci, Vector& vel_eci) const;
+    /// Propagate to the instant baseUnix + relS (Unix seconds). The two parts
+    /// are kept apart so the time since the element epoch is formed as
+    /// (baseUnix - epoch) + relS: a Unix time near 1.8e9 s has a resolution of
+    /// 2.4e-7 s in a double, 1.8 mm of LEO motion, which made the position
+    /// jitter by that much from one call to the next.
+    void Propagate(double baseUnix, double relS, Vector& pos_eci, Vector& vel_eci) const;
 
     /// (Re)initialise the Vallado elsetrec from the stored TLE lines.
     void InitVallado();
@@ -229,8 +247,12 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
     /// Cache lookup keyed on the rounded-down sim time.
     void EnsureCache() const;
 
+    /// Cached ECI state interpolated to Simulator::Now() (cubic Hermite).
+    void AdvanceCachedEci(Vector& posEci, Vector& velEci) const;
+
     KeplerianElements m_elements;
     bool m_fromRealTle{false}; //!< true when the elements came from a real TLE (SetTle), not a generated shell
+    uint64_t m_tleChecksumMismatches{0}; //!< SetTle() calls with a failing line checksum
     Time m_cacheGrain{MilliSeconds(100)};
 
     // Full Vallado SGP4 backend (opaque; reuses the satellite module's proven
@@ -270,6 +292,9 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
     mutable double m_cacheBaseUnixS{std::numeric_limits<double>::quiet_NaN()};
     mutable Vector m_cachedEci;
     mutable Vector m_cachedEciVel;
+    mutable Vector m_cachedEciEnd;    //!< state at the end of the grain (Hermite node)
+    mutable Vector m_cachedEciVelEnd; //!< velocity at the end of the grain
+    mutable double m_cacheSpanS{0.0}; //!< grain length in s (0: single-node cache)
 };
 
 } // namespace ntncon

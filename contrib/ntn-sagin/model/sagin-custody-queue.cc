@@ -65,6 +65,28 @@ SaginCustodyQueue::Offer(Ptr<Packet> p)
         }
     }
 
+    const uint64_t sz = p->GetSize();
+    uint64_t superseded = 0; // bytes a keep-newest Offer() would replace
+    if (m_custody && m_key)
+    {
+        const uint64_t k = m_key(p);
+        for (const auto& it : m_queue)
+        {
+            superseded += m_key(it.pkt) == k ? it.pkt->GetSize() : 0;
+        }
+    }
+    if (m_custody && m_bytes - superseded + sz > m_capacityBytes)
+    {
+        // RFC 5050 5.10.1 and 6.3: a custodian keeps every bundle it took
+        // custody of until custody is released or the bundle expires, so
+        // storage is never freed by discarding one of them. A bundle that
+        // does not fit is refused (custody signal reason 4, depleted
+        // storage) and the previous custodian keeps it.
+        ++m_droppedSpace;
+        ++m_refusedForSpace;
+        return false;
+    }
+
     if (m_contactUp && m_queue.empty() && m_forward &&
         m_forward(m_transform ? m_transform(p->Copy(), Time()) : p))
     {
@@ -97,8 +119,7 @@ SaginCustodyQueue::Offer(Ptr<Packet> p)
             }
         }
     }
-    const uint64_t sz = p->GetSize();
-    while (m_bytes + sz > m_capacityBytes && !m_queue.empty())
+    while (!m_custody && m_bytes + sz > m_capacityBytes && !m_queue.empty())
     {
         // Drop the OLDEST: in a custody queue it is the closest to expiry, and
         // dropping the newest would discard the freshest data first.

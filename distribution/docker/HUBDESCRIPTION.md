@@ -34,10 +34,10 @@ docker pull uzairdocker69/ns3-ntn-toolkit:3.0.1
 
 | Tag      | Notes |
 |----------|-------|
-| `latest` | Tracks the current release, `3.0.1` |
-| `3.0.1`  | **Current stable** (same image as `ns3.49`): 3.0.0 plus the ns3-ai a-plus-b examples on an SGP4 LEO bent pipe, and the ns3-ai Gym bridge importable out of the box (protobuf runtime, PYTHONPATH) |
+| `latest` | Moves with the `ntn-integration-v4` branch. Since 26 Nov 2026 it carries changes made after `3.0.1` (same image as `ns3.49`). Pin `3.0.1` for a fixed reference |
+| `3.0.1`  | **Current stable** (a fixed image, not the same digest as `ns3.49`): 3.0.0 plus the ns3-ai a-plus-b examples on an SGP4 LEO bent pipe, and the ns3-ai Gym bridge importable out of the box (protobuf runtime, PYTHONPATH) |
 | `3.0.0`  | ns3-ntn-toolkit v3.0.0, the move to ns-3.49 + 5G-LENA v5.2 |
-| `ns3.49` | The toolkit on ns-3.49 and 5G-LENA v5.2: upstream channel speed-ups and fixes, a corrected UE receive beam (a multi-element UE no longer loses array gain as the satellite moves), the mmWave SVD precoder fix, v5.2's link filter where exact, inter-UE spatial consistency, an opt-in Flent benchmark (`--NtnRealStackFlentTest=rrul`), Ubuntu 24.04 base |
+| `ns3.49` | Same image as `latest`. The toolkit on ns-3.49 and 5G-LENA v5.2: upstream channel speed-ups and fixes, a corrected UE receive beam (a multi-element UE no longer loses array gain as the satellite moves), the mmWave SVD precoder fix, v5.2's link filter where exact, inter-UE spatial consistency, an opt-in Flent benchmark (`--NtnRealStackFlentTest=rrul`), Ubuntu 24.04 base |
 | `2.7.1`  | Last release on ns-3.43: 2.7.0 plus the in-depth test campaign (690 test cases in 41 suites, every module) and the fixes it found: TCP timestamps on data segments (RFC 7323), TR 36.814 HTTP page model, CBR/HTTP robustness, slice-quota validation, NR PRB accounting, O-RAN gym and KPM dataset fields |
 | `2.7.0`  | 3GPP Rel-17 NTN radio procedures in 5G-LENA (paired FDD, UL power control, PHR, BSR triggers, HARQ for long RTT), TR 38.821 Set-1 default link budget, exact SGP4 propagation delay, ITU-R P.676/P.840/P.834 atmosphere, BPv7 + SABR delay-tolerant routing, E2AP over TCP. Portable build (no `-march=native`) |
 | `2.1.1`  | 2026-06-12 architecture-audit hardening: Rel-18 CondEventD2, E2 loop realism, KPM flow monitor across 40+ examples |
@@ -96,7 +96,7 @@ The `3.0.1` image (`linux/amd64`, compressed size on the Tags page) is compiled 
 | ns-3 base | **3.49** (patched LTE for dual connectivity) + 5G-LENA nr v5.2 with the NTN patches (`contrib/nr/ntn-patches`) |
 | Custom modules contributed | **14** (see the list below) |
 | Data plane | real mmWave NR NTN cell under SGP4 mobility; all KPIs measured in-band |
-| Combined unit + integration tests | **100+**, all passing |
+| Tests | more than 690 test cases in 42 suites across the 14 modules |
 | 3GPP NTN procedures | TS 38.213 TA · TS 38.331 SIB19 + UE Location Report · TS 38.321 NTN-DRX · TR 36.777 A2G · 5 NTN HO trigger classes |
 | Standards calibration | TR 38.821 Set-1 LEO-600 S-band link budget · orbital-theory tests |
 | 3GPP slicing | TS 23.501 + TS 22.261 default profiles (eMBB / URLLC / mMTC / V2X), S-NSSAI carried in-band |
@@ -121,10 +121,10 @@ Each module ships its own numerical verification harness: see the per-module REA
 
 A few of the reproducible numbers shipped with the image:
 
-- `ntn-cho`: HOs **135 ± 12** vs A3 baseline 463 ± 48 (10 seeds × 600 s × 66-sat Walker-Star); ping-pong 57 % → 0 %; Wilcoxon p < 0.005
-- `oran-ntn`: 5 live xApps over 600 s → **85 074 actions, 0 reported conflicts**
+- `ntn-cho`: **134.6 ± 16.3** handovers per run against 463.3 ± 66.8 for the A3 baseline (10 seeds, 95 % intervals), with 0 % ping-pong against 50.2 %. These are the published campaign values; see A14 in `SCOPE_AND_LIMITATIONS.md` for the state of that campaign on the current code
+- `oran-ntn`: 5 active xApps over one 600 s run: 7,738 decisions, **71,967 recorded actions, 0 reported conflicts**
 - `ntn-traffic`: TR 38.821 Set-1 LEO-600 calibration: constant array-gain offset (σ < 1 dB), FSPL slope within 0.2 dB of theory
-- toolkit gates: `tools/check_protocol_fidelity.py` **36/36** · `tools/check_ntn_standards.py` **17/17**
+- toolkit gates: `tools/check_protocol_fidelity.py` and `tools/check_ntn_standards.py` (22 NTN test suites plus 12 further standards gates)
 - `ntn-sionna`: 30-step LEO pass: max \|Δ path-loss\| = **0.002 dB** vs TR 38.811
 - `ntn-digital-twin`: `/predict/handover` p99 = **29.9 ms** (16× under the 500 ms gate)
 - `ntn-slice`: URLLC p99 = **47 ms** (mode-skip ON) vs 295 ms (forced GEO): 6.3× improvement
@@ -132,7 +132,7 @@ A few of the reproducible numbers shipped with the image:
 ## Image provenance
 
 - Built from <https://github.com/Muhammaduazir69/ns3-ntn-toolkit> (release line `3.0.1`, branch `ntn-integration-v4`) with `distribution/docker/build-release.sh`, which stages committed source only
-- The image contains the published source tree plus the SNS3 satellite dependency: no papers, run outputs, or private documents
+- The image contains the published source tree plus the SNS3 satellite dependency (sns3-satellite tag 3.48 with the toolkit patch in `contrib/sns3-patches`): no papers, run outputs, or private documents
 
 ## Links
 
@@ -157,4 +157,4 @@ Muhammad Uzair, Independent Researcher · ORCID [0009-0002-4104-2680](https://or
 
 ## License
 
-GPL-2.0-only: see [LICENSE](https://github.com/Muhammaduazir69/ns3-ntn-toolkit/blob/main/LICENSE). Each bundled module retains its own license file (all GPL-2.0-compatible). NVIDIA Sionna (Apache-2.0) and EURECOM FlexRIC (BSD-3) are integrated as separate processes via UDP / SCTP: no source files vendored under GPL terms.
+The toolkit's own code is GPL-2.0-only: see [LICENSE](https://github.com/Muhammaduazir69/ns3-ntn-toolkit/blob/ntn-integration-v4/LICENSE). Each bundled module keeps its own license file. The image also contains the SNS3 `satellite` module, whose `LICENSE` file is GPL-3.0 (most of its source headers state GPL version 2), so the image as a whole is labeled `GPL-2.0-only AND GPL-3.0-only`. NVIDIA Sionna (Apache-2.0) and EURECOM FlexRIC (BSD-3) are integrated as separate processes via UDP / SCTP: none of their source files are vendored.

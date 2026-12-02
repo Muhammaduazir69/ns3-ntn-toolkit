@@ -390,6 +390,17 @@ main(int argc, char* argv[])
         g.sched = DynamicCast<NtnSliceQuotaScheduler>(gnb->GetScheduler(0));
         NS_ABORT_MSG_IF(!g.sched, "the gNB does not run NtnSliceQuotaScheduler");
         g.sched->SetQuotas(ParseList(g.policy == "static" ? quotas : initQuotas));
+        // A UE that re-establishes its connection gets a new RNTI, and the scheduler puts an
+        // unknown RNTI in slice 0: refresh the binding every second.
+        rs.RegisterPeriodicCallback(Seconds(1.0), [numUes, &rs](Time) {
+            for (uint32_t u = 0; u < numUes; ++u)
+            {
+                if (const uint16_t rnti = rs.GetUeRnti(u))
+                {
+                    g.sched->SetSliceOfRnti(rnti, u % 3);
+                }
+            }
+        });
         Simulator::Schedule(Seconds(0.5), [numUes, &rs]() {
             for (uint32_t u = 0; u < numUes; ++u)
             {

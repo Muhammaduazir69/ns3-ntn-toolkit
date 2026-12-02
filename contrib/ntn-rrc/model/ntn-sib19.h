@@ -29,7 +29,11 @@ class NtnTimingAdvance;
 /// common delay ta-Common describes the satellite-to-reference-point leg.
 enum class UlSyncReference : uint8_t
 {
-    BeamCenterLegacy = 0, ///< toolkit convention before Oct 2026: beam centre plus feeder
+    /// Toolkit convention before Oct 2026: ta-Common is the round trip from the
+    /// beam centre (referencePosEcefM) plus the feeder, so it already contains
+    /// a service round trip; NtnUlTimingPrecompensator adds only the UE's
+    /// excess over it. Not a TS 38.213 4.2 reference point.
+    BeamCenterLegacy = 0,
     Gateway = 1,          ///< reference at the gNB / gateway (transparent payload): feeder leg
     Satellite = 2         ///< reference at the satellite: no common delay is broadcast
 };
@@ -65,8 +69,10 @@ enum class UeEphemerisModel : uint8_t
  * The spec allows two equivalent representations: state vector (position +
  * velocity in ECEF) or Keplerian orbital elements. State vector is the
  * canonical one for simulation because it round-trips through SGP4 cleanly.
- * Units match the IE: positions in 1.25 m steps, velocities in 6.25e-4 m/s
- * steps; we store SI internally and only quantise on serialisation.
+ * Stored in SI units. In the Gateway and Satellite reference modes
+ * NtnSib19Broadcaster rounds them to the NTN-Config-r17 steps (1.3 m and
+ * 0.06 m/s) before broadcasting; Sib19Codec itself writes raw doubles and
+ * does not quantize.
  */
 struct EphemerisInfo
 {
@@ -84,13 +90,11 @@ struct EphemerisInfo
  *  - Apply `cellSpecificKoffset` and `kMac` to NR scheduling.
  *  - Decide regenerative-vs-transparent expectations from `payloadMode`.
  *
- * NOTE (honest scope): in this toolkit no UE actually decodes this block, so the
- * above are the *intended* receiver actions, not modelled behaviour. The fields
- * are stored metadata: `cellSpecificKoffset` / `kMac` are now DERIVED from the
- * common TA (R3) and broadcast, but consuming them in the NR scheduler's K1/K2
- * slot timing is a separate follow-on (they are not yet applied to any
- * ns-3 scheduling decision (the mmwave MAC never reads them), and `taCommon` is
- * consumed only by the offline TA accounting, not by a UL timing loop.
+ * Scope: NtnUeSib19Consumer / NtnUlTimingPrecompensator decode the block and
+ * form the UE's TA estimate from it (ephemeris, ta-Common polynomial, validity),
+ * but that estimate does not shift any transmission in the radio stack.
+ * `cellSpecificKoffset` reaches the nr scheduler only through the K_offset sink
+ * (NtnRealStackHelper, nr backend); `kMac` is broadcast and not consumed.
  */
 struct Sib19Content
 {
@@ -134,9 +138,10 @@ class Sib19Codec
  * the content from the attached MobilityModel + NtnTimingAdvance every `period`.
  *
  * NOTE (honest scope): this is NOT a real over-the-air broadcast. The content is
- * never carried on BCCH/PDSCH and no UE decodes it; consumers (loggers / external
- * emulators) read `GetLatest()` or the `Broadcast` trace to observe the most
- * recent snapshot. The cadence is the only "broadcast" semantics modelled.
+ * never carried on BCCH/PDSCH; consumers read `GetLatest()`, the `Broadcast`
+ * trace or the serialized bytes (NtnUeSib19Consumer decodes those, and one
+ * example carries them in a UDP packet). The cadence is the only "broadcast"
+ * semantics modelled.
  *
  * Default period 160 ms matches the `si-Periodicity-r17` 16-frame value used in
  * the Rel-17 NTN reference scenarios.
@@ -249,7 +254,9 @@ class NtnSib19Broadcaster : public Object
     Sib19CoefficientFit m_fit{Sib19CoefficientFit::Taylor};
     Time m_fitWindow{Seconds(10)};
     Sib19ValidityRule m_validityRule{Sib19ValidityRule::SlotOverDrift};
-    Time m_te{NanoSeconds(716.15)}; ///< Te_NTN, FR1-NTN 30/30 kHz, TS 38.133 Table 7.1C.2-1
+    /// Te_NTN, FR1-NTN 30/30 kHz, TS 38.133 Table 7.1C.2-1 (716.15 ns). Time
+    /// has a 1 ns resolution here, so it is held as 716 ns.
+    Time m_te{NanoSeconds(716.15)};
     double m_commonShare{0.5};
     UeEphemerisModel m_ueModel{UeEphemerisModel::KeplerJ2};
     double m_lastCommonResidual{0.0};

@@ -29,7 +29,7 @@
 # --------------------------------
 # ns-3 bakes the absolute install path (/home/ntn/ns-3-dev) into build/,
 # cmake-cache/ and .lock-ns3_* at configure time. The host tree is configured
-# for a DIFFERENT path (/home/uzair/...), so its build artifacts are NOT
+# for a DIFFERENT path (the host checkout path), so its build artifacts are NOT
 # portable into the container. We therefore sync SOURCE ONLY and let the build
 # run inside the container against its own correctly-pathed build/ dir.
 #
@@ -69,7 +69,8 @@ FORCE_CONFIGURE="${3:-0}"
 BASE="${IMAGE}:${BASE_TAG}"
 TARGET="${IMAGE}:${PUSH_TAG}"
 # The ns-3.49 worktree (branch ntn-integration-v4-full); SRC_REF is the commit to publish.
-SRC="${NTN_SRC:-/home/uzair/6g_ntn_ns3/ns-3.49-port}"
+# Default: the checkout this script lives in. Override with NTN_SRC=/path/to/tree.
+SRC="${NTN_SRC:-$(cd "$(dirname "$0")/../.." && pwd)}"
 SRC_REF="${NTN_SRC_REF:-HEAD}"
 CONTAINER="ntn-toolkit-live"
 

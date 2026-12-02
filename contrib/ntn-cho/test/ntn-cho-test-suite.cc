@@ -2904,6 +2904,254 @@ class ChoCondEventIeEncodingTestCase : public TestCase
     }
 };
 
+/// The StartMonitoring loop survives a handover, and runs as one chain.
+///
+/// Completion and T304 expiry both used to end in CHO_IDLE with the candidates
+/// still armed, and the periodic evaluation returned without rescheduling
+/// outside CHO_CONDITION_MONITORING, so a scenario relying on StartMonitoring
+/// got one handover and then silence. A second StartMonitoring call also
+/// started a second periodic chain instead of restarting the first.
+class ChoMonitoringLoopSurvivesHandoverTestCase : public TestCase
+{
+  public:
+    ChoMonitoringLoopSurvivesHandoverTestCase()
+        : TestCase("the monitoring loop keeps evaluating after a handover, as a single chain")
+    {
+    }
+
+  private:
+    uint32_t m_evalsOfCell3{0};
+
+    void OnEval(uint16_t cellId, double /*sinr*/, Time /*tte*/, bool /*admitted*/)
+    {
+        m_evalsOfCell3 += (cellId == 3) ? 1 : 0;
+    }
+
+    void DoRun() override
+    {
+        Ptr<NtnChoAlgorithm> algo = CreateObject<NtnChoAlgorithm>();
+        NtnChoAlgorithm::ChoConfig cfg;
+        cfg.triggerType = NtnChoAlgorithm::TRIGGER_EVENT_A3; // measurement only, no predictor
+        cfg.conditionMonitorPeriod = MilliSeconds(100);
+        algo->Configure(cfg);
+        algo->AddCandidateCell(1, 0, 0);
+        algo->AddCandidateCell(2, 1, 0);
+        algo->AddCandidateCell(3, 2, 0);
+        algo->SetServingCell(1);
+        algo->TraceConnectWithoutContext(
+            "CandidateEval",
+            MakeCallback(&ChoMonitoringLoopSurvivesHandoverTestCase::OnEval, this));
+
+        // Two calls: each evaluates once now, and together they must leave ONE
+        // periodic chain behind.
+        algo->StartMonitoring(GeoCoordinate(0.0, 0.0, 0.0), Vector(0.0, 0.0, 0.0));
+        algo->StartMonitoring(GeoCoordinate(0.0, 0.0, 0.0), Vector(0.0, 0.0, 0.0));
+        // No execution callback: the handover self-completes inside the call.
+        Simulator::Schedule(MilliSeconds(250),
+                            &NtnChoAlgorithm::ExecuteHandover,
+                            algo,
+                            static_cast<uint16_t>(2));
+        Simulator::Stop(MilliSeconds(950));
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(algo->GetServingCellId(), 2, "the handover completed");
+        NS_TEST_ASSERT_MSG_EQ(algo->GetState(),
+                              NtnChoAlgorithm::CHO_CONDITION_MONITORING,
+                              "with candidates still armed the algorithm must return to "
+                              "monitoring after a handover, not stop in CHO_IDLE");
+        // Cell 3 is a candidate throughout: two evaluations at t = 0 and one at
+        // each of 0.1 ... 0.9 s. A loop that dies at the 0.25 s handover gives
+        // fewer; two chains running side by side give more.
+        NS_TEST_ASSERT_MSG_EQ(m_evalsOfCell3, 11u,
+                              "one periodic evaluation chain, alive across the handover");
+
+        // CancelHandover is the explicit way to stop: CHO_IDLE, no more events.
+        algo->CancelHandover();
+        NS_TEST_ASSERT_MSG_EQ(algo->GetState(), NtnChoAlgorithm::CHO_IDLE, "cancel stops the loop");
+        Simulator::Destroy();
+    }
+};
+
+/// A second ExecuteHandover while T304 runs must not leave a stale timer.
+///
+/// ExecuteHandover overwrote m_t304Event without cancelling it, so a second
+/// request during CHO_EXECUTING orphaned the first timer, which later expired
+/// and counted a failure although the handover had completed.
+class ChoSingleExecutionInFlightTestCase : public TestCase
+{
+  public:
+    ChoSingleExecutionInFlightTestCase()
+        : TestCase("a handover request during CHO_EXECUTING is refused and leaves no stale T304")
+    {
+    }
+
+  private:
+    uint32_t m_actuations{0};
+
+    void OnExecute(uint16_t /*from*/, uint16_t /*to*/)
+    {
+        ++m_actuations; // a radio that completes later, through NotifyHandoverComplete
+    }
+
+    void DoRun() override
+    {
+        Ptr<NtnChoAlgorithm> algo = CreateObject<NtnChoAlgorithm>();
+        NtnChoAlgorithm::ChoConfig cfg;
+        cfg.t304Timer = Seconds(2.0);
+        algo->Configure(cfg);
+        algo->SetHandoverExecutionCallback(
+            MakeCallback(&ChoSingleExecutionInFlightTestCase::OnExecute, this));
+        algo->AddCandidateCell(1, 0, 0);
+        algo->AddCandidateCell(2, 1, 0);
+        algo->AddCandidateCell(3, 2, 0);
+        algo->SetServingCell(1);
+
+        Simulator::Schedule(Seconds(0.0),
+                            &NtnChoAlgorithm::ExecuteHandover,
+                            algo,
+                            static_cast<uint16_t>(2));
+        Simulator::Schedule(Seconds(0.5),
+                            &NtnChoAlgorithm::ExecuteHandover,
+                            algo,
+                            static_cast<uint16_t>(3));
+        Simulator::Schedule(Seconds(1.0),
+                            &NtnChoAlgorithm::NotifyHandoverComplete,
+                            algo,
+                            static_cast<uint16_t>(2),
+                            true);
+        Simulator::Stop(Seconds(5.0));
+        Simulator::Run();
+
+        const auto st = algo->GetMechanismStats();
+        NS_TEST_ASSERT_MSG_EQ(m_actuations, 1u, "only the first request reaches the radio");
+        NS_TEST_ASSERT_MSG_EQ(st.rachExecutions + st.rachLessExecutions, 1u,
+                              "and only one execution is priced");
+        NS_TEST_ASSERT_MSG_EQ(st.handoverFailures, 0u,
+                              "the handover completed inside T304, so no failure may be counted; "
+                              "one here is the first request's orphaned timer expiring");
+        NS_TEST_ASSERT_MSG_EQ(algo->GetServingCellId(), 2, "the UE is on the first target");
+        NS_TEST_ASSERT_MSG_EQ(algo->GetState(), NtnChoAlgorithm::CHO_PREPARED,
+                              "candidates remain and no loop was started: CHO_PREPARED");
+        Simulator::Destroy();
+    }
+};
+
+/// LTM admits on N consecutive L1 REPORTS, not on N evaluations.
+class ChoLtmCountsReportsTestCase : public TestCase
+{
+  public:
+    ChoLtmCountsReportsTestCase()
+        : TestCase("LTM consecutive-report count advances per L1 report, not per evaluation")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<NtnChoAlgorithm> algo = CreateObject<NtnChoAlgorithm>();
+        NtnChoAlgorithm::ChoConfig cfg;
+        cfg.triggerType = NtnChoAlgorithm::TRIGGER_LTM_CONDITIONAL;
+        cfg.ltmConsecutiveReports = 2;
+        cfg.ltmL1FilterK = 1;
+        cfg.ltmHysteresis_dB = 1.0;
+        cfg.qualityThreshold_dB = -3.0;
+        algo->Configure(cfg);
+        algo->AddCandidateCell(1, 0, 0);
+        algo->AddCandidateCell(7, 1, 0);
+        algo->SetServingCell(1);
+        algo->UpdateServingMeasurement(5.0);
+
+        // One report, well above serving + hysteresis, evaluated five times
+        // (a fast monitor period against a slow report cadence).
+        algo->UpdateMeasurement(7, 10.0, 0.0);
+        for (int i = 0; i < 5; ++i)
+        {
+            algo->EvaluateConditions();
+        }
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(7), false,
+                              "one L1 report cannot satisfy ltmConsecutiveReports = 2, however "
+                              "often it is evaluated");
+        NS_TEST_ASSERT_MSG_EQ(algo->SelectBestCandidate(), NtnChoAlgorithm::INVALID_CELL_ID,
+                              "so nothing is selected yet");
+
+        // The second report completes the count.
+        algo->UpdateMeasurement(7, 10.0, 0.0);
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(7), true, "two reports above: admitted");
+        NS_TEST_ASSERT_MSG_EQ(algo->SelectBestCandidate(), 7, "and selected");
+
+        // A report below the threshold resets the count.
+        algo->UpdateMeasurement(7, 4.0, 0.0);
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(7), false, "a report below resets it");
+        Simulator::Destroy();
+    }
+};
+
+/// condEventD1 on FIXED reference locations (TS 38.331 5.5.4.15).
+///
+/// D1 used to take both distances from the live beam center, the D2 reference,
+/// and had no field for a fixed location. With the fixed pair configured the
+/// condition needs no orbit predictor at all and both legs follow the
+/// configured points.
+class ChoCondEventD1FixedReferenceTestCase : public TestCase
+{
+  public:
+    ChoCondEventD1FixedReferenceTestCase()
+        : TestCase("condEventD1 measures against the configured fixed reference locations")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        const GeoCoordinate ueGeo(0.0, 0.0, 0.0);
+        const Vector ue = ueGeo.ToVector();
+
+        Ptr<NtnChoAlgorithm> algo = CreateObject<NtnChoAlgorithm>(); // no predictor on purpose
+        NtnChoAlgorithm::ChoConfig cfg;
+        cfg.triggerType = NtnChoAlgorithm::TRIGGER_LOCATION_D1;
+        cfg.qualityThreshold_dB = -3.0;
+        cfg.d1Threshold_m = 50e3; // Thresh2, candidate leg
+        cfg.d1UseFixedReferenceLocations = true;
+        cfg.d1ReferenceLocation1 = Vector(ue.x, ue.y, ue.z + 300e3); // 300 km from the UE
+        cfg.d1ReferenceLocation2 = Vector(ue.x, ue.y + 10e3, ue.z);  // 10 km from the UE
+        algo->Configure(cfg);
+        NS_TEST_ASSERT_MSG_EQ(algo->IsD1ReferenceFixed(), true, "fixed references in use");
+        algo->AddCandidateCell(1, 0, 0);
+        algo->AddCandidateCell(2, 1, 0);
+        algo->SetServingCell(1);
+        algo->UpdateUeKinematics(ueGeo, Vector(0.0, 0.0, 0.0));
+        algo->UpdateMeasurement(2, 10.0, 0.0);
+
+        // Candidate leg only: Ml2 = 10 km < 50 km.
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(2), true,
+                              "UE 10 km from referenceLocation2 with a 50 km threshold: met");
+        NS_TEST_ASSERT_MSG_EQ(algo->SelectBestCandidate(), 2, "and selectable");
+
+        // Both legs: Ml1 = 300 km must exceed Thresh1.
+        cfg.d1ServingThreshold_m = 400e3;
+        algo->Configure(cfg);
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(2), false,
+                              "300 km from referenceLocation1 does not exceed a 400 km Thresh1");
+        cfg.d1ServingThreshold_m = 200e3;
+        algo->Configure(cfg);
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(2), true,
+                              "300 km exceeds a 200 km Thresh1 and the candidate leg holds");
+
+        // Moving referenceLocation2 away breaks the candidate leg.
+        cfg.d1ReferenceLocation2 = Vector(ue.x, ue.y + 80e3, ue.z);
+        algo->Configure(cfg);
+        algo->EvaluateConditions();
+        NS_TEST_ASSERT_MSG_EQ(algo->IsCandidateAdmitted(2), false,
+                              "80 km from referenceLocation2 is outside the 50 km threshold");
+        Simulator::Destroy();
+    }
+};
+
 class NtnChoTestSuite : public TestSuite
 {
   public:
@@ -2948,6 +3196,10 @@ class NtnChoTestSuite : public TestSuite
         AddTestCase(new VehicularHeadingKeepsRoadDirectionTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ChoExitTriggeredSelectionTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ChoCondEventIeEncodingTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ChoMonitoringLoopSurvivesHandoverTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ChoSingleExecutionInFlightTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ChoLtmCountsReportsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ChoCondEventD1FixedReferenceTestCase, TestCase::Duration::QUICK);
     }
 };
 

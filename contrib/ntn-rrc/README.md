@@ -44,7 +44,7 @@
 
 NR works over a satellite because three timing mechanisms absorb a round trip the terrestrial standard never planned for: a broadcast K_offset that shifts the uplink grant, a timing advance that pre-compensates propagation, and a validity duration after which the terminal must read SIB19 again. Each is useful only if something downstream consumes it. Stock ns-3 has none of them.
 
-`ntn-rrc` adds them and wires them to consumers. The SIB19 broadcaster fills NTN-Config-r17 from a real orbit and quantizes it to the TS 38.331 field steps; a UE-side pre-compensator decodes it, propagates the satellite with a chosen orbit model and forms its own timing advance; the scheduler in the sibling `ntn-traffic` module can read the broadcast `cellSpecificKoffset`. Timing advance includes the feeder leg for a transparent payload, so the payload mode is not a label: in the shipped test geometry the transparent advance is 8.0 ms longer, twice 1200 km over c. DRX gates a real flow rather than scaling a measured goodput afterwards.
+`ntn-rrc` adds them and wires them to consumers. The SIB19 broadcaster fills NTN-Config-r17 from a real orbit and rounds the common-delay coefficients to the TS 38.331 field steps (the ephemeris too, in the gateway and satellite reference modes); a UE-side pre-compensator decodes it, propagates the satellite with a chosen orbit model and forms its own timing advance; the scheduler in the sibling `ntn-traffic` module can read the broadcast `cellSpecificKoffset`. Timing advance includes the feeder leg for a transparent payload, so the payload mode is not a label: in the shipped test geometry the transparent advance is 8.0 ms longer, twice 1200 km over c. DRX gates a real flow on its state transitions rather than scaling a measured goodput afterwards; in the examples the traffic activity that feeds it is sampled from the sink counters, not signalled per packet.
 
 ## System design
 
@@ -97,12 +97,12 @@ Two smaller stored runs of the in-tree examples, single seed each:
 | Class / API | Header | Role |
 |---|---|---|
 | `NtnTimingAdvance` | `model/ntn-timing-advance.h` | `ComputeTotalTa()` = 2(d_service + d_feeder)/c, `ComputeCommonTa()`, `ComputeUeSpecificTa()`, `ComputeTaDriftRate()`, `ComputeTaDriftVariation()`. The feeder leg is included for a transparent payload once a gateway mobility is set; a warning is logged when it is missing. |
-| `EphemerisInfo`, `Sib19Content`, `Sib19Codec` | `model/ntn-sib19.h` | NTN-Config-r17 content (ECEF state vector, `ta-Common`, drift and drift variation, `ul-SyncValidityDuration`, K_offset, `kMac`), fixed-layout serialization at the TS 38.331 field steps. |
-| `NtnSib19Broadcaster` | `model/ntn-sib19.h` | Periodic broadcaster driven by the live orbit. Uplink sync reference point (`UlSyncReference`: gateway or satellite), coefficient fit (`Sib19CoefficientFit`: Taylor, economized, window), validity rule (`Sib19ValidityRule`: slot over drift, error budget, fixed). Derives `K_offset = ceil(RTT / slot) + 1`. |
+| `EphemerisInfo`, `Sib19Content`, `Sib19Codec` | `model/ntn-sib19.h` | NTN-Config-r17 content (ECEF state vector, `ta-Common`, drift and drift variation, `ul-SyncValidityDuration`, K_offset, `kMac`), fixed-layout serialization (the codec writes raw doubles; the broadcaster has already rounded the coefficients to the TS 38.331 field steps). |
+| `NtnSib19Broadcaster` | `model/ntn-sib19.h` | Periodic broadcaster driven by the live orbit. Uplink sync reference point (`UlSyncReference`: gateway or satellite, or the pre-October 2026 beam-center convention for a directly constructed broadcaster), coefficient fit (`Sib19CoefficientFit`: Taylor, economized, window), validity rule (`Sib19ValidityRule`: slot over drift, error budget, fixed). Derives `K_offset = ceil(RTT / slot) + 1`. |
 | `NtnUlTimingPrecompensator` | `model/ntn-ul-timing-precompensator.h` | UE side: decodes SIB19, propagates the satellite (`UeEphemerisModel`: linear, gravity-ECEF, Kepler, Kepler-J2) from the last GNSS fix and forms TA(t) = 2\|s(t) - p\|/c + T_C + T_D tau + T_V tau^2. |
 | `NtnRachWindow`, `NtnRachWindowVerdict` | `model/ntn-rach-window.h` | The RAR window a given round trip demands and whether the configured `ra-ResponseWindow` can express it (TS 38.213 section 8.1, TR 38.821 section 7.3). |
 | `NtnMeasReportCodec`, `NtnMeasQuantity` | `model/ntn-meas-report.h` | MeasurementReport content quantized to TS 38.133 level indices (RSRP, RSRQ, SINR), saturating at the range ends. |
-| `NtnDrxStateMachine`, `NtnDrxConfig` | `model/ntn-drx.h` | Connected-mode DRX (`Active`, `OnDuration`, `ShortSleep`, `LongSleep`) plus an NTN `AwaitingPass` state between visibility windows. |
+| `NtnDrxStateMachine`, `NtnDrxConfig` | `model/ntn-drx.h` | Connected-mode DRX (`Active`, `OnDuration`, `ShortSleep`, `LongSleep`) plus an NTN `AwaitingPass` state between visibility windows, entered at inactivity expiry when `NotifyNextPass()` has announced a pass that starts more than one long cycle later. |
 | `NtnUeLocationReporter` | `model/ntn-ue-location-report.h` | Periodic, event-triggered and on-demand GNSS reports; closed-form ECEF and WGS-84 conversion. |
 | `PayloadMode`, `TaReferenceFrame`, `GnssCapability` | `model/ntn-rrc-types.h` | Transparent or regenerative payload, TA reference frame, UE GNSS capability. |
 | `NtnRrcHelper` | `helper/ntn-rrc-helper.h` | Installs timing advance, SIB19 broadcaster, location reporter and DRX on node pairs. |
@@ -132,8 +132,8 @@ The model library needs only core ns-3 modules, but most examples build on `ntn-
 | Example | What it shows | Command |
 |---|---|---|
 | `ntn-rrc-ul-timing` | UE-side uplink timing pre-compensation over a real pass: SIB19 broadcast every `--sibPeriod`, decoded by the UE, timing error against the true two-way delay every 100 ms, written to `--out` | `./ns3 run "ntn-rrc-ul-timing --fit=window --validity=budget --out=ul.csv"` |
-| `ntn-rrc-leo-pass` | TA and SIB19 on a real mmwave NR NTN cell over an SGP4 pass; measurement reports fire on the measured DL SINR | `./ns3 run "ntn-rrc-leo-pass --simTime=20 --transparent=true"` |
-| `ntn-rrc-full-stack` | TA, SIB19, GNSS reporting and DRX together; beam-center reference offset 50 km so the UE-specific TA is non-zero | `./ns3 run "ntn-rrc-full-stack --simTime=20 --passAwareDrx=true"` |
+| `ntn-rrc-leo-pass` | TA and SIB19 on a real NR NTN cell (nr by default) over an SGP4 pass; a MeasurementReport is encoded and decoded locally when the measured DL SINR crosses a threshold (no hysteresis or time-to-trigger, and it is not sent over the air) | `./ns3 run "ntn-rrc-leo-pass --simTime=20 --transparent=true"` |
+| `ntn-rrc-full-stack` | TA, SIB19, GNSS reporting and DRX together; beam-center reference offset 50 km so the UE-specific TA is non-zero | `./ns3 run "ntn-rrc-full-stack --simTime=20"` |
 | `ntn-rrc-from-tle` | The same cell driven by a real TLE through SNS3 `SatSGP4MobilityModel`; runs with no arguments on the bundled ISS TLE | `./ns3 run ntn-rrc-from-tle` |
 | `ntn-rrc-drx-data-traffic` | Real UDP downlink with DRX gating; writes `drx_metrics.csv` (awake fraction from the state machine, measured goodput) | `./ns3 run "ntn-rrc-drx-data-traffic --drxOn=true"` |
 | `ntn-rrc-real-stack` | Flagship: SIB19 re-broadcast from the live ephemeris while packets cross the radio; TA decomposition to `ntn-rrc-real-stack-ta.csv` | `./ns3 run "ntn-rrc-real-stack --duration=20 --numUes=4"` |
@@ -146,7 +146,7 @@ Every radio example writes `sim_health.csv` with the provenance of each measured
 ./test.py -s ntn-rrc
 ```
 
-The `ntn-rrc` suite (`Type::UNIT`, 28 test cases) covers closed-form TA for both payloads and the feeder leg, the common and UE-specific split, the LEO drift-rate bound, SIB19 codec round trip and truncation rejection, broadcaster cadence and K_offset, the UE pre-compensator, RACH window and measurement-report quantization, ECEF and WGS-84 round trips, the three location-report modes, and DRX including pass-aware sleep and invalid configurations.
+The `ntn-rrc` suite (`Type::UNIT`, 34 test cases) covers closed-form TA for both payloads and the feeder leg, the common and UE-specific split, the LEO drift-rate bound, SIB19 codec round trip and truncation rejection, broadcaster cadence and K_offset, legacy-reference coefficient coherence, the UE pre-compensator for every reference mode, RACH window and measurement-report quantization, ECEF and WGS-84 round trips, the three location-report modes and their east-north-up error, and DRX including pass-aware sleep and invalid configurations. `ntn-rrc-depth` (`./test.py -s ntn-rrc-depth`) adds 8 more.
 
 ## Dependencies
 
@@ -156,7 +156,9 @@ ns-3.49 core, network and mobility. Examples additionally use `ntn-traffic`, `nt
 
 - SIB19 is serialized to a trace source and a buffer, and decoded by `NtnUlTimingPrecompensator`; it is not carried on BCCH or PDSCH of the radio stack.
 - K_offset is consumed only where `NtnRealStackHelper::SetKOffsetConsumption()` (in `ntn-traffic`) is enabled; the mmwave MAC never reads it.
-- The radio examples use the mmwave ideal RRC (`UseIdealRrc=true`): bearers are set up at attach with no over-the-air RRC PDU exchange, and the core is the LTE EPC, not a 5GC. The machinery here runs alongside that RRC as assistance and accounting.
+- The radio examples default to the 5G-LENA `nr` backend (`--radio=nr`; `--radio=mmwave` selects mmwave). Both run their ideal RRC (`UseIdealRrc=true`, no over-the-air RRC PDU exchange) over a point-to-point EPC-style core, not a 5GC. The machinery here runs alongside that RRC as assistance and accounting.
+- The UE timing advance is the propagation part of TS 38.213 section 4.2 in seconds; N_TA, N_TA,offset and the Tc quantization are not modeled, and the estimate shifts no transmission in the radio stack.
+- In `ntn-rrc-full-stack` the serving pass covers the whole run and UE 0 receives continuous traffic, so DRX stays `Active` and pass-aware sleep (`--passAwareDrx`) never engages; `AwaitingPass` needs a future pass announced through `NotifyNextPass()` and an idle terminal. `passDuration` and the announced pass end are not used by the state machine.
 - The 0.64 s lead used in the Results section is in the study patch, not yet in this tree.
 
 ## Standards

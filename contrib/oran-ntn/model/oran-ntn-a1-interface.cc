@@ -116,6 +116,12 @@ OranNtnA1PolicyManager::UpdatePolicy(uint32_t policyId, const A1NtnPolicy& polic
 
     A1NtnPolicy p = policy;
     p.policyId = policyId;
+    // An update (A1AP PUT on an existing policy id) replaces the statement;
+    // the policy stays in force until DeletePolicy() or its validUntil.
+    // A1Policy::active defaults to false, so copying the caller's flag made
+    // an update built from a fresh struct DEACTIVATE the policy at the
+    // Near-RT RIC while the SMO still listed it.
+    p.active = true;
     p.timestamp = Simulator::Now().GetSeconds();
     it->second = p;
 
@@ -292,9 +298,12 @@ OranNtnA1PolicyManager::GenerateOrbitAwarePolicies(uint32_t numPlanes,
     double semiMajorAxis = earthRadiusKm + altitudeKm;
     double orbitalPeriod = 2.0 * M_PI * std::sqrt(std::pow(semiMajorAxis, 3) / muEarth);
 
-    // Beam dwell time estimate (assuming ground track speed ~7 km/s for LEO)
-    double groundSpeed = 2.0 * M_PI * earthRadiusKm * std::cos(inclinationDeg * M_PI / 180.0)
-                         / orbitalPeriod;
+    // Beam dwell time estimate. The sub-satellite point moves along the ground
+    // track at 2*pi*Re/T (about 7 km/s for LEO) whatever the inclination. The
+    // previous cos(inclination) factor made the speed zero for a polar orbit
+    // (infinite dwell, zero handover-rate cap) and negative above 90 degrees.
+    // inclinationDeg is kept in the signature for callers and logging.
+    double groundSpeed = 2.0 * M_PI * earthRadiusKm / orbitalPeriod;
     double beamRadius = altitudeKm * std::tan(3.0 * M_PI / 180.0); // ~3 deg beamwidth
     double beamDwellTime = 2.0 * beamRadius / groundSpeed;
 
@@ -626,7 +635,14 @@ OranNtnA1Adapter::HandleIncomingPolicy(A1NtnPolicy policy)
     }
     else
     {
-        m_activePolicies.erase(policy.policyId);
+        // Tell the Non-RT RIC the policy is no longer enforced; without the
+        // status report its enforced-time share kept accruing after deletion.
+        if (m_activePolicies.erase(policy.policyId))
+        {
+            ReportPolicyStatus(policy.policyId,
+                               A1EnforceStatus::NOT_ENFORCED,
+                               A1EnforceReason::OTHER_REASON);
+        }
         NS_LOG_INFO("A1 Adapter: Deactivated policy " << policy.policyId);
     }
 

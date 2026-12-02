@@ -85,6 +85,9 @@ InetSocketAddress g_sib19Dst = InetSocketAddress(Ipv4Address::GetAny(), 0);
 uint32_t g_sib19Delivered = 0; // count of SIB19 packets parsed on the UE side
 // P0-7: UE-side consumer of the decoded SIB19.
 Ptr<NtnUlTimingPrecompensator> g_uePc;
+// UL sync reference at the satellite: the UE pre-compensates the service link
+// only, so its estimate is compared with the service round trip.
+bool g_refAtSatellite = false;
 double g_maxAbsTaErrNs = 0.0;
 uint32_t g_taSamples = 0;
 uint32_t g_taViol = 0;
@@ -219,8 +222,11 @@ Sample()
         g_belowThresh = below;
     }
 
-    // P0-7: UE 0's own TA from the decoded SIB19, against the true UE-gNB
-    // round trip (service link + feeder for a transparent payload).
+    // P0-7: UE 0's own TA from the decoded SIB19, against the true round trip
+    // to the UL sync reference point: service link + feeder with the reference
+    // at the gateway, service link only with the reference at the satellite
+    // (TS 38.213 4.2). Comparing a satellite-reference estimate with the total
+    // reported the feeder round trip, milliseconds, as UE timing error.
     double taEstUs = std::numeric_limits<double>::quiet_NaN();
     double taErrNs = std::numeric_limits<double>::quiet_NaN();
     double sibAgeMs = std::numeric_limits<double>::quiet_NaN();
@@ -229,7 +235,10 @@ Sample()
     {
         const double est = g_uePc->ComputeTa().GetSeconds();
         taEstUs = est * 1e6;
-        taErrNs = (est - total.GetSeconds()) * 1e9;
+        const double truthS = g_refAtSatellite
+                                  ? 2.0 * g_ta->GetSlantRangeMetres() / NtnTimingAdvance::kSpeedOfLight
+                                  : total.GetSeconds();
+        taErrNs = (est - truthS) * 1e9;
         sibAgeMs = g_uePc->GetInformationAge().GetSeconds() * 1e3;
         ulSynced = g_uePc->IsUplinkSynchronized() ? 1 : 0;
         g_maxAbsTaErrNs = std::max(g_maxAbsTaErrNs, std::fabs(taErrNs));
@@ -431,6 +440,7 @@ main(int argc, char* argv[])
     // Cell id assigned after Build(); the K_offset the scheduler consumes must
     // be the broadcast one, so the broadcaster exists before the radio.
     g_sib = rrc.InstallSib19Broadcaster(satMob, 0, g_ta, MilliSeconds(160));
+    g_refAtSatellite = (rrc.GetEffectiveUlSyncReference() == UlSyncReference::Satellite);
     g_sib->RefreshNow();
     const uint32_t koffRef = g_sib->GetLatest().cellSpecificKoffset; // 15 kHz reference slots
     if (kOffset && radio != "mmwave")

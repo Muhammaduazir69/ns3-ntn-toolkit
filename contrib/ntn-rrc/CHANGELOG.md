@@ -9,15 +9,15 @@ Part of the [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit
 
 ### Models, helpers & key classes
 
-- `NtnTimingAdvance` — ephemeris-driven TA pre-compensation (common +
+- `NtnTimingAdvance`: ephemeris-driven TA pre-compensation (common +
   UE-specific), drift rate, slant range.
-- `Sib19Content`, `EphemerisInfo`, `Sib19Codec`, `NtnSib19Broadcaster` — SIB19
+- `Sib19Content`, `EphemerisInfo`, `Sib19Codec`, `NtnSib19Broadcaster`: SIB19
   ephemeris broadcast (fixed-layout 124-byte codec, default 160 ms cadence).
-- `NtnDrxStateMachine`, `NtnDrxConfig`, `DrxState` — NR connected-mode DRX with an
+- `NtnDrxStateMachine`, `NtnDrxConfig`, `DrxState`: NR connected-mode DRX with an
   NTN `AwaitingPass` deep-sleep state.
-- `NtnUeLocationReporter`, `UeLocationReport`, `LocationReportMode` — GNSS-assisted
+- `NtnUeLocationReporter`, `UeLocationReport`, `LocationReportMode`: GNSS-assisted
   location reporting with closed-form ECEF<->WGS-84 conversion.
-- `NtnRrcHelper` — install façade for all four components.
+- `NtnRrcHelper`: install façade for all four components.
 
 ### Examples
 

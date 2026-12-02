@@ -33,6 +33,8 @@ rsync -a --exclude=.git --exclude='data/sims' "$SRC/contrib/satellite/" "$CTX/ns
 mkdir -p "$CTX/ns-3-dev/contrib/satellite/data/sims"
 # The nr patch series is gitignored (*.patch) but is part of the public source.
 rsync -a "$SRC/contrib/nr/ntn-patches/" "$CTX/ns-3-dev/contrib/nr/ntn-patches/"
+# Same for the SNS3 patch (contrib/sns3-patches/01-sns3-ntn-toolkit.patch).
+rsync -a "$SRC/contrib/sns3-patches/" "$CTX/ns-3-dev/contrib/sns3-patches/"
 
 say "removing paper and draft folders"
 find "$CTX/ns-3-dev" -type d \( -name paper -o -name papers -o -name drafts -o -name _archive_v1 \) -prune -exec rm -rf {} +

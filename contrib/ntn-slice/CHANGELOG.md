@@ -24,20 +24,20 @@ project adheres to Semantic Versioning.
 
 ### Added
 
-- Initial release of `ntn-slice` — a 3GPP network-slicing layer for LEO + GEO
+- Initial release of `ntn-slice`: a 3GPP network-slicing layer for LEO + GEO
   non-terrestrial networks.
-- **`ntn-slice-types.h`** — `SliceSst` enum (eMBB / URLLC / mMTC; V2X SST
+- **`ntn-slice-types.h`**: `SliceSst` enum (eMBB / URLLC / mMTC; V2X SST
   value defined), `Snssai` (8-bit SST + 24-bit SD with packed/unpacked
   codecs), `SliceProfile`, and the `DefaultEmbb` / `DefaultUrllc` /
   `DefaultMmtc` profile factories per TS 22.261 Table 7.1-1.
-- **`NtnSliceSelector`** — DSCP / port-range / app-label rule chain,
+- **`NtnSliceSelector`**: DSCP / port-range / app-label rule chain,
   first-match-wins, default fallback; maps a flow to its S-NSSAI.
-- **`SliceOrchestratorXapp`** — PRB allocator with min-throughput reservation
+- **`SliceOrchestratorXapp`**: PRB allocator with min-throughput reservation
   plus priority-weighted unmet-demand sharing; `Step()` /
   `StepWithShares()` for RL override.
-- **`SliceIsolationMonitor`** — rolling per-slice latency / loss-rate windows
+- **`SliceIsolationMonitor`**: rolling per-slice latency / loss-rate windows
   emitting `BreachEvent` records.
-- **`NtnSliceHelper`** — `ThreeSliceDefault()` plus the GEO mode-skip helpers
+- **`NtnSliceHelper`**: `ThreeSliceDefault()` plus the GEO mode-skip helpers
   `ShouldSkipGeo()` and `IsGeoSatellite()`.
 - Two example programs and a unit-test suite
   (`test/ntn-slice-test-suite.cc`, suite name `ntn-slice`, 7 cases).

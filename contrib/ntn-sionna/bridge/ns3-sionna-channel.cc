@@ -213,7 +213,9 @@ NtnSionnaChannel::DoCalcRxPower(double txPowerDbm,
         NS_ABORT_MSG_IF(m_requireLiveTransport,
                         "NtnSionnaChannel: RequireLiveTransport is set but the ray-traced "
                         "query did not return a finite path loss (absent transport, socket "
-                        "failure, timeout, malformed reply, or a missing Sionna import). "
+                        "failure, timeout, malformed or error reply, a missing Sionna import, "
+                        "a server that found no path and answered free space, or a RIS "
+                        "request the server's Sionna cannot model). "
                         "Refusing to substitute closed-form free-space path loss for a "
                         "result the scenario presents as ray traced.");
         if (!m_warnedFallback)

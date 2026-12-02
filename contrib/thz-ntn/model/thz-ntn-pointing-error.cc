@@ -9,6 +9,8 @@
 
 #include "thz-ntn-pointing-error.h"
 
+#include "thz-ntn-cloud-attenuation.h"
+
 #include <ns3/boolean.h>
 #include <ns3/double.h>
 #include <ns3/log.h>
@@ -43,8 +45,9 @@ ThzNtnPointingError::GetTypeId()
                 "EphemerisUpdateInterval_s",
                 "Interval between ephemeris updates in seconds. Longer "
                 "intervals allow J2 perturbation position errors to grow. "
-                "With 10 s update: ~0.001 rad error; without correction: "
-                "~0.23 rad.",
+                "With the 10 s default the modeled along-track error at "
+                "550 km is about 70 m, 1.3e-4 rad seen from the ground at "
+                "zenith.",
                 DoubleValue(10.0),
                 MakeDoubleAccessor(
                     &ThzNtnPointingError::m_ephemerisUpdateInterval_s),
@@ -116,8 +119,12 @@ ThzNtnPointingError::ComputeJ2PerturbationError_deg(
     //   n  = mean motion (rad/s) = sqrt(mu / a^3)
     //   dt = ephemeris update interval (s)
     //
-    // The angular error as seen from the ground is:
-    //   theta_J2 = delta_pos / a  (rad)
+    // The angular error as seen from the ground is the position error over
+    // the slant range. The range at zenith (the altitude h) is used, which is
+    // the shortest range and hence the largest angle:
+    //   theta_J2 = delta_pos / h  (rad)
+    // Dividing by the orbit radius a, as an earlier revision did, gives the
+    // angle seen from the Earth center, 12.6 times smaller at 550 km.
 
     double a_m = (R_EARTH_KM + satAltitude_km) * 1.0e3; // semi-major axis (m)
     double n = std::sqrt(MU_EARTH / (a_m * a_m * a_m));  // mean motion (rad/s)
@@ -129,8 +136,8 @@ ThzNtnPointingError::ComputeJ2PerturbationError_deg(
     double dt = m_ephemerisUpdateInterval_s;
     double deltaPos_m = J2 * reRatio2 * n * a_m * dt;
 
-    // Angular error as seen from ground (approximate)
-    double thetaJ2_rad = deltaPos_m / a_m;
+    // Angular error as seen from the ground at zenith range
+    double thetaJ2_rad = deltaPos_m / (satAltitude_km * 1.0e3);
 
     NS_LOG_DEBUG("J2 perturbation: a=" << a_m << " m, n=" << n
                                        << " rad/s, deltaPos="
@@ -149,27 +156,22 @@ ThzNtnPointingError::ComputeRefractionError_deg(double elevationDeg) const
         return 0.0;
     }
 
-    // ITU-R P.834 atmospheric refraction model
+    // Total ray bending from ITU-R P.834-9 eq. (14) (the correction between
+    // the free-space and the apparent elevation, sea-level station), shared
+    // with the propagation chain (itu::P834). The refraction itself does not
+    // cause pointing error if perfectly compensated; the error comes from
+    // the prediction uncertainty, taken as 10% of the total bending.
     //
-    // Refraction angle (arcminutes):
-    //   R = (16.27 / T_K) * (P_hPa / 1013.25) * cot(elevation)
-    //
-    // Using standard atmosphere at sea level: T = 288.15 K, P = 1013.25 hPa.
-    // The refraction itself does not cause pointing error if perfectly
-    // compensated; the error comes from refraction prediction uncertainty,
-    // which is typically ~10% of the total refraction.
+    // This term used to be (16.27 / T)(P / 1013.25) cot(el) read as
+    // arcminutes. That expression is the astronomical 16.27 P_hPa / T cot(el)
+    // in ARCSECONDS with the pressure dropped, about 17 times too small
+    // (0.0565 instead of 0.953 arcmin at 45 deg), and is not from P.834.
 
     // Clamp elevation to avoid singularity at horizon
     double elev = std::max(elevationDeg, 3.0);
-    double elevRad = elev * DEG_TO_RAD;
 
-    // Standard atmosphere parameters
-    constexpr double T_K = 288.15;      // temperature (K)
-    constexpr double P_hPa = 1013.25;   // pressure (hPa)
-
-    // Total refraction in arcminutes (ITU-R P.834)
-    double cotElev = std::cos(elevRad) / std::sin(elevRad);
-    double refractionArcmin = (16.27 / T_K) * (P_hPa / 1013.25) * cotElev;
+    double refractionDeg = itu::P834::CorrectionFromFreeSpaceDeg(elev, 0.0);
+    double refractionArcmin = refractionDeg * 60.0;
 
     // Refraction prediction uncertainty (~10% of total refraction)
     constexpr double uncertaintyFraction = 0.10;

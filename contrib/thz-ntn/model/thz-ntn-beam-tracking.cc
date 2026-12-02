@@ -267,11 +267,35 @@ ThzNtnBeamTracking::Initialize(double initTheta,
     m_initialized      = true;
     m_lastTimestamp_s   = 0.0;
     m_measurementCount  = 0;
+    m_hasPrevGeom       = false;
     m_metrics = ThzTrackingMetrics();
 
     NS_LOG_INFO("BeamTracking initialized: theta=" << initTheta << " phi=" << initPhi
                 << " rate=(" << initRate_theta << "," << initRate_phi << ") deg/s");
 }
+
+namespace
+{
+/// Azimuth difference folded into [-180, 180) deg.
+double
+WrapDeg180(double d)
+{
+    d = std::fmod(d + 180.0, 360.0);
+    if (d < 0.0)
+    {
+        d += 360.0;
+    }
+    return d - 180.0;
+}
+
+/// Azimuth folded into [0, 360) deg.
+double
+WrapDeg360(double a)
+{
+    a = std::fmod(a, 360.0);
+    return a < 0.0 ? a + 360.0 : a;
+}
+} // namespace
 
 // ---- EKF predict step ----
 
@@ -287,17 +311,24 @@ ThzNtnBeamTracking::EkfPredict(double dt)
         double elevNow = 0.0, azNow = 0.0;
         ComputeAnglesFromMobility(elevNow, azNow);
 
-        // Estimate angular rates from position change
-        if (m_measurementCount > 0 && dt > 0.0)
+        // Ephemeris-aided rates: the change of the TRUE geometry since the
+        // previous predict step. The rate used to be (geometry now - filter
+        // estimate) / dt, which moved the prior onto the true angle at every
+        // step, so the "filter" returned the ground truth plus a fraction of
+        // the measurement noise instead of an estimate.
+        if (m_hasPrevGeom && dt > 0.0)
         {
-            m_state[2] = (elevNow - m_state[0]) / dt;
-            m_state[3] = (azNow - m_state[1]) / dt;
+            m_state[2] = (elevNow - m_prevGeomElev) / dt;
+            m_state[3] = WrapDeg180(azNow - m_prevGeomAz) / dt;
         }
+        m_prevGeomElev = elevNow;
+        m_prevGeomAz = azNow;
+        m_hasPrevGeom = true;
     }
 
     // State prediction (constant-velocity model)
     m_state[0] += m_state[2] * dt;
-    m_state[1] += m_state[3] * dt;
+    m_state[1] = WrapDeg360(m_state[1] + m_state[3] * dt);
 
     // Covariance prediction: P = F * P * F^T + Q
     auto P = [this](int i, int j) -> double& { return m_P[i * 4 + j]; };
@@ -350,7 +381,9 @@ ThzNtnBeamTracking::EkfUpdate(double measTheta, double measPhi)
     double r = m_measurementNoise * m_measurementNoise;
 
     double y0 = measTheta - m_state[0];
-    double y1 = measPhi - m_state[1];
+    // Azimuth innovation on the circle: a pass through north (359 -> 1 deg)
+    // is a 2 deg step, not a -358 deg one.
+    double y1 = WrapDeg180(measPhi - m_state[1]);
 
     double S00 = P(0, 0) + r;
     double S01 = P(0, 1);
@@ -382,6 +415,7 @@ ThzNtnBeamTracking::EkfUpdate(double measTheta, double measPhi)
     {
         m_state[i] += K[i][0] * y0 + K[i][1] * y1;
     }
+    m_state[1] = WrapDeg360(m_state[1]);
 
     std::array<double, 16> Pold = m_P;
     auto Po = [&Pold](int i, int j) -> double { return Pold[i * 4 + j]; };
@@ -503,7 +537,7 @@ ThzNtnBeamTracking::UpdateMeasurement(double measuredTheta,
             m_state[1] = az;
             m_metrics.trackingError_deg = std::sqrt(
                 std::pow(elev - measuredTheta, 2) +
-                std::pow(az - measuredPhi, 2));
+                std::pow(WrapDeg180(az - measuredPhi), 2));
         }
         else
         {
@@ -522,7 +556,7 @@ ThzNtnBeamTracking::UpdateMeasurement(double measuredTheta,
             m_state[1] = 0.7 * pred.second + 0.3 * measuredPhi;
             double err = std::sqrt(
                 std::pow(m_state[0] - measuredTheta, 2) +
-                std::pow(m_state[1] - measuredPhi, 2));
+                std::pow(WrapDeg180(m_state[1] - measuredPhi), 2));
             m_metrics.trackingError_deg = err;
             m_metrics.predictionAccuracy_deg = err;
         }
@@ -567,7 +601,7 @@ ThzNtnBeamTracking::PredictBeamDirection(double futureTime_s) const
         // (The actual MobilityModel may use SGP4 which is more accurate,
         // but we cannot query it at arbitrary future times from here)
         double predTheta = m_state[0] + m_state[2] * std::max(dt, 0.0);
-        double predPhi   = m_state[1] + m_state[3] * std::max(dt, 0.0);
+        double predPhi   = WrapDeg360(m_state[1] + m_state[3] * std::max(dt, 0.0));
         return {predTheta, predPhi};
     }
 
@@ -579,7 +613,7 @@ ThzNtnBeamTracking::PredictBeamDirection(double futureTime_s) const
     }
 
     double predTheta = m_state[0] + m_state[2] * dt;
-    double predPhi   = m_state[1] + m_state[3] * dt;
+    double predPhi   = WrapDeg360(m_state[1] + m_state[3] * dt);
 
     return {predTheta, predPhi};
 }

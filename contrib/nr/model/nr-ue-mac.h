@@ -277,7 +277,7 @@ class NR_EXPORT NrUeMac : public Object
      */
     enum BsrType : uint8_t
     {
-        BSR_REGULAR = 0,       ///< TS 38.321 5.4.5 Regular BSR (new data / retxBSR-Timer)
+        BSR_REGULAR = 0,       ///< TS 38.321 5.4.5 Regular BSR (new data; no retxBSR-Timer here)
         BSR_PERIODIC = 1,      ///< TS 38.321 5.4.5 Periodic BSR (periodicBSR-Timer)
         BSR_PADDING = 2,       ///< TS 38.321 5.4.5 Padding BSR (padding holds the CE)
         BSR_UNCONDITIONAL = 3, ///< nr default: a BSR in every UL TB, triggered or not

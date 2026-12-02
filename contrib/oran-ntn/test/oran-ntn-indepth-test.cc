@@ -24,12 +24,15 @@
 #include "ns3/oran-ntn-e2-interface.h"
 #include "ns3/ns3-ai-gym-interface.h"
 #include "ns3/oran-ntn-gym-handover.h"
+#include "ns3/oran-ntn-near-rt-ric.h"
 #include "ns3/oran-ntn-phy-kpm-extractor.h"
+#include "ns3/oran-ntn-xapp-tn-ntn-steering.h"
 #include "ns3/point-to-point-module.h"
 #include "ns3/simulator.h"
 #include "ns3/string.h"
 #include "ns3/test.h"
 
+#include <cmath>
 #include <map>
 #include <vector>
 
@@ -479,6 +482,356 @@ class OranGymLastActionAndExtractorFeedTest : public TestCase
     }
 };
 
+// ---------------------------------------------------------------------------
+/// Audit 29 Nov 2026 regressions on the E2 node and termination:
+///  - a RIC Control cannot cross a feeder link that is down (it used to be
+///    scheduled and executed on the satellite one feeder delay later);
+///  - E2 node removal releases the node's subscriptions and its indication
+///    path (it used to erase the map entry only, so the node kept reporting);
+///  - a default-constructed report or subscription has defined members.
+class OranE2OutageControlAndRemovalTest : public TestCase
+{
+  public:
+    OranE2OutageControlAndRemovalTest()
+        : TestCase("E2: no RC action across a feeder outage; node removal releases subscriptions")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        E2KpmReport blank;
+        E2Subscription blankSub;
+        NS_TEST_ASSERT_MSG_EQ(blank.batteryStateOfCharge, 0.0, "report members are initialized");
+        NS_TEST_ASSERT_MSG_EQ(blank.inEclipse, false, "report flags are initialized");
+        NS_TEST_ASSERT_MSG_EQ(blankSub.eventTrigger, false, "subscription members are initialized");
+
+        Rx rx;
+        Ptr<OranNtnE2Node> n = MakeNode(&rx, MilliSeconds(20));
+        n->SetPeriodicReporting(false);
+        uint32_t executed = 0;
+        n->SetRcActionCallback([&executed](E2RcAction) {
+            ++executed;
+            return true;
+        });
+        Ptr<OranNtnE2Termination> term = CreateObject<OranNtnE2Termination>();
+        term->RegisterE2Node(n);
+        uint32_t delivered = 0;
+        bool duringOutage = true;
+        bool afterOutage = false;
+        E2RcAction a{};
+        a.actionType = E2RcActionType::BEAM_SWITCH;
+        a.targetGnbId = 7;
+
+        Simulator::Schedule(Seconds(0), [&]() {
+            const uint32_t id = term->CreateSubscription(7, KpmSub(0, MilliSeconds(100)));
+            term->RegisterXappCallback(id, 1, [&delivered](uint32_t, E2Indication) {
+                ++delivered;
+            });
+        });
+        Simulator::Schedule(MilliSeconds(100), [n]() { n->SubmitKpmMeasurement(Report(1, 10.0)); });
+        Simulator::Schedule(MilliSeconds(200), [n]() { n->SetFeederLinkAvailable(false); });
+        Simulator::Schedule(MilliSeconds(250), [&]() { duringOutage = term->RouteRcAction(a); });
+        Simulator::Schedule(MilliSeconds(400), [n]() { n->SetFeederLinkAvailable(true); });
+        Simulator::Schedule(MilliSeconds(450), [&]() { afterOutage = term->RouteRcAction(a); });
+        Simulator::Schedule(MilliSeconds(600), [term]() { term->DeregisterE2Node(7); });
+        Simulator::Schedule(MilliSeconds(700), [n]() { n->SubmitKpmMeasurement(Report(1, 11.0)); });
+        Simulator::Stop(Seconds(1.0));
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(duringOutage, false, "RC action is refused while the feeder is down");
+        NS_TEST_ASSERT_MSG_EQ(afterOutage, true, "and routed again once it is back");
+        NS_TEST_ASSERT_MSG_EQ(executed, 1u, "only the action sent on a live feeder actuates");
+        NS_TEST_ASSERT_MSG_EQ(n->GetRcActionsLostToOutage(), 1u, "the lost action is counted");
+        NS_TEST_ASSERT_MSG_EQ(delivered, 1u, "no indication reaches an xApp after node removal");
+        NS_TEST_ASSERT_MSG_EQ(n->GetActiveSubscriptions().size(), 0u,
+                              "removal deletes the node's subscriptions");
+        NS_TEST_ASSERT_MSG_EQ(term->GetSubscriptionCount(), 0u, "and the termination's routes");
+        Simulator::Destroy();
+    }
+};
+
+namespace
+{
+/// Minimal xApp for the policy checks below: no decisions of its own.
+class PolicyProbeXapp : public OranNtnXappBase
+{
+  public:
+    void ProcessKpmReport(const E2KpmReport&) override
+    {
+    }
+    void DecisionCycle() override
+    {
+    }
+    E2Subscription GetRequiredSubscription() const override
+    {
+        return KpmSub(0, MilliSeconds(100));
+    }
+};
+} // namespace
+
+// ---------------------------------------------------------------------------
+/// Audit 29 Nov 2026 regressions on the A1 handover policy check:
+///  - a non-finite candidate SINR or TTE does not pass the A1 floors
+///    (`NaN < floor` is false, so it used to pass);
+///  - the handover-rate cap counts handovers that were routed, not policy
+///    checks: a check alone (or a handover the conflict manager then rejects)
+///    must not use up the budget.
+class OranA1HandoverPolicyAccountingTest : public TestCase
+{
+  public:
+    OranA1HandoverPolicyAccountingTest()
+        : TestCase("A1 HO policy: NaN fails the floors; rate cap counts routed handovers only")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<OranNtnNearRtRic> ric = CreateObject<OranNtnNearRtRic>();
+        ric->Initialize();
+        Ptr<PolicyProbeXapp> x = CreateObject<PolicyProbeXapp>();
+        ric->RegisterXapp(x);
+
+        A1NtnPolicy p{};
+        p.policyId = 1;
+        p.type = A1PolicyType::HO_THRESHOLD;
+        p.scope = "global";
+        p.active = true;
+        p.param1 = 5.0;  // minimum TTE (s)
+        p.param2 = -3.0; // minimum SINR (dB)
+        p.maxHandoverRate = 2.0;
+        ric->HandleA1Policy(p);
+
+        E2RcAction ho{};
+        ho.actionType = E2RcActionType::HANDOVER_TRIGGER;
+        ho.targetGnbId = 9;
+        ho.targetUeId = 1;
+        ho.parameter1 = 10.0; // candidate SINR
+        ho.parameter2 = 30.0; // candidate TTE
+
+        E2RcAction nanSinr = ho;
+        nanSinr.parameter1 = std::nan("");
+        E2RcAction nanTte = ho;
+        nanTte.parameter2 = std::nan("");
+        NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(nanSinr), false, "NaN SINR fails the floor");
+        NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(nanTte), false, "NaN TTE fails the floor");
+
+        for (int i = 0; i < 5; ++i)
+        {
+            NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(ho), true,
+                                  "a policy check alone does not consume the rate budget");
+        }
+        x->NoteHandoverRouted(1);
+        NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(ho), true, "one routed handover: under cap");
+        x->NoteHandoverRouted(1);
+        NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(ho), false,
+                              "two routed handovers in the window reach the cap of 2 per minute");
+        // Audit 2: the cap is per UE ("one handover per beam dwell" of a
+        // terminal); another UE of the same xApp still has its full budget.
+        E2RcAction ho2 = ho;
+        ho2.targetUeId = 2;
+        NS_TEST_ASSERT_MSG_EQ(x->CheckPolicyCompliance(ho2), true,
+                              "UE 2 is not limited by UE 1's handovers");
+        ric->Dispose();
+        Simulator::Destroy();
+    }
+};
+
+// ---------------------------------------------------------------------------
+/// Audit 29 Nov 2026 (second pass) on routing and RIC bookkeeping:
+///  - a handover action with a serving cell is delivered to the SERVING E2
+///    node (E2SM-RC Style 3), so that node's feeder state decides delivery;
+///  - an E2 node that registers after the xApps started gets their
+///    subscriptions;
+///  - a rejection because another xApp holds a resource lock is not counted
+///    as a conflict (and no unrelated conflict is handed to the xApp).
+class OranRcServingRouteLateNodeLockTest : public TestCase
+{
+  public:
+    OranRcServingRouteLateNodeLockTest()
+        : TestCase("E2 and RIC: HO routed to serving node; late node subscribed; lock is not a conflict")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        Ptr<OranNtnNearRtRic> ric = CreateObject<OranNtnNearRtRic>();
+        ric->Initialize();
+        Ptr<PolicyProbeXapp> x = CreateObject<PolicyProbeXapp>();
+        const uint32_t xid = ric->RegisterXapp(x);
+        Ptr<OranNtnE2Termination> term = ric->GetE2Termination();
+
+        Rx rx7;
+        Rx rx8;
+        Ptr<OranNtnE2Node> serving = MakeNode(&rx7, MilliSeconds(20));
+        Ptr<OranNtnE2Node> target = MakeNode(&rx8, MilliSeconds(5));
+        target->SetNodeId(8);
+        uint32_t execServing = 0;
+        uint32_t execTarget = 0;
+        serving->SetRcActionCallback([&execServing](E2RcAction) {
+            ++execServing;
+            return true;
+        });
+        target->SetRcActionCallback([&execTarget](E2RcAction) {
+            ++execTarget;
+            return true;
+        });
+
+        uint32_t subsBefore = 0;
+        uint32_t subsAfterLateNode = 0;
+        bool hoDuringServingOutage = true;
+        bool hoAfter = false;
+        bool lockedBeam = true;
+        E2RcAction ho{};
+        ho.actionType = E2RcActionType::HANDOVER_TRIGGER;
+        ho.targetGnbId = 8;
+        ho.servingGnbId = 7;
+        ho.targetUeId = 1;
+
+        Simulator::Schedule(Seconds(0), [&]() {
+            term->RegisterE2Node(serving);
+            x->Start();
+            subsBefore = term->GetSubscriptionCount();
+        });
+        // node 8 joins after the xApp started
+        Simulator::Schedule(MilliSeconds(50), [&]() {
+            term->RegisterE2Node(target);
+            subsAfterLateNode = term->GetSubscriptionCount();
+        });
+        Simulator::Schedule(MilliSeconds(100), [&]() { serving->SetFeederLinkAvailable(false); });
+        Simulator::Schedule(MilliSeconds(150), [&]() { hoDuringServingOutage = term->RouteRcAction(ho); });
+        Simulator::Schedule(MilliSeconds(200), [&]() { serving->SetFeederLinkAvailable(true); });
+        Simulator::Schedule(MilliSeconds(250), [&]() { hoAfter = term->RouteRcAction(ho); });
+        Simulator::Schedule(MilliSeconds(400), [&]() {
+            ric->GetConflictManager()->LockResource(999, "beam", 8, Seconds(1));
+            E2RcAction beam{};
+            beam.actionType = E2RcActionType::BEAM_SWITCH;
+            beam.targetGnbId = 8;
+            beam.targetBeamId = 3;
+            lockedBeam = ric->ProcessXappAction(xid, beam);
+        });
+        Simulator::Stop(Seconds(1.0));
+        Simulator::Run();
+
+        NS_TEST_ASSERT_MSG_EQ(subsBefore, 1u, "one subscription on the node present at start");
+        NS_TEST_ASSERT_MSG_EQ(subsAfterLateNode, 2u, "the late node is subscribed too");
+        NS_TEST_ASSERT_MSG_EQ(hoDuringServingOutage, false,
+                              "HO is addressed to the serving node, whose feeder is down");
+        NS_TEST_ASSERT_MSG_EQ(hoAfter, true, "and routed once the serving feeder is back");
+        NS_TEST_ASSERT_MSG_EQ(execServing, 1u, "the serving node executes the handover control");
+        NS_TEST_ASSERT_MSG_EQ(execTarget, 0u, "the target node does not receive it");
+        NS_TEST_ASSERT_MSG_EQ(lockedBeam, false, "an action on a locked resource is refused");
+        NS_TEST_ASSERT_MSG_EQ(ric->GetLockRejectionCount(), 1u, "counted as a lock rejection");
+        NS_TEST_ASSERT_MSG_EQ(ric->GetMetrics().totalConflicts, 0u, "not as a conflict");
+        ric->Dispose();
+        Simulator::Destroy();
+    }
+};
+
+// ---------------------------------------------------------------------------
+/// TN-NTN steering under an A1 HO_THRESHOLD policy (audit 29 Nov 2026, found in
+/// the oran-ntn-full-scenario smoke run: 74 of 74 steering actions rejected).
+/// The steering handover used to carry the network type and its score in
+/// parameter1/parameter2, which the A1 check reads as candidate SINR and TTE,
+/// and named no target cell. It now carries the target cell and the measured
+/// SINR/TTE of the chosen network. A UE on a weak NTN cell with a strong TN cell
+/// is steered and the action is routed; the same situation under a policy whose
+/// SINR floor the TN cell does not meet is still rejected as a violation.
+class OranSteeringA1PolicyTest : public TestCase
+{
+  public:
+    OranSteeringA1PolicyTest()
+        : TestCase("TN-NTN steering HO carries candidate SINR and TTE: routed, real A1 violation rejected")
+    {
+    }
+
+  private:
+    struct Out
+    {
+        uint32_t violations{0};
+        uint32_t routed{0};
+        uint32_t executed{0};
+        uint32_t executedTarget{0};
+    };
+
+    static Out Run(double sinrFloorDb)
+    {
+        Out o;
+        Ptr<OranNtnNearRtRic> ric = CreateObject<OranNtnNearRtRic>();
+        ric->Initialize();
+        Ptr<OranNtnE2Termination> term = ric->GetE2Termination();
+        Rx rxN;
+        Rx rxT;
+        Ptr<OranNtnE2Node> ntn = MakeNode(&rxN, MilliSeconds(5)); // gNB 7, NTN
+        ntn->SetPeriodicReporting(false);
+        Ptr<OranNtnE2Node> tn = MakeNode(&rxT, MilliSeconds(1));
+        tn->SetNodeId(20);
+        tn->SetIsNtn(false);
+        tn->SetPeriodicReporting(false);
+        auto count = [&o](E2RcAction a) {
+            ++o.executed;
+            o.executedTarget = a.targetGnbId;
+            return true;
+        };
+        ntn->SetRcActionCallback(count);
+        tn->SetRcActionCallback(count);
+        term->RegisterE2Node(ntn);
+        term->RegisterE2Node(tn);
+
+        Ptr<OranNtnXappTnNtnSteering> x = CreateObject<OranNtnXappTnNtnSteering>();
+        ric->RegisterXapp(x);
+
+        A1NtnPolicy p{};
+        p.policyId = 1;
+        p.type = A1PolicyType::HO_THRESHOLD;
+        p.scope = "global";
+        p.active = true;
+        p.param1 = 5.0;         // minimum TTE (s)
+        p.param2 = sinrFloorDb; // minimum SINR (dB)
+        ric->HandleA1Policy(p);
+
+        Simulator::Schedule(MilliSeconds(1), [x]() { x->Start(); });
+        // Measured reports of UE 1 on both networks: weak NTN, strong TN.
+        Simulator::Schedule(MilliSeconds(10), [x]() {
+            E2KpmReport n = Report(1, 1.0);
+            n.gnbId = 7;
+            n.isNtn = true;
+            n.tte_s = 120.0;
+            n.prbUtilization = 0.5;
+            x->HandleKpmIndication(1, n);
+            E2KpmReport t = Report(1, 18.0);
+            t.gnbId = 20;
+            t.isNtn = false;
+            t.prbUtilization = 0.2;
+            t.throughput_Mbps = 50.0;
+            x->HandleKpmIndication(2, t);
+        });
+        Simulator::Stop(Seconds(2.0));
+        Simulator::Run();
+        o.violations = ric->GetMetrics().totalPolicyViolations;
+        o.routed = term->GetTotalActionsRouted();
+        ric->Dispose();
+        Simulator::Destroy();
+        return o;
+    }
+
+    void DoRun() override
+    {
+        const Out ok = Run(-3.0);
+        NS_TEST_ASSERT_MSG_EQ(ok.violations, 0u, "a measured 18 dB TN candidate passes a -3 dB floor");
+        NS_TEST_ASSERT_MSG_GT(ok.routed, 0u, "the steering handover is routed");
+        NS_TEST_ASSERT_MSG_GT(ok.executed, 0u, "and executed by an E2 node");
+        NS_TEST_ASSERT_MSG_EQ(ok.executedTarget, 20u, "it names the TN cell as target");
+
+        const Out bad = Run(25.0);
+        NS_TEST_ASSERT_MSG_GT(bad.violations, 0u, "an 18 dB candidate under a 25 dB floor is a violation");
+        NS_TEST_ASSERT_MSG_EQ(bad.routed, 0u, "and nothing is routed");
+        NS_TEST_ASSERT_MSG_EQ(bad.executed, 0u, "nor executed");
+    }
+};
+
 class OranNtnInDepthTestSuite : public TestSuite
 {
   public:
@@ -491,6 +844,10 @@ class OranNtnInDepthTestSuite : public TestSuite
         AddTestCase(new OranE2FeederOutageBufferTest, Duration::QUICK);
         AddTestCase(new OranE2FlowMonitorKpmTest, Duration::QUICK);
         AddTestCase(new OranGymLastActionAndExtractorFeedTest, Duration::QUICK);
+        AddTestCase(new OranE2OutageControlAndRemovalTest, Duration::QUICK);
+        AddTestCase(new OranA1HandoverPolicyAccountingTest, Duration::QUICK);
+        AddTestCase(new OranRcServingRouteLateNodeLockTest, Duration::QUICK);
+        AddTestCase(new OranSteeringA1PolicyTest, Duration::QUICK);
     }
 };
 

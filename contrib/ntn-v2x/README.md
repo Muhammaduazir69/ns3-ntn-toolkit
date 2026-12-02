@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-blue.svg" alt="ns-3.49"/></a>
   <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
-  <img src="https://img.shields.io/badge/3GPP-TS%2038.885%20%7C%20TR%2037.885-orange.svg" alt="3GPP TS 38.885 and TR 37.885"/>
+  <img src="https://img.shields.io/badge/3GPP-TR%2038.885%20%7C%20TR%2037.885-orange.svg" alt="3GPP TR 38.885 and TR 37.885"/>
   <img src="https://img.shields.io/badge/messages-SAE%20J2735%20BSM-purple.svg" alt="SAE J2735 BSM"/>
   <img src="https://img.shields.io/badge/examples-7-informational.svg" alt="7 examples"/>
 </p>
@@ -57,7 +57,7 @@ Relay decisions actuate. A runtime transmit gate lets a decision start and stop 
 | Header | Provides |
 |---|---|
 | `model/sumo-traci-bridge.h` | `SumoTraciBridge`: offline replay of floating-car data (`LoadFcdTrace(csv)`, columns `time,vehid,x,y,z,speed`). Applies position and velocity, so `GetVelocity()` and the BSM speed and heading fields are real; register a `ConstantVelocityMobilityModel`, since a constant-position model cannot hold a velocity (dropped samples are counted by `VelocitySamplesDropped()`). Tracks sync jitter and exports per-vehicle samples through a `TracedCallback`. |
-| `model/ntn-nr-sidelink.h` | NR PC5 sidelink Mode 2 (TS 38.321 Section 5.22). `NtnSlResourcePool` (subchannels x slots, TS 38.331 SL-ResourcePool); `NtnSlUeMac` (sensing-based autonomous selection: candidates in the T1..T2 window, exclusion above an SL-RSRP threshold, the 20 percent rule with 3 dB steps, periodic reservation with a reselection counter); `NtnSlChannel` (TR 37.885 highway LOS path loss with log-normal shadowing and NLOSv blockage, half duplex, SINR decode against thermal noise plus noise figure with co-channel interference summed in linear power, TS 38.885 PRR through `GetPrr` and `GetPrrWithinRange`). |
+| `model/ntn-nr-sidelink.h` | NR PC5 sidelink Mode 2 (TS 38.214 clause 8.1.4 candidate exclusion, TS 38.321 clause 5.22.1.1 selection and reselection counter). `NtnSlResourcePool` (subchannels x slots, TS 38.331 SL-ResourcePool); `NtnSlUeMac` (sensing-based autonomous selection: candidates in the T1..T2 window, exclusion above an SL-RSRP threshold, the 20 percent rule with 3 dB steps, periodic reservation with a reselection counter); `NtnSlChannel` (TR 37.885 highway LOS path loss with log-normal shadowing and NLOSv blockage, half duplex, SINR decode against thermal noise plus noise figure with co-channel interference summed in linear power, TR 37.885 PRR through `GetPrrWithinRange` and `GetPrrType1Curve`; `GetPrr` counts every pair at any distance). |
 | `model/ntn-v2x-bsm-header.h` | `NtnV2xBsmHeader`: SAE J2735 (2016) BSMcoreData as an ns-3 `Header`, 21 octets on the wire (1 + 4 + 2 + 4 + 4 + 2 + 2 + 2), fields in J2735 resolutions; `SetFromState()` fills it from SI quantities. |
 | `model/v2x-leo-relay.h` | `V2xLeoRelay`: per-vehicle direct or relay assignment with `m_minDirectSnrDb` and `m_maxV2vRangeM`; `EvaluateAll()` returns the decisions. |
 | `model/v2x-leo-direct.h` | `V2xLeoDirect`: closed-form vehicle to LEO budget (free-space loss, SNR, elevation), defaults TR 38.821 Set-1 S-band (74 dBm EIRP over 10 MHz, -97 dBm noise with a 7 dB NF). `ntn-v2x-leo-relay-traffic` gates its hops on it; the NR examples decide on measured SINR. |
@@ -66,7 +66,7 @@ Relay decisions actuate. A runtime transmit gate lets a decision start and stop 
 
 ## Results
 
-The figures and numbers below come from a street-canyon relaying study built on `examples/ntn-v2x-canyon-relay.cc` and this module's Mode-2 sidelink (`paper/tits-2026-sidelink-relay/`: code and data; main campaign `run_ns3_canyon5.py`, outputs `out/ns3_canyon5.jsonl`, numbers by `make_macros5.py`). Setup: the 638 Starlink satellites that CelesTrak labels direct-to-cell (43 and 53 deg inclination, near 350 km), propagated with SGP4 from element sets of 2 October 2026; a straight street in Manhattan whose facade heights are drawn once per run; line of sight to each satellite decided every 100 ms by the exact ray geometry against the facades; SUMO stop-and-go traffic on a 1.2 km ring (two lanes per direction, a signal every 240 m); one status report per vehicle per second; an assumed shared uplink of 300 kb/s per satellite. Each rule ran at 20 start times per canyon (10 in the suburban case), each start with its own facade draw, signal offsets, vehicle placement and satellite pass.
+The figures and numbers below come from a street-canyon relaying study built on `examples/ntn-v2x-canyon-relay.cc` and this module's Mode-2 sidelink (`papers/canyon-relay/`: code; main campaign `run_ns3_canyon5.py`, outputs `out/ns3_canyon5.jsonl`, numbers by `make_macros5.py`). Setup: the 638 Starlink satellites that CelesTrak labels direct-to-cell (43 and 53 deg inclination, near 350 km), propagated with SGP4 from element sets of 2 October 2026; a straight street in Manhattan whose facade heights are drawn once per run; line of sight to each satellite decided every 100 ms by the exact ray geometry against the facades; SUMO stop-and-go traffic on a 1.2 km ring (two lanes per direction, a signal every 240 m); one status report per vehicle per second; an assumed shared uplink of 300 kb/s per satellite. Each rule ran at 20 start times per canyon (10 in the suburban case), each start with its own facade draw, signal offsets, vehicle placement and satellite pass.
 
 <p align="center">
   <img src="doc/figures/ntn_v2x_model_vs_ns3.png" alt="Model mean age of information against ns-3 for eight forwarding rules" width="100%"/>
@@ -145,11 +145,14 @@ Binaries land at `build/contrib/ntn-v2x/examples/ns3.49-<name>-default`.
 - **Offline replay only.** `ConnectTcp()` opens a socket and closes it; the TraCI stepping protocol is not implemented, so live SUMO co-simulation is not available. Convert SUMO fcd-export to the CSV dialect.
 - **MAC abstraction.** The sidelink models resource pools, sensing, reservation, half duplex, collisions and an SINR decode. It does not decode PSCCH/PSSCH bits, combine HARQ or model second-stage SCI formats.
 - **Read PRR against distance with care.** At 23 dBm and 5.9 GHz the TR 37.885 highway model closes a link to roughly 9.6 km, about twenty times the platoon's span, so the shipped highway scenario is not range limited. Measured PRR within 50 m was 1.000 at 10 vehicles and 0.997 at 30 and at 60; the residual loss comes from half duplex and same-subchannel collisions. A curve that falls off within a few hundred meters needs TR 37.885 densities and offered load.
+- **Decode threshold is optimistic for the default payload.** The default SINR threshold of -2 dB is the lowest MCS (QPSK, R = 120/1024), whose transport block in one 10 RB subchannel and one slot is under 30 bytes; a 190-byte BSM in that resource needs roughly 5 to 6 dB. Collisions are therefore survived with 7 to 8 dB too little SIR and PRR in dense scenarios is biased high. Set `SetDecodeSinrDb()` to the threshold of the MCS the payload needs.
+- **Mode 2 simplifications.** No sensing window (only each peer's next reservation is remembered), no sl-ProbResourceKeep (a UE always reselects when its counter reaches 0), no priority-dependent thresholds, no fast fading and no congestion control. The default pool is 15 kHz (1 ms slots); NR V2X studies at 5.9 GHz often use 30 kHz.
+- **Satellite leg budget.** `V2xLeoDirect` computes elevation in a local z-up (ENU) frame and uses a downlink budget (satellite EIRP to UE noise floor); `V2xLeoRelay` uses it to decide uplink reachability as well.
 - The shipped FCD traces are synthetic fixtures, not SUMO microsimulations; the canyon study used SUMO 1.18 traces generated by its own `make_traces.py`.
 
 ## Standards
 
-3GPP TS 38.321 Section 5.22 and TS 38.331 (sidelink Mode 2, SL-ResourcePool), TS 38.885 and TR 37.885 (V2X evaluation methodology, PRR, highway and urban channels), TS 23.287 (V2X architecture), SAE J2735 (BSM, UPER encoding), TR 38.811 and TR 38.821 for the satellite leg.
+3GPP TS 38.214 clause 8.1.4, TS 38.321 clause 5.22.1.1 and TS 38.331 (sidelink Mode 2, SL-ResourcePool), TS 38.215 (SL-RSRP per resource element), TR 38.885 and TR 37.885 (V2X evaluation methodology, PRR, highway and urban channels), TS 23.287 (V2X architecture), SAE J2735 (BSM, UPER encoding), TR 38.811 and TR 38.821 for the satellite leg.
 
 ## Citation
 

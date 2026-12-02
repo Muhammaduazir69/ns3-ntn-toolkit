@@ -148,6 +148,21 @@ NtnTimingAdvance::ComputeDelayDerivatives(const Vector& point, Time offset, Time
     return d;
 }
 
+NtnTimingAdvance::DelayDerivatives
+NtnTimingAdvance::ComputeCommonDelayDerivatives() const
+{
+    DelayDerivatives d = ComputeDelayDerivatives(m_referencePos);
+    if (m_payloadMode == PayloadMode::Transparent && m_gw)
+    {
+        const DelayDerivatives f = ComputeDelayDerivatives(m_gw->GetPosition());
+        d.ta += f.ta;
+        d.d1 += f.d1;
+        d.d2 += f.d2;
+        d.d3 += f.d3;
+    }
+    return d;
+}
+
 double
 NtnTimingAdvance::GetSlantRangeMetres() const
 {
@@ -219,10 +234,17 @@ NtnTimingAdvance::ComputeTaDriftVariation(Time eps) const
     const Vector ueV = m_ue->GetVelocity();
     const Vector satV = m_sat->GetVelocity();
 
+    // Same path as ComputeTaDriftRate(): the service link plus, for a
+    // transparent payload with a gateway, the feeder leg. The feeder term was
+    // missing here, so the variation was the second derivative of a different
+    // delay than the one the drift rate differentiates.
+    const bool withFeeder = (m_payloadMode == PayloadMode::Transparent && m_gw);
+    const Vector gwPos = withFeeder ? m_gw->GetPosition() : Vector{0.0, 0.0, 0.0};
     auto taAt = [&](double step) {
         const Vector u{ue0.x + ueV.x * step, ue0.y + ueV.y * step, ue0.z + ueV.z * step};
         const Vector v{sat0.x + satV.x * step, sat0.y + satV.y * step, sat0.z + satV.z * step};
-        return 2.0 * CalculateDistance(u, v) / kSpeedOfLight;
+        const double feeder = withFeeder ? CalculateDistance(v, gwPos) : 0.0;
+        return 2.0 * (CalculateDistance(u, v) + feeder) / kSpeedOfLight;
     };
 
     const double taMinus = taAt(-dt);

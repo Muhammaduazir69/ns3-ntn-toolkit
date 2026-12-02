@@ -41,7 +41,7 @@ struct OpenSkySample
     double time_s;     //!< wall-clock seconds (Unix epoch in the bulk dumps)
     double lat_deg;
     double lon_deg;
-    double alt_m;      //!< barometric altitude (or 0 when onground)
+    double alt_m;      //!< geometric (GNSS) altitude, barometric if absent, 0 on ground
     double velocity_mps; //!< ground speed
     double heading_deg;  //!< 0 = true north, increasing clockwise
 };

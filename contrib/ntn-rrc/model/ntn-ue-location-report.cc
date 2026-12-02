@@ -196,12 +196,28 @@ NtnUeLocationReporter::SampleReport()
     Vector noisy = raw;
     if (sigmaH > 0.0)
     {
-        const double nx = m_rv->GetValue() * sigmaH;
-        const double ny = m_rv->GetValue() * sigmaH;
-        const double nz = m_rv->GetValue() * (sigmaH * 0.5); // vertical typically tighter
-        noisy.x += nx;
-        noisy.y += ny;
-        noisy.z += nz;
+        // Horizontal error in the local east and north directions, vertical
+        // error (typically tighter) along the local up. The draws used to be
+        // applied to ECEF x, y and z, which are horizontal and vertical only at
+        // a pole; elsewhere the "vertical" sigma landed partly in the
+        // horizontal plane and the other way round.
+        const double nE = m_rv->GetValue() * sigmaH;
+        const double nN = m_rv->GetValue() * sigmaH;
+        const double nU = m_rv->GetValue() * (sigmaH * 0.5);
+        double latDeg = 0.0;
+        double lonDeg = 0.0;
+        double altM = 0.0;
+        EcefToGeodeticWgs84(raw, latDeg, lonDeg, altM);
+        const double lat = latDeg * M_PI / 180.0;
+        const double lon = lonDeg * M_PI / 180.0;
+        const double sLat = std::sin(lat);
+        const double cLat = std::cos(lat);
+        const double sLon = std::sin(lon);
+        const double cLon = std::cos(lon);
+        // ENU unit vectors in ECEF
+        noisy.x += -sLon * nE - sLat * cLon * nN + cLat * cLon * nU;
+        noisy.y += cLon * nE - sLat * sLon * nN + cLat * sLon * nU;
+        noisy.z += cLat * nN + sLat * nU;
     }
 
     UeLocationReport rep;

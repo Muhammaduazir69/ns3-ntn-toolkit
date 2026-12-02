@@ -91,6 +91,10 @@ BwpManagerAlgorithmStatic::GetTypeId()
                          "BWP index to which flows of NGBR_VIDEO_TCP_DEFAULT 5QI type should be forwarded.",
                          GetVideoTcpDefaultBwp,
                          SetVideoTcpDefaultBwp)
+            DECLARE_ATTR("NGBR_SATELLITE",
+                         "BWP index to which flows of NGBR_SATELLITE 5QI type should be forwarded.",
+                         GetSatelliteBwp,
+                         SetSatelliteBwp)
             DECLARE_ATTR("NGBR_MC_DELAY_SIGNAL",
                          "BWP index to which flows of NGBR_MC_DELAY_SIGNAL 5QI type should be forwarded.",
                          GetMcDelaySignalBwp,

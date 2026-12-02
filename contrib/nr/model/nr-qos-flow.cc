@@ -121,9 +121,12 @@ NrQosFlow::GetCharacteristicsRel19()
         {NGBR_VOICE_VIDEO_GAMING, std::make_tuple(0, 70, 100, 1.0e-3, 0, 0)},
         {NGBR_VIDEO_TCP_PREMIUM, std::make_tuple(0, 80, 300, 1.0e-6, 0, 0)},
         {NGBR_VIDEO_TCP_DEFAULT, std::make_tuple(0, 90, 300, 1.0e-6, 0, 0)},
+        // 5QI 10 (TS 23.501 Table 5.7.4-1, Rel-17): satellite access, PDB 1100 ms.
+        {NGBR_SATELLITE, std::make_tuple(0, 90, 1100, 1.0e-6, 0, 0)},
         {NGBR_MC_DELAY_SIGNAL, std::make_tuple(0, 5, 60, 1.0e-6, 0, 0)},
         {NGBR_MC_DATA, std::make_tuple(0, 55, 200, 1.0e-6, 0, 0)},
-        {NGBR_V2X, std::make_tuple(0, 65, 5, 1.0e-2, 0, 0)},
+        // 5QI 79: PDB 50 ms (TS 23.501 Table 5.7.4-1; 5 ms is the row of 5QI 86).
+        {NGBR_V2X, std::make_tuple(0, 65, 50, 1.0e-2, 0, 0)},
         {NGBR_LOW_LAT_EMBB, std::make_tuple(0, 68, 10, 1.0e-6, 0, 0)},
         {GBR_LIVE_UL_71, std::make_tuple(1, 56, 150, 1.0e-6, 0, 0)},
         {GBR_LIVE_UL_72, std::make_tuple(1, 56, 300, 1.0e-4, 0, 0)},
@@ -131,7 +134,8 @@ NrQosFlow::GetCharacteristicsRel19()
         {GBR_LIVE_UL_74, std::make_tuple(1, 56, 500, 1.0e-8, 0, 0)},
         {GBR_LIVE_UL_76, std::make_tuple(1, 56, 500, 1.0e-4, 0, 0)},
         {DGBR_DISCRETE_AUT_SMALL, std::make_tuple(2, 19, 10, 1.0e-4, 255, 2000)},
-        {DGBR_DISCRETE_AUT_LARGE, std::make_tuple(2, 22, 10, 1.0e-4, 1358, 2000)},
+        // 5QI 83: default maximum data burst volume 1354 bytes (TS 23.501 Table 5.7.4-1).
+        {DGBR_DISCRETE_AUT_LARGE, std::make_tuple(2, 22, 10, 1.0e-4, 1354, 2000)},
         {DGBR_ITS, std::make_tuple(2, 24, 30, 1.0e-5, 1354, 2000)},
         {DGBR_ELECTRICITY, std::make_tuple(2, 21, 5, 1.0e-5, 255, 2000)},
         {DGBR_V2X, std::make_tuple(2, 18, 5, 1.0e-4, 1354, 2000)},

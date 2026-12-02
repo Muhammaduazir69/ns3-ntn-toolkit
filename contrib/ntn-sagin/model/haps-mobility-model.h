@@ -54,6 +54,7 @@ class HapsMobilityModel : public MobilityModel
     Vector DoGetPosition() const override;
     void DoSetPosition(const Vector& position) override;
     Vector DoGetVelocity() const override;
+    int64_t DoAssignStreams(int64_t stream) override;
 
     void Tick();
 

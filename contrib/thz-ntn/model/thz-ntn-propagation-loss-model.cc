@@ -82,19 +82,40 @@ ThzNtnPropagationLossModel::DoCalcRxPower(double txPowerDbm,
         {
             ++m_p834OutOfRange;
         }
-        elevDeg = std::max(0.0, itu::P834::ApparentElevationDeg(g.elevationDeg, groundAltKm));
+        // P.834-9 eq. (14) is stated for stations up to 3 km and the helper
+        // clamps the height there. For a higher lower end (HAPS, aircraft)
+        // the 3 km bending is scaled by the refractivity ratio of the P.834
+        // exponential profile, exp(-0.1361 (h - 3 km)): 0.10 at 20 km, where
+        // the unscaled value charged a stratospheric platform 0.4 deg of
+        // bending at the horizon. Such evaluations stay counted as out of
+        // range.
+        double tauDeg = itu::P834::CorrectionFromFreeSpaceDeg(g.elevationDeg, groundAltKm);
+        if (groundAltKm > itu::P834::kMaxStationHeightKm)
+        {
+            tauDeg *= std::exp(-0.1361 * (groundAltKm - itu::P834::kMaxStationHeightKm));
+        }
+        elevDeg = std::max(0.0, g.elevationDeg + tauDeg);
     }
     m_lastAppElev = elevDeg;
     double gaseousDb =
         m_absorption->ComputeSlantPathAbsorption(m_freqHz, elevDeg, groundAltKm, satAltKm);
+    // Weather acts only on the part of the path that is inside it: rain from
+    // the lower end up to the rain height (0 dB for a HAPS or a satellite
+    // above it), fog and snow only for a lower end in the troposphere. The
+    // lower-end altitude used to be ignored, so a 20 km HAPS to LEO link was
+    // charged the full sea-level rain column.
+    const bool nearSurface = groundAltKm < ThzNtnWeatherAttenuation::kWeatherLayerTopKm;
     double rainDb = (m_rainRateMmH > 0.0)
-                        ? m_weather->ComputeRainAttenuation_dB(m_freqHz, elevDeg, m_rainRateMmH)
+                        ? m_weather->ComputeRainAttenuation_dB(m_freqHz,
+                                                               elevDeg,
+                                                               m_rainRateMmH,
+                                                               std::max(0.0, groundAltKm))
                         : 0.0;
-    double fogDb = (m_fogLwcGm3 > 0.0)
+    double fogDb = (nearSurface && m_fogLwcGm3 > 0.0)
                        ? m_weather->ComputeFogAttenuation_dB(m_freqHz, elevDeg, m_fogLwcGm3)
                        : 0.0;
     double snowDb =
-        (m_snowRateMmH > 0.0)
+        (nearSurface && m_snowRateMmH > 0.0)
             ? m_weather->ComputeSnowAttenuation_dB(m_freqHz, elevDeg, m_snowRateMmH, m_snowWet)
             : 0.0;
     // Cloud only on Earth-space paths with the ground end in the troposphere.

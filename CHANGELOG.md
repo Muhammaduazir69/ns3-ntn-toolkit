@@ -7,6 +7,14 @@ v2.7.1 are on the GitHub and GitLab release pages.
 
 ## [Unreleased] (26 Nov 2026)
 
+- **Documentation and packaging audit (29 Nov 2026):** the SNS3 patch
+  `contrib/sns3-patches/01-sns3-ntn-toolkit.patch` is shipped (it was hidden by the `*.patch`
+  ignore rule) and its base is stated once: sns3-satellite tag 3.48, commit `2c0c6d4d`, checked
+  against the `contrib/satellite` tree of this ns-3.49 build. `fetch-sns3.sh` stops when the patch is
+  missing. Every module `INSTALL.md` now gives that script as the way to obtain SNS3, states the
+  libraries its `CMakeLists.txt` links, and uses run commands whose options exist. Test counts read
+  "more than 690 test cases in 42 suites". The Docker image license label names both licenses in the
+  image (`GPL-2.0-only AND GPL-3.0-only`, SNS3 ships a GPL-3.0 `LICENSE` file).
 - **Datasets:** examples with their own data plane write `ue_kpi.csv` and `cell_kpi.csv`
   through the new header-only `ntnobs::StartFlowKpiSeries` (ntn-observability): per-terminal
   and per-satellite IP throughput, loss, one-way delay and jitter from FlowMonitor every
@@ -81,7 +89,7 @@ v2.7.1 are on the GitHub and GitLab release pages.
   outage strands UEs on the receding satellite, and as the serving link
   crosses the service elevation (default 30°, a realistic NTN minimum) the
   serving TTE falls below the on-board RIC's 5 s trigger and the Space-RIC
-  AUTONOMOUSLY hands over — `space_ric_metrics.csv` now reports hundreds of
+  AUTONOMOUSLY hands over, `space_ric_metrics.csv` now reports hundreds of
   real, geometry-driven autonomous decisions (was 0). `--serviceElev`,
   `--groundHoTteS`, `--measuredWindowS` knobs added.
 - **CSV-output accuracy:** `sim_health.csv` wall-clock now measured from
@@ -92,21 +100,21 @@ v2.7.1 are on the GitHub and GitLab release pages.
   `ntn-v2x-rural-highway` (both columns previously stuck at 0 because they
   read end-of-run aggregates mid-run).
 
-## [v2.1] — 2026-06
+## [v2.1] - 2026-06
 
 This release lands the **AI-Native ORAN-NTN adoption**: a real measured data
 plane and O-RAN control plane across the whole toolkit. Synthetic traffic
-generators and closed-form KPI shortcuts are gone — every delay, jitter, loss
+generators and closed-form KPI shortcuts are gone, every delay, jitter, loss
 and throughput figure in every example is now measured in-band on a real
 mmWave NR NTN cell with SGP4 satellite mobility.
 
-### Added — NTN/O-RAN application layer (`ntn-traffic`)
+### Added: NTN/O-RAN application layer (`ntn-traffic`)
 
 - **`NtnOranApplication` suite** replaces `OnOffApplication` toolkit-wide:
   6 traffic profiles with 5QI-correct defaults (conversational voice, eMBB
   video, URLLC periodic, mMTC periodic, Poisson background, CBR saturating),
   a 24-byte in-band **`NtnOranPayloadHeader`** (version, type, sequence,
-  TX timestamp, 5QI, S-NSSAI SST/SD, QFI, src/dst id — real wire bytes, so it
+  TX timestamp, 5QI, S-NSSAI SST/SD, QFI, src/dst id, real wire bytes, so it
   survives GTP tunneling), **`NtnOranSink`** (per-flow one-way delay,
   RFC 3550 jitter, sequence-gap loss, throughput, measured from received
   bytes) and **`NtnCommandAndControlApp`** (real-mobility telemetry +
@@ -121,7 +129,7 @@ mmWave NR NTN cell with SGP4 satellite mobility.
   `InstallOranFlow()`, `EnableOranFlowMonitor()`, regenerative-payload
   options and live feeder geometry.
 
-### Added — multi-tier RIC and payload architecture (`oran-ntn`)
+### Added: multi-tier RIC and payload architecture (`oran-ntn`)
 
 - RT-RIC tier with an enforced <10 ms control-loop bound; RIC placement
   model (on-board / gateway / ground-cloud) with E2 latency from live slant
@@ -136,26 +144,26 @@ mmWave NR NTN cell with SGP4 satellite mobility.
   `oran-ntn-payload-options-ab`, `ntn-platform-latency-validation`,
   `oran-ntn-emergency-communication`.
 
-### Added — standards validation campaign
+### Added: standards validation campaign
 
 - **TR 38.821 Set-1 LEO-600 S-band calibration** (`ntn-tr38821-calibration`):
   measured CNR-vs-elevation tracks the study-case link budget (constant
   array-gain offset, FSPL slope within 0.2 dB of theory).
 - **Five 3GPP NTN handover trigger classes** in `ntn-cho`: measurement (A3),
-  location (D1), time (T1), elevation, and timing-advance — all executing
+  location (D1), time (T1), elevation, and timing-advance, all executing
   handovers on the real radio (`ntn-cho-handover-traffic --trigger=...`).
 - Orbital-theory test suite (SGP4 vs Kepler, Doppler envelope, ENU pass
   geometry, slant/elevation relation incl. the TR 38.821 1932 km @ 10° case).
 - Repo-wide gates: `tools/check_protocol_fidelity.py` (36 checks) and
   `tools/check_ntn_standards.py` (12 checks) both PASS.
 
-### Added — use-case flagships
+### Added: use-case flagships
 
-- `oran-ntn-emergency-communication` — disaster scenario: payload role-switch
+- `oran-ntn-emergency-communication`: disaster scenario: payload role-switch
   to full gNB, SST=5 emergency slice, eMBB throttled live.
-- `ntn-sagin-remote-coverage` — multi-MNO shared LEO cell with measured
+- `ntn-sagin-remote-coverage`: multi-MNO shared LEO cell with measured
   cost split.
-- `ntn-v2x-edge-urllc` — platoon URLLC on a real LEO cell with on-board vs
+- `ntn-v2x-edge-urllc`: platoon URLLC on a real LEO cell with on-board vs
   ground edge-AI placement and measured decision latency.
 
 ### Removed
@@ -163,7 +171,7 @@ mmWave NR NTN cell with SGP4 satellite mobility.
 - `OnOffApplication`-based traffic and every remaining closed-form
   `SnrToPer`-style KPI path in toolkit modules.
 
-## [v2] — 2026-05
+## [v2] - 2026-05
 
 This release closes an end-to-end **CSV output-realism audit**: every column of
 every example's output was checked against NTN/LEO/THz physics, gaps were fixed,
@@ -171,19 +179,19 @@ and each fix was re-verified against freshly regenerated CSVs. All affected
 module test suites still PASS. It also lands a set of **cross-module examples**
 so the contrib modules compose each other's APIs over a real ns-3 data plane.
 
-### Added — cross-module examples (real data plane)
+### Added: cross-module examples (real data plane)
 
-- **ntn-constellation** — `ntn-constellation-walker-traffic` (Walker-Delta +
+- **ntn-constellation**: `ntn-constellation-walker-traffic` (Walker-Delta +
   `ContactGraphScheduler` + `NtnRealisticTrafficHelper` UDP data plane) and
   `ntn-constellation-sgp4-mobility-traffic` (single SGP4 LEO; ground station
   auto-placed under the t=0 sub-point so a real GSL up/down pass always occurs).
-- **ntn-fapi** — `ntn-fapi-leo-pass-slotloop`: the SCF-222 FAPI L1↔L2 data ABI
+- **ntn-fapi**: `ntn-fapi-leo-pass-slotloop`: the SCF-222 FAPI L1↔L2 data ABI
   driven by a real SGP4 pass from `ntn-constellation`; per-slot SINR follows the
   live elevation, with HARQ retransmission and Shannon-tracked goodput.
-- **ntn-rrc** — `ntn-rrc-from-tle` now ships a bundled ISS TLE
+- **ntn-rrc**: `ntn-rrc-from-tle` now ships a bundled ISS TLE
   (`contrib/ntn-rrc/data/iss-zarya.tle`) and runs with zero arguments.
 
-### Fixed — physical correctness (were impossible/wrong CSV values)
+### Fixed: physical correctness (were impossible/wrong CSV values)
 
 - **CHO** Doppler is now signed (flips +→− across a pass) instead of
   magnitude-only; sentinels (`serving_sat=4294967295`, `sinr=-100`, inflated
@@ -196,7 +204,7 @@ so the contrib modules compose each other's APIs over a real ns-3 data plane.
   hardcoded `true`.
 - **SAGIN** NLOS path loss now applies the TR 36.777 `max(LOS, NLOS)` floor.
 
-### Changed — model realism (coarse → physical)
+### Changed: model realism (coarse → physical)
 
 - **SAGIN** flight-LEO KPM now uses a full Ka-band link budget (EIRP + antenna
   gains → RSRP ≈ −73…−80 dBm), noise-based SINR, Shannon/CQI-driven throughput,
@@ -208,7 +216,7 @@ so the contrib modules compose each other's APIs over a real ns-3 data plane.
   so on-board autonomous decisions/handovers are actually exercised.
 - **RRC** `ntn-rrc-full-stack` now flies an orbital `SatSGP4MobilityModel`
   (bundled ISS TLE) instead of a straight-line model that climbed out of orbit;
-  the UE sits at ground level (Islamabad) and the beam-centre reference is
+  the UE sits at ground level (Islamabad) and the beam-center reference is
   offset so the UE-specific TA residual is non-zero.
 - **V2X** the TraCI bridge now models realistic co-simulation step-timing jitter
   (a few ms, under the W7 100 ms gate) instead of a constant 0.

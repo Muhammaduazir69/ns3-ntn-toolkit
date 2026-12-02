@@ -120,7 +120,12 @@ BuildCanonicalKpmMeasurements(const E2KpmReport& r,
     }
     else
     {
-        const double volDlMbit = r.throughput_Mbps * 1.0;
+        // Stand-in: mean throughput x granularity period. When the report does
+        // not state its period (granularityPeriod_s == 0, the injector path) a
+        // 1 s period is assumed, so the value is then Mbit per second of
+        // throughput, not a volume over the actual report interval.
+        const double periodS = r.granularityPeriod_s > 0.0 ? r.granularityPeriod_s : 1.0;
+        const double volDlMbit = r.throughput_Mbps * periodS;
         out.push_back(MakeMeasurement(kpm::kDrbPdcpVolumeDl,
                                       volDlMbit,
                                       /*present=*/true,
@@ -196,12 +201,8 @@ BuildCanonicalKpmMeasurements(const E2KpmReport& r,
     // (HARQ NACK ratio from OranNtnPhyKpmExtractor::GetHarqBler()). No
     // integrating absolute-TB counter is plumbed into E2KpmReport at the v2.1
     // baseline, so both counters are emitted as shape-stable present=false
-    // placeholders (mirroring DRB.UEThpUl). To avoid discarding the measured
-    // information, TB.ErrTotNbrDl carries the already-measured DL HARQ BLER
-    // fraction (0..1) so it is greppable; once the integrating counter lands
-    // (OranNtnDataRepository §4.1.4) the canonical relation
-    // TB.ErrTotNbrDl / TB.TotNbrDl == harqBler holds with absolute counts.
-    // NO new physics is introduced here — the BLER is reused as measured.
+    // placeholders (mirroring DRB.UEThpUl) with value 0; a fraction is not a
+    // count and is not written into the counter column.
     if (r.tbTotDl >= 0.0 && r.tbErrDl >= 0.0)
     {
         // Measured integer counts of the period (OranNtnRealStackBinding, from
@@ -215,8 +216,11 @@ BuildCanonicalKpmMeasurements(const E2KpmReport& r,
     {
         out.push_back(
             MakeMeasurement(kpm::kTbTotNbrDl, 0.0, /*present=*/false, base));
+        // Not measured: both counters are present=false with value 0. The
+        // HARQ BLER fraction used to be written here, which put a 0..1 ratio
+        // in an integer-counter column; it stays available as harqBler.
         out.push_back(
-            MakeMeasurement(kpm::kTbErrTotNbrDl, r.harqBler, /*present=*/false, base));
+            MakeMeasurement(kpm::kTbErrTotNbrDl, 0.0, /*present=*/false, base));
     }
 
     // RRU.PrbDl (TS 28.552 V20.4.0 5.1.1.2.1): DL total PRB usage in percent,

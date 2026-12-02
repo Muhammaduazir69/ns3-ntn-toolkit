@@ -1,4 +1,4 @@
-# Install & run — ntn-sagin
+# Install & run: ntn-sagin
 
 <p align="center">
   <a href="README.md">Module README</a>
@@ -20,10 +20,12 @@
 `ntn-sagin` is an ns-3.49 contributed module. The recommended way to run it is
 inside the [ns3-ntn-toolkit](https://github.com/Muhammaduazir69/ns3-ntn-toolkit)
 tree (branch `ntn-integration-v4`), where every dependency below is already
-present. It also builds on a vanilla ns-3.49 tree, provided you add the sibling
-toolkit modules listed in section 2 (the library itself needs `ntn-slice`; the
+present. It can also be added to another ns-3.49 tree that carries the toolkit's
+core and `nr` patches, provided you add the sibling toolkit modules listed in
+section 2 (the library itself needs `ntn-slice`, which in turn links `nr`,
+`ntn-traffic` and `ntn-constellation`; the
 real-stack examples additionally need `ntn-traffic`, `ntn-cho`,
-`ntn-constellation`, `mmwave`, and — for `sagin-flight-leo-e2` — `oran-ntn`).
+`ntn-constellation`, `mmwave`, and, for `sagin-flight-leo-e2`, `oran-ntn`).
 
 ---
 
@@ -32,11 +34,11 @@ real-stack examples additionally need `ntn-traffic`, `ntn-cho`,
 | Component | Version |
 |---|---|
 | OS | Linux (Ubuntu 24.04+ / Fedora 39+ recommended; Ubuntu 22.04 needs CMake ≥ 3.25 from pip or Kitware) |
-| C++ compiler | gcc ≥ 11.1 or clang ≥ 17 |
+| C++ compiler | gcc ≥ 11 or clang ≥ 17 |
 | CMake | ≥ 3.25 |
 | Python | ≥ 3.10 |
 | ns-3 | **3.49**, with 5G-LENA v5.2 (`contrib/nr`) in the toolkit tree |
-| Disk | ~6 GB after build (incl. SNS3 TLE data, if the mmwave examples pull `satellite`) |
+| Disk | ~6 GB after build (incl. SNS3 data, if the mmwave examples pull `satellite`) |
 
 ---
 
@@ -47,7 +49,8 @@ real-stack examples additionally need `ntn-traffic`, `ntn-cho`,
 The module library (`CMakeLists.txt`) links the ns-3 core, network, mobility
 and propagation modules plus the sibling **`ntn-slice`** module.
 `SaginSliceRouter` uses its `SliceProfile` / S-NSSAI types, so `ntn-sagin` will
-not build or register without `contrib/ntn-slice/`.
+not build or register without `contrib/ntn-slice/`. `ntn-slice` itself links `nr`,
+`ntn-traffic` and `ntn-constellation`, so those must be present too.
 
 ### 2b. Toolkit siblings for the real-stack examples (REQUIRED for the examples)
 
@@ -58,14 +61,13 @@ The mmwave real-stack examples (`sagin-haps-leo-relay`, `sagin-uav-swarm`,
 (`NtnRealStackHelper`, the standards traffic applications), **`ntn-cho`**, and
 **`ntn-constellation`** (`Sgp4MobilityModel`), plus **`mmwave`** (and its
 bundled `lte`). Inside `ns3-ntn-toolkit` these are already in `contrib/`; on a
-vanilla tree, clone `ntn-traffic`, `ntn-cho` and `ntn-constellation` from the
-toolkit into `contrib/`, and clone mmwave:
+other tree, copy `ntn-traffic` from the toolkit and add `ntn-cho` and
+`ntn-constellation` under `contrib/`. For mmwave:
 
-```bash
-cd contrib/
-git clone https://github.com/nyuwireless-unipd/ns3-mmwave.git mmwave
-cd ..
-```
+`contrib/mmwave` in the toolkit is a patched copy that is tied to the toolkit's `src/lte`
+fork. Use that copy (it is part of the toolkit checkout). The upstream
+`nyuwireless-unipd/ns3-mmwave` repository has not been test-built against this tree and
+is not a drop-in replacement.
 
 A few examples pull in extra siblings:
 
@@ -74,12 +76,12 @@ A few examples pull in extra siblings:
 - `ntn-sagin-orphan-mobility-showcase` additionally links **`ntn-v2x`** and
   **`ntn-observability`**.
 - The pure-routing examples (`sagin-multihop-traffic`, `sagin-slice-traffic`,
-  `sagin-sgp4-routed-traffic`) build without mmwave — they use
-  `point-to-point` + IPv4 global routing — but still need `ntn-traffic`,
+  `sagin-sgp4-routed-traffic`) build without mmwave (they use
+  `point-to-point` + IPv4 global routing) but still need `ntn-traffic`,
   `ntn-cho` and `ntn-constellation`.
 
 Install whichever siblings you need under `contrib/` before configuring. The
-core module builds with just `ntn-slice` present.
+library needs `ntn-slice` and the modules `ntn-slice` links.
 
 ---
 
@@ -95,7 +97,7 @@ git clone -b ntn-integration-v4 https://github.com/Muhammaduazir69/ns3-ntn-toolk
 GitLab mirror: `https://gitlab.com/ns3-ntn-toolkit/ns3-ntn-toolkit`.
 Docker: `uzairdocker69/ns3-ntn-toolkit:latest`.
 
-### Standalone repo (into a vanilla ns-3.49 tree)
+### Standalone repo (into another ns-3.49 tree)
 
 ```bash
 cd contrib/
@@ -125,7 +127,7 @@ Build a single example:
 
 ## 5. Run the examples
 
-Thirteen example programs ship under `examples/`. A few representative ones:
+Fourteen example programs ship under `examples/`. A few representative ones:
 
 ```bash
 # 4-layer SAGIN over a real mmwave NR LEO cell, per-second, 1 h.
@@ -152,7 +154,7 @@ Full example list (target names): `sagin-haps-leo-relay`, `sagin-uav-swarm`,
 `sagin-multihop-traffic`, `sagin-slice-traffic`, `sagin-maritime-leo-traffic`,
 `sagin-hst-leo-traffic`, `sagin-adsb-flight-leo-traffic`,
 `sagin-sgp4-routed-traffic`, `ntn-sagin-remote-coverage`,
-`ntn-sagin-orphan-mobility-showcase`.
+`ntn-sagin-orphan-mobility-showcase`, `sagin-store-forward-iot`.
 
 The traffic examples build a real ns-3 IP data plane (NetDevice + IPv4 +
 applications) and print measured KPIs to the console. The mobility models read
@@ -176,10 +178,10 @@ channel, the multi-layer / slice-aware router, and the HAPS / UAV / ADS-B / AIS
 
 ## 7. Common issues
 
-**`ntn-sagin` not registered after configure** — the sibling `ntn-slice`
+**`ntn-sagin` not registered after configure**: the sibling `ntn-slice`
 module is missing; the library will not register without `contrib/ntn-slice/`.
 
-**Examples missing after configure** — the real-stack examples need
+**Examples missing after configure**: the real-stack examples need
 `ntn-traffic`, `ntn-cho`, `ntn-constellation` and `mmwave` in `contrib/`
 (section 2); the library builds without them, those examples do not.
 

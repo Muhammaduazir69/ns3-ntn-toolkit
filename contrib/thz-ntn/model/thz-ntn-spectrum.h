@@ -8,16 +8,17 @@
  *
  * Identifies and characterises usable atmospheric transmission windows for
  * terahertz satellite-ground links in the 100 GHz -- 10 THz range.  The model
- * provides a database of five primary atmospheric windows whose parameters
- * are derived from HITRAN radiative transfer simulations under standard
- * midlatitude summer atmospheric conditions at zenith.
+ * provides five candidate windows (center frequency and nominal bandwidth)
+ * whose zenith attenuation and transmittance are computed on first use by
+ * ThzNtnMolecularAbsorption (ITU-R P.676-13 Annex 1 on the ITU-R P.835-6
+ * Sec. 1.1 mean annual global reference atmosphere, sea level to 100 km).
  *
- * Primary atmospheric windows for satellite-ground THz links:
- *   140 GHz (D-band low)  -- 20 GHz BW, 0.85 peak transmittance
- *   220 GHz (TeraLink)    -- 30 GHz BW, 0.75 peak transmittance
- *   340 GHz               -- 25 GHz BW, 0.55 peak transmittance
- *   410 GHz               -- 15 GHz BW, 0.45 peak transmittance
- *   460 GHz               -- 10 GHz BW, 0.35 peak transmittance
+ * Candidate windows (nominal bandwidth; one-way zenith gas loss at center):
+ *   140 GHz (D-band)      -- 20 GHz BW, about  1.6 dB
+ *   220 GHz               -- 30 GHz BW, about  4.3 dB
+ *   340 GHz               -- 25 GHz BW, about 15.9 dB
+ *   410 GHz               -- 15 GHz BW, about 30.4 dB
+ *   460 GHz               -- 10 GHz BW, about 76.7 dB
  *
  * Band classification follows ITU-R and IEEE conventions:
  *   D_BAND_LOW  (110--140 GHz), D_BAND_HIGH (140--170 GHz),
@@ -28,7 +29,7 @@
  *
  * References:
  *   [1] ITU-R P.676-13, "Attenuation by atmospheric gases"
- *   [2] HITRAN2020 molecular spectroscopic database
+ *   [2] ITU-R P.835-6, "Reference standard atmospheres"
  *   [3] J. Federici and L. Moeller, "Review of terahertz and subterahertz
  *       wireless communications," J. Appl. Phys., vol. 107, 2010.
  */
@@ -91,23 +92,23 @@ class ThzNtnSpectrum : public Object
     {
         double centerFreqGHz;          ///< centre frequency in GHz
         double bandwidthGHz;           ///< usable bandwidth in GHz
-        // peakTransmittance and maxZenithAttenuation_dB are INDEPENDENT inputs,
-        // NOT inverses of each other (do not assume A = -10*log10(T)). The
-        // effective transmittance combines them multiplicatively in
-        // ComputeTransmittance(): T_eff = peakTransmittance * 10^(-atten/10) *
-        // freqFactor. peakTransmittance is the best-case in-band factor at band
-        // centre; maxZenithAttenuation_dB is the worst-case gaseous loss term.
-        double peakTransmittance;      ///< peak in-band transmittance at zenith (0--1)
-        double maxZenithAttenuation_dB; ///< worst-case one-way zenith gaseous attenuation (dB)
-        bool suitableForSatGround;     ///< true if window is viable for satellite-ground links
+        // Both are computed by ThzNtnMolecularAbsorption at zenith from three
+        // in-band samples (lower edge, center, upper edge):
+        // peakTransmittance = 10^(-A_min/10) is the best in-band sample and
+        // maxZenithAttenuation_dB = A_max the worst, so they are not exact
+        // inverses of each other unless the window is flat.
+        double peakTransmittance;      ///< best in-band zenith transmittance (0--1)
+        double maxZenithAttenuation_dB; ///< worst in-band one-way zenith gaseous attenuation (dB)
+        bool suitableForSatGround;     ///< true if maxZenithAttenuation_dB <= 20 dB
     };
 
     /**
      * \brief Return the five standard atmospheric windows.
      *
-     * This static method returns the primary transmission windows for
-     * satellite-ground THz links, derived from HITRAN radiative transfer
-     * simulations under midlatitude summer conditions.
+     * This static method returns the candidate transmission windows for
+     * satellite-ground THz links. The attenuation and transmittance fields
+     * are computed once by ThzNtnMolecularAbsorption (ITU-R P.676-13 Annex 1,
+     * P.835-6 mean annual global atmosphere, zenith) and cached.
      *
      * \return vector of five AtmosphericWindow descriptors
      */

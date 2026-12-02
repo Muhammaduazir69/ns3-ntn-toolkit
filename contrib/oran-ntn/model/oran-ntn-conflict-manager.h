@@ -34,6 +34,7 @@
 
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -62,11 +63,12 @@ enum class ConflictResolutionStrategy : uint8_t
  */
 struct PendingAction
 {
-    uint32_t xappId;
-    uint8_t xappPriority;
+    uint32_t xappId{0};
+    uint8_t xappPriority{0};
     E2RcAction action;
     Time submissionTime;
-    bool processed;
+    bool processed{false};
+    uint64_t id{0}; //!< unique per submitted action; copies under several indices share it
 };
 
 /**
@@ -108,6 +110,18 @@ class OranNtnConflictManager : public Object
     bool CheckAndResolve(uint32_t xappId, uint8_t xappPriority,
                           const E2RcAction& action);
 
+    /**
+     * \brief Why the most recent CheckAndResolve call rejected its action.
+     *
+     * \return the conflict that made the action lose, or std::nullopt when the
+     *         last call either allowed the action or rejected it because the
+     *         resource was locked by another xApp (a lock is not a conflict).
+     */
+    const std::optional<XappConflict>& GetLastRejectingConflict() const
+    {
+        return m_lastRejectingConflict;
+    }
+
     // ---- Conflict history ----
     std::vector<XappConflict> GetRecentConflicts(Time window) const;
     uint32_t GetTotalConflicts() const;
@@ -127,7 +141,8 @@ class OranNtnConflictManager : public Object
     /// Without this the A1_GUIDED arm was byte-identical to PRIORITY_BASED -
     /// five advertised strategies were three behaviors. A callback rather than a
     /// direct dependency keeps the conflict manager independent of the A1
-    /// interface object; the RIC wires them together.
+    /// interface object; the scenario wires them together (no helper or RIC does it by default,
+    /// so A1_GUIDED falls back to xApp priority until this is set).
     void SetA1PolicySource(Callback<std::vector<A1Policy>> src) { m_a1Source = src; }
 
     void LockResource(uint32_t xappId, const std::string& resourceType,
@@ -200,7 +215,10 @@ class OranNtnConflictManager : public Object
     // Conflict log
     std::deque<XappConflict> m_conflictLog;
     uint32_t m_totalConflicts;
+    uint64_t m_nextActionId{1};
     uint32_t m_maxLogSize;
+    std::optional<XappConflict> m_lastRejectingConflict; //!< see GetLastRejectingConflict
+
 };
 
 } // namespace ns3

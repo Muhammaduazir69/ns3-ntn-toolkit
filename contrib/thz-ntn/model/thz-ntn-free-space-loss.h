@@ -190,6 +190,25 @@ class ThzNtnFreeSpaceLoss : public SatFreeSpaceLoss
      */
     double GetLastPointingLoss_dB() const;
 
+    /// ISL evaluations whose straight ray passes through the Earth (a sphere
+    /// of the WGS-84 equatorial radius); these return kIslBlockedLossDb.
+    uint64_t GetIslEarthBlockedCount() const
+    {
+        return m_islBlocked;
+    }
+
+    /// ISL evaluations whose ray passes below 100 km (the ISL altitude
+    /// threshold) without hitting the Earth. Gaseous absorption along such a
+    /// grazing ray is not integrated; the count flags that the 0 dB is a lower
+    /// bound.
+    uint64_t GetIslGrazingCount() const
+    {
+        return m_islGrazing;
+    }
+
+    /// Loss (dB) added for an Earth-blocked inter-satellite ray.
+    static constexpr double kIslBlockedLossDb = 300.0;
+
     // ---- Trace sources ----
 
     /**
@@ -259,6 +278,8 @@ class ThzNtnFreeSpaceLoss : public SatFreeSpaceLoss
     mutable double m_lastWeather_dB;        ///< cached weather loss
     mutable double m_lastScintillation_dB;  ///< cached scintillation loss
     mutable double m_lastPointing_dB;       ///< cached pointing loss
+    mutable uint64_t m_islBlocked{0};       ///< Earth-blocked ISL evaluations
+    mutable uint64_t m_islGrazing{0};       ///< ISL rays below 100 km tangent height
 
     // ---- Constants ----
 

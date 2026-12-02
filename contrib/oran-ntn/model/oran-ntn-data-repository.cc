@@ -7,6 +7,7 @@
 #include "ns3/log.h"
 
 #ifdef HAVE_SQLITE3
+#include <limits>
 #include <sqlite3.h>
 #include <stdexcept>
 #endif
@@ -441,14 +442,21 @@ OranNtnSqliteDataRepository::GetKpmReportsForUe(uint32_t ueId,
         r.gnbId = static_cast<uint32_t>(sqlite3_column_int64(s, 1));
         r.isNtn = sqlite3_column_int(s, 2) != 0;
         r.ueId = static_cast<uint32_t>(sqlite3_column_int64(s, 3));
-        r.rsrp_dBm = sqlite3_column_double(s, 4);
-        r.sinr_dB = sqlite3_column_double(s, 5);
-        r.throughput_Mbps = sqlite3_column_double(s, 6);
-        r.latency_ms = sqlite3_column_double(s, 7);
-        r.elevation_deg = sqlite3_column_double(s, 8);
-        r.doppler_Hz = sqlite3_column_double(s, 9);
-        r.tte_s = sqlite3_column_double(s, 10);
-        r.prbUtilization = sqlite3_column_double(s, 11);
+        // SQLite stores a NaN double as NULL and reads NULL back as 0.0, which
+        // would turn "not measured" into a measured zero. Restore the NaN.
+        auto col = [s](int i) {
+            return sqlite3_column_type(s, i) == SQLITE_NULL
+                       ? std::numeric_limits<double>::quiet_NaN()
+                       : sqlite3_column_double(s, i);
+        };
+        r.rsrp_dBm = col(4);
+        r.sinr_dB = col(5);
+        r.throughput_Mbps = col(6);
+        r.latency_ms = col(7);
+        r.elevation_deg = col(8);
+        r.doppler_Hz = col(9);
+        r.tte_s = col(10);
+        r.prbUtilization = col(11);
         r.sliceId = static_cast<uint8_t>(sqlite3_column_int(s, 12));
         out.push_back(r);
     }

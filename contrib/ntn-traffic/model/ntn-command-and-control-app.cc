@@ -165,7 +165,7 @@ NtnCommandAndControlApp::SendTelemetry()
     hdr.SetTxTimestampNs(Simulator::Now().GetNanoSeconds());
     hdr.SetFiveQi(69); // TS 23.501: mission-critical delay-sensitive signalling
     hdr.SetSnssai(m_sst, m_sd);
-    hdr.SetQfi(69 & 0x3F);
+    hdr.SetQfi(NtnOranPayloadHeader::QfiOfFiveQi(69));
     hdr.SetSrcId(m_srcId);
     hdr.SetDstId(m_dstId);
     p->AddHeader(hdr);

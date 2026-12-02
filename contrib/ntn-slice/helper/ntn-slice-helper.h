@@ -51,11 +51,13 @@ class NtnSliceHelper
      * dBm over 20 MHz). Handheld SINR then sat above 30 dB, TBLER near 0 and
      * no packet was ever lost.
      *
-     * \p satPowerDbm < 0 on nr: TR 38.821 Set-1 terminal and payload
+     * \p satPowerDbm equal to -1 (the examples' default) or NaN means "not
+     * set". On nr that selects the TR 38.821 Set-1 terminal and payload
      * (NtnRealStackHelper::ApplyTr38821Set1Defaults; handheld 1T2R 0 dBi,
-     * NF 7 dB, 23 dBm; 34 dBW/MHz on S band). On mmwave (no TR 38.821 set for
-     * the FR2 bridge) a negative value keeps the backend's 55 dBm conducted.
-     * Any value >= 0 is the conducted power at the array input, as before.
+     * NF 7 dB, 23 dBm; 34, 40 or 59 dBW/MHz on S band by orbit class). On
+     * mmwave (no TR 38.821 set for the FR2 bridge) it keeps the backend's
+     * 55 dBm conducted. Any other value, negative ones included, is the
+     * conducted power in dBm at the array input.
      * Call after the carrier and bandwidth are set and before Build().
      * \return true when the Set-1 budget was applied.
      */

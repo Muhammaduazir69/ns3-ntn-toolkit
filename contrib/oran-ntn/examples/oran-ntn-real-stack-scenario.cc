@@ -14,7 +14,7 @@
  * scripted or teleported. UEs move under 3GPP TR 38.811 §6.1.1.1 class
  * mobility (real ns-3 MobilityModel).
  *
- *   serving LEO gNB (SGP4) --(real mmwave radio, measured SINR)--> TR 38.811 UEs
+ *   serving LEO gNB (SGP4) --(real nr or mmwave radio, measured SINR)--> TR 38.811 UEs
  *        |                                                            |
  *        +--> E2 node --> Near-RT RIC + xApps  <-- measured KPM + real-ephemeris
  *   candidate sats (SGP4): ephemeris-predicted handover targets    enrichment
@@ -100,7 +100,7 @@ main(int argc, char* argv[])
     }
 
     std::cout << "\n=== O-RAN NTN REAL-STACK scenario (real SGP4 orbits + TR 38.811 UEs) ===\n"
-              << "  serving cell: real mmwave NR link, " << numUes << " UEs\n"
+              << "  serving cell: real " << radio << " link, " << numUes << " UEs\n"
               << "  constellation: " << numSats << " SGP4 Walker sats @ " << altitudeKm << " km\n"
               << "  KPM: MEASURED PHY SINR + real-ephemeris enrichment (elev/Doppler/TTE)\n"
               << "  duration: " << duration << " s\n\n";

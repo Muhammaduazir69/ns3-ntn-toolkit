@@ -33,6 +33,12 @@ station to test the downlink scheduling performance.
 3. Using LSTM to predict the CQI and shipping back to ns-3.
 4. Using the feedback value for the next scheduling decision.
 
+The script returns the LSTM prediction only while the model beats the delayed
+CQI on the recent window (weighted MSE of the prediction at most 0.6 times that
+of the delayed value); otherwise it returns the delayed CQI. Setting
+`not_train = True` in `run_online_lstm.py` returns the delayed CQI for the whole
+run, which is the baseline without prediction.
+
 The scheduler type is Round-Robin, which means that every user has an equal number of times being scheduled.
 We mainly concern the total throughput as the performance metric.
 

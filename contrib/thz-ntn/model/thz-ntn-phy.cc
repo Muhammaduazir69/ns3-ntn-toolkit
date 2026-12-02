@@ -25,6 +25,9 @@
 #include <ns3/uinteger.h>
 
 #include <ns3/mmwave-amc.h>
+
+#include <algorithm>
+#include <vector>
 #include <ns3/mmwave-interference.h>
 #include <ns3/mmwave-phy-mac-common.h>
 
@@ -232,17 +235,13 @@ ThzNtnPhy::CreateNoisePsd() const
     // Shot noise PSD: 2 * q * I_photo (W/Hz) for direct-detection receivers
     double shotNoisePsd = 2.0 * ELECTRON_CHARGE * PHOTO_CURRENT_A;
 
-    // Hardware impairment noise contribution
-    double hwNoisePsd = 0.0;
-    if (m_hwImpairments != nullptr)
-    {
-        // Hardware impairment noise is proportional to thermal noise * kappa^2
-        double kappaSq = m_hwImpairments->ComputeEvmTotal();
-        kappaSq *= kappaSq; // square the EVM to get kappa^2
-        hwNoisePsd = kappaSq * thermalNoisePsd;
-    }
-
-    double totalNoisePsd = thermalNoisePsd + shotNoisePsd + hwNoisePsd;
+    // Hardware impairments are NOT noise: their distortion scales with the
+    // received signal (kappa^2 P_rx, Schenk 2008; Bjornson et al. 2014), so
+    // ComputeSinrFromSpectrum() adds them per sub-band. They used to be
+    // added here as kappa^2 times the THERMAL noise, which made a 10 % EVM
+    // a 0.04 dB effect at any SNR instead of a 20 dB SNDR ceiling.
+    const double hwNoisePsd = 0.0;
+    double totalNoisePsd = thermalNoisePsd + shotNoisePsd;
 
     Values::iterator vit = noisePsd->ValuesBegin();
     for (; vit != noisePsd->ValuesEnd(); ++vit)
@@ -272,9 +271,17 @@ ThzNtnPhy::ComputeSinrFromSpectrum(Ptr<const SpectrumValue> rxPsd,
     NS_ASSERT_MSG(rxPsd != nullptr, "rxPsd must not be null");
     NS_ASSERT_MSG(noisePsd != nullptr, "noisePsd must not be null");
 
+    double hwKappaSq = 0.0;
+    if (m_hwImpairments != nullptr)
+    {
+        const double evm = m_hwImpairments->ComputeEvmTotal();
+        hwKappaSq = evm * evm;
+    }
+
     // Compute per-sub-band SINR and apply EESM mapping
     uint32_t numBands = 0;
     double sumExpNegSinr = 0.0;
+    std::vector<double> sinrs;
     double totalRxPower_W = 0.0;
     double totalInterference_W = 0.0;
     double subBandWidth = m_bandwidthHz / m_numSubBands;
@@ -302,11 +309,12 @@ ThzNtnPhy::ComputeSinrFromSpectrum(Ptr<const SpectrumValue> rxPsd,
         totalRxPower_W += rxPower;
         totalInterference_W += ifPower;
 
-        double sinrLinear = rxPower / (noisePower + ifPower);
+        // Transceiver distortion, proportional to the signal (SNDR model).
+        const double hwPower = rxPower * hwKappaSq;
+        double sinrLinear = rxPower / (noisePower + ifPower + hwPower);
         if (sinrLinear > 0.0)
         {
-            // EESM: sum of exp(-SINR_i / beta)
-            sumExpNegSinr += std::exp(-sinrLinear / EESM_BETA);
+            sinrs.push_back(sinrLinear);
             numBands++;
         }
 
@@ -314,11 +322,19 @@ ThzNtnPhy::ComputeSinrFromSpectrum(Ptr<const SpectrumValue> rxPsd,
         ++noiseIt;
     }
 
-    // Effective SINR via EESM
+    // Effective SINR via EESM, -beta ln(mean exp(-s_i / beta)), evaluated
+    // around the smallest s_i: exp(-s / beta) underflowed to 0 for s above
+    // about 745 beta (28.7 dB with beta = 1), and the PHY then reported
+    // -100 dB for its best links.
     double effectiveSinr_dB = -100.0;
-    if (numBands > 0 && sumExpNegSinr > 0.0)
+    if (numBands > 0)
     {
-        double effectiveSinrLinear = -EESM_BETA * std::log(sumExpNegSinr / numBands);
+        const double sMin = *std::min_element(sinrs.begin(), sinrs.end());
+        for (double sv : sinrs)
+        {
+            sumExpNegSinr += std::exp(-(sv - sMin) / EESM_BETA);
+        }
+        double effectiveSinrLinear = sMin - EESM_BETA * std::log(sumExpNegSinr / numBands);
         if (effectiveSinrLinear > 0.0)
         {
             effectiveSinr_dB = 10.0 * std::log10(effectiveSinrLinear);
@@ -460,12 +476,15 @@ ThzNtnPhy::GetSpectralEfficiencyFromMcs(uint8_t mcs) const
     }
 
     // Fallback: approximate SE from MCS index
-    // Using NR Table 5.1.3.1-1 approximate values
+    // TS 38.214 Table 5.1.3.1-1 (MCS index table 1, 64QAM), spectral
+    // efficiency of MCS 0 to 28. MCS 17 (64QAM, R = 438/1024, 2.5664) was
+    // missing, which shifted MCS 17 to 27 by one row and gave MCS 28 an
+    // efficiency (5.8906) that is not in the table.
     static const double approxSe[] = {
         0.2344, 0.3066, 0.3770, 0.4902, 0.6016, 0.7402, 0.8770, 1.0273,
         1.1758, 1.3262, 1.3281, 1.4766, 1.6953, 1.9141, 2.1602, 2.4063,
-        2.5703, 2.7305, 3.0293, 3.3223, 3.6094, 3.9023, 4.2129, 4.5234,
-        4.8164, 5.1152, 5.3320, 5.5547, 5.8906
+        2.5703, 2.5664, 2.7305, 3.0293, 3.3223, 3.6094, 3.9023, 4.2129,
+        4.5234, 4.8164, 5.1152, 5.3320, 5.5547
     };
     uint8_t idx = std::min(mcs, static_cast<uint8_t>(28));
     return approxSe[idx];
@@ -608,16 +627,9 @@ ThzNtnPhy::ComputeNoiseFloor_dBm() const
     // Shot noise: 2 * q * I_photo * B
     double shotNoise_W = 2.0 * ELECTRON_CHARGE * PHOTO_CURRENT_A * m_bandwidthHz;
 
-    // Hardware impairment noise
-    double hwNoise_W = 0.0;
-    if (m_hwImpairments != nullptr)
-    {
-        double kappaSq = m_hwImpairments->ComputeEvmTotal();
-        kappaSq *= kappaSq;
-        hwNoise_W = kappaSq * thermalNoise_W;
-    }
-
-    double totalNoise_W = thermalNoise_W + shotNoise_W + hwNoise_W;
+    // Hardware impairments scale with the signal, not with the noise; they
+    // are applied in ComputeSinrFromSpectrum() (see CreateNoisePsd()).
+    double totalNoise_W = thermalNoise_W + shotNoise_W;
 
     // Convert to dBm
     double noiseFloor_dBm = 10.0 * std::log10(totalNoise_W * 1000.0);

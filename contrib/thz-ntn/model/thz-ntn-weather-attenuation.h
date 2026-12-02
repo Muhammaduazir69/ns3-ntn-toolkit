@@ -10,6 +10,8 @@
 #ifndef THZ_NTN_WEATHER_ATTENUATION_H
 #define THZ_NTN_WEATHER_ATTENUATION_H
 
+#include "thz-ntn-itu-recommendations.h"
+
 #include <ns3/object.h>
 
 #include <string>
@@ -40,15 +42,15 @@ namespace ns3
  * \f[
  *   \gamma_R = k \cdot R^{\alpha} \quad \text{(dB/km)}
  * \f]
- * where \f$k\f$ and \f$\alpha\f$ are frequency-dependent coefficients
- * interpolated from a lookup table spanning 1--1000 GHz.
+ * where \f$k\f$ and \f$\alpha\f$ are the ITU-R P.838-3 closed-form
+ * coefficients (1--1000 GHz, circular polarization).
  *
- * The effective slant path length through the rain cell follows ITU-R P.530:
- * \f[
- *   L_s = \frac{h_R - h_S}{\sin(\theta)}
- * \f]
- * where \f$h_R\f$ is the rain height (ITU-R P.839), \f$h_S\f$ is the station
- * height, and \f$\theta\f$ is the elevation angle.
+ * The slant-path attenuation is \f$\gamma_R L_E\f$ with the effective path
+ * length \f$L_E\f$ of ITU-R P.618-13 Section 2.2.1.1 (steps 1 to 9, horizontal
+ * reduction and vertical adjustment factors), evaluated by
+ * itu::Itu618LossModel from the station height \f$h_S\f$ up to the rain
+ * height \f$h_R\f$. The path method is validated to 55 GHz; above that the
+ * term is an extrapolation and is flagged (WasLastRainExtrapolated()).
  *
  * \section weather_fog Fog/Cloud Attenuation (ITU-R P.840 Extended)
  *
@@ -105,8 +107,9 @@ class ThzNtnWeatherAttenuation : public Object
     /**
      * \brief Compute rain attenuation along the slant path.
      *
-     * Uses ITU-R P.838 extended coefficients for THz and the effective
-     * slant path length through the rain cell.
+     * Uses the ITU-R P.838-3 specific attenuation and the ITU-R P.618-13
+     * Section 2.2.1.1 effective path length (itu::Itu618LossModel), from the
+     * StationHeight attribute up to the rain height.
      *
      * \param freqHz      operating frequency in Hz.
      * \param elevationDeg elevation angle in degrees (0--90).
@@ -116,6 +119,20 @@ class ThzNtnWeatherAttenuation : public Object
     double ComputeRainAttenuation_dB(double freqHz,
                                      double elevationDeg,
                                      double rainRate_mm_h) const;
+
+    /**
+     * \brief Same, with the altitude of the lower end of the path given by
+     *        the caller (km above mean sea level) instead of the StationHeight
+     *        attribute. Returns 0 when that end is above the rain height.
+     */
+    double ComputeRainAttenuation_dB(double freqHz,
+                                     double elevationDeg,
+                                     double rainRate_mm_h,
+                                     double stationHeight_km) const;
+
+    /// Altitude (km) above which the near-surface fog, snow and dust layers
+    /// are not applied to a path (nominal tropopause).
+    static constexpr double kWeatherLayerTopKm = 10.0;
 
     // --- Fog/cloud attenuation ---
 
@@ -203,6 +220,16 @@ class ThzNtnWeatherAttenuation : public Object
      */
     double ComputeTotalWeatherLoss_dB(double freqHz,
                                       double elevationDeg) const;
+
+    /**
+     * \brief Same, for a path whose lower end is at \p lowerAlt_km (km above
+     *        mean sea level). Rain is integrated from max(StationHeight,
+     *        lowerAlt_km); fog, snow and dust are dropped when that altitude
+     *        is at or above kWeatherLayerTopKm.
+     */
+    double ComputeTotalWeatherLoss_dB(double freqHz,
+                                      double elevationDeg,
+                                      double lowerAlt_km) const;
 
     // --- Setters ---
 
@@ -334,17 +361,6 @@ class ThzNtnWeatherAttenuation : public Object
     double GetRainHeight() const;
 
     /**
-     * \brief Compute the effective slant path length through the rain layer.
-     *
-     * \param elevationDeg elevation angle in degrees.
-     * \param rainHeight_km rain height in km.
-     * \return effective path length in km.
-     */
-    double ComputeRainSlantPath(double elevationDeg,
-                                double rainHeight_km,
-                                double rainRate_mm_h) const;
-
-    /**
      * \brief Compute K_l (specific attenuation coefficient for liquid water)
      *        using the Debye relaxation model.
      *
@@ -393,6 +409,8 @@ class ThzNtnWeatherAttenuation : public Object
     bool m_enableFog;              ///< flag to enable fog/cloud attenuation
     bool m_enableSnow;             ///< flag to enable snow attenuation
     bool m_enableDust;             ///< flag to enable dust attenuation
+    /// ITU-R P.618-13 Section 2.2.1.1 slant-path method the rain term delegates to.
+    Ptr<itu::Itu618LossModel> m_p618;
     ClimateRegion m_climateRegion; ///< climate region for rain height
     double m_stationHeight;        ///< ground station height in km ASL
     double m_temperature;          ///< ambient temperature in Kelvin

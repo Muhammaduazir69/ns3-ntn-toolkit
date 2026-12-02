@@ -369,6 +369,53 @@ class A2gPathLossSpotCheckTest : public TestCase
     }
 };
 
+/// TR 38.901 ground branch used below the aerial height threshold.
+/// Normal path: beyond the breakpoint d'BP = 4 (hBS - 1)(hUT - 1) fc / c the
+/// PL2 slope applies (the actual heights were used before, which put the
+/// breakpoint at 1000 m instead of 320 m and removed about 9 dB at 1 km).
+/// Failure path: inside the breakpoint PL1 is unchanged, and the UMa LOS
+/// probability carries the C'(hUT) factor only above 13 m.
+class A2gGroundBreakpointTest : public TestCase
+{
+  public:
+    A2gGroundBreakpointTest()
+        : TestCase("TR 38.901 ground branch: effective-height breakpoint and UMa C'(hUT) LOS term")
+    {
+    }
+
+    void DoRun() override
+    {
+        using A2 = A2gChannelTr36777;
+        // UMa, hBS 25 m, hUT 1.5 m, 2 GHz: d'BP = 4 x 24 x 0.5 x fc / c = 320.2 m.
+        // d3D = 1000 m: PL2 = 28 + 120 + 6.02 - 9 log10(320.2^2 + 23.5^2) = 108.90 dB.
+        NS_TEST_ASSERT_MSG_EQ_TOL(A2::PathLossDb(A2gScenario::UMa_AV, A2gLink::LOS, 1000.0, 2.0, 1.5),
+                                  108.90,
+                                  0.05,
+                                  "UMa LOS beyond the breakpoint");
+        // d3D = 200 m is inside it: PL1 = 28 + 22 log10(200) + 6.02 = 84.64 dB.
+        NS_TEST_ASSERT_MSG_EQ_TOL(A2::PathLossDb(A2gScenario::UMa_AV, A2gLink::LOS, 200.0, 2.0, 1.5),
+                                  84.64,
+                                  0.05,
+                                  "UMa LOS inside the breakpoint");
+        // UMi, hBS 10 m, hUT 1.5 m: d'BP = 120.1 m; d3D = 500 m:
+        // PL2 = 32.4 + 40 log10(500) + 6.02 - 9.5 log10(120.1^2 + 8.5^2) = 106.85 dB.
+        NS_TEST_ASSERT_MSG_EQ_TOL(A2::PathLossDb(A2gScenario::UMi_AV, A2gLink::LOS, 500.0, 2.0, 1.5),
+                                  106.85,
+                                  0.05,
+                                  "UMi LOS beyond the breakpoint");
+        // TR 38.901 Table 7.4.2-1, UMa, d2D = 100 m: 0.3477 up to 13 m, and
+        // 0.3477 x (1 + 0.95^1.5 x 1.25 x exp(-100/150)) = 0.5543 at 22.5 m.
+        NS_TEST_ASSERT_MSG_EQ_TOL(A2::LosProbability(A2gScenario::UMa_AV, 100.0, 13.0),
+                                  0.3477,
+                                  1e-3,
+                                  "no C' term up to 13 m");
+        NS_TEST_ASSERT_MSG_EQ_TOL(A2::LosProbability(A2gScenario::UMa_AV, 100.0, 22.5),
+                                  0.5543,
+                                  1e-3,
+                                  "C' term at 22.5 m");
+    }
+};
+
 class A2gLosProbabilityMonotonicTest : public TestCase
 {
   public:
@@ -551,13 +598,15 @@ class OpenSkyImporterParseTest : public TestCase
 
         const auto& dlh = traces.at("4ca7b7");
         NS_TEST_ASSERT_MSG_EQ(dlh.samples.size(), 7u, "DLH123 has 7 samples");
-        // First sample must match the CSV (lat=52, lon=9, alt=1500).
+        // First sample must match the CSV (lat=52, lon=9, baro 1500 m,
+        // geo 1505 m). Audit 2: the GNSS geoaltitude is used when present,
+        // because a slant range needs geometric height, not pressure altitude.
         NS_TEST_ASSERT_MSG_EQ_TOL(dlh.samples.front().lat_deg, 52.0, 1e-9,
                                   "first lat");
         NS_TEST_ASSERT_MSG_EQ_TOL(dlh.samples.front().lon_deg, 9.0, 1e-9,
                                   "first lon");
-        NS_TEST_ASSERT_MSG_EQ_TOL(dlh.samples.front().alt_m, 1500.0, 1e-6,
-                                  "first alt (baro)");
+        NS_TEST_ASSERT_MSG_EQ_TOL(dlh.samples.front().alt_m, 1505.0, 1e-6,
+                                  "first alt (geoaltitude)");
         // Last sample: lon should have moved ~ 0.162° east.
         NS_TEST_ASSERT_MSG_GT(dlh.samples.back().lon_deg,
                               dlh.samples.front().lon_deg,
@@ -709,8 +758,9 @@ class OpenSkySimulatorTimeReplayTest : public TestCase
         Ptr<sagin::OpenSkyMobilityModel> mob =
             CreateObject<sagin::OpenSkyMobilityModel>();
         mob->SetTrace(dlh);
-        // Reference at the trace start (lat=52, lon=9, alt=1500).
-        mob->SetReference(52.0, 9.0, 1500.0);
+        // Reference at the trace start (lat=52, lon=9, geoaltitude 1505 m;
+        // the model uses the GNSS height when the row carries one).
+        mob->SetReference(52.0, 9.0, 1505.0);
         mob->SetTraceTimeOffsetSeconds(dlh.TStart());
 
         std::vector<TraceSample> samples;
@@ -2104,6 +2154,92 @@ class A2gStochasticFadingTest : public TestCase
 
 
 // ---------------------------------------------------------------------------
+// Audit 1129 MINOR-5/6: the A2G LOS state and shadow fading are spatially
+// correlated (TR 38.901 exponential autocorrelation), not redrawn
+// independently at every DecorrelationDistanceM step; MultiLayerRouter
+// elevation of ECEF positions uses the ellipsoid normal.
+// ---------------------------------------------------------------------------
+class A2gSpatialCorrelationTest : public TestCase
+{
+  public:
+    A2gSpatialCorrelationTest()
+        : TestCase("A2G prop model: LOS state is spatially correlated; router ECEF elevation")
+    {
+    }
+
+    void DoRun() override
+    {
+        // 400 UAVs at 60 m, 2 km from a 25 m gNB (UMa-AV, P_LOS = 0.62). At
+        // t = 1 s each UAV moves 11 m, one step past the 10 m update distance.
+        // An independent redraw flips the LOS state with probability
+        // 2 p (1 - p) = 0.47; with the 50 m LOS-state correlation distance
+        // (rho = exp(-11/50) = 0.80) the flip probability is about 0.2.
+        Ptr<SaginA2gPropagationLossModel> loss = CreateObject<SaginA2gPropagationLossModel>();
+        loss->SetScenario(A2gScenario::UMa_AV);
+        loss->SetFrequencyGHz(2.0);
+        loss->SetAttribute("ApplyShadowFading", BooleanValue(false));
+        loss->AssignStreams(321);
+        const int N = 400;
+        std::vector<Ptr<ConstantPositionMobilityModel>> gs;
+        std::vector<Ptr<ConstantPositionMobilityModel>> us;
+        std::vector<double> before(N);
+        std::vector<double> after(N);
+        for (int i = 0; i < N; ++i)
+        {
+            auto g = CreateObject<ConstantPositionMobilityModel>();
+            g->SetPosition(Vector{0, 0, 25.0});
+            auto u = CreateObject<ConstantPositionMobilityModel>();
+            u->SetPosition(Vector{2000.0, 0, 60.0});
+            gs.push_back(g);
+            us.push_back(u);
+        }
+        Simulator::Schedule(Seconds(0.5), [&]() {
+            for (int i = 0; i < N; ++i)
+            {
+                before[i] = loss->CalcRxPower(30.0, gs[i], us[i]);
+            }
+        });
+        Simulator::Schedule(Seconds(1.0), [&]() {
+            for (int i = 0; i < N; ++i)
+            {
+                us[i]->SetPosition(Vector{2000.0, 11.0, 60.0});
+                after[i] = loss->CalcRxPower(30.0, gs[i], us[i]);
+            }
+        });
+        Simulator::Run();
+        Simulator::Destroy();
+        int flips = 0;
+        for (int i = 0; i < N; ++i)
+        {
+            // LOS and NLOS differ by more than 10 dB here; the 11 m move
+            // changes the path loss by well under 1 dB.
+            flips += (std::abs(after[i] - before[i]) > 5.0) ? 1 : 0;
+        }
+        const double pLos = A2gChannelTr36777::LosProbability(A2gScenario::UMa_AV, 2000.0, 60.0);
+        const double iidFlip = 2.0 * pLos * (1.0 - pLos);
+        NS_TEST_ASSERT_MSG_GT(flips, 0, "the state is advanced, not frozen");
+        NS_TEST_ASSERT_MSG_LT(flips / double(N),
+                              0.7 * iidFlip,
+                              "an 11 m move must not redraw the LOS state independently");
+
+        // Router elevation on ECEF positions: a satellite 550 km straight up
+        // from a station at 45 deg latitude is at 90 deg about the ellipsoid
+        // normal (the flat atan2 formula gave a meaningless value here).
+        const double lat = 45.0 * M_PI / 180.0;
+        const double a = 6378137.0;
+        const double e2 = 6.69437999014e-3;
+        const double nRad = a / std::sqrt(1.0 - e2 * std::sin(lat) * std::sin(lat));
+        const Vector gsE(nRad * std::cos(lat), 0.0, nRad * (1.0 - e2) * std::sin(lat));
+        const Vector upN(std::cos(lat), 0.0, std::sin(lat));
+        const Vector satE(gsE.x + 550e3 * upN.x, 0.0, gsE.z + 550e3 * upN.z);
+        NS_TEST_ASSERT_MSG_EQ_TOL(MultiLayerRouter::ElevationDeg(gsE, satE),
+                                  90.0,
+                                  1e-3,
+                                  "ECEF elevation about the ellipsoid normal");
+    }
+};
+
+// ---------------------------------------------------------------------------
 // Audit gap G3: the router's chosen path must ACTUATE the data plane. Build a
 // real IPv4 forwarding topology with two parallel LEO relays:
 //
@@ -2783,7 +2919,9 @@ class NtnSaginTestSuite : public TestSuite
         AddTestCase(new UavPatrolReturnsToStartTest, TestCase::Duration::QUICK);
         AddTestCase(new A2gPathLossSpotCheckTest, TestCase::Duration::QUICK);
         AddTestCase(new A2gLosProbabilityMonotonicTest, TestCase::Duration::QUICK);
+        AddTestCase(new A2gGroundBreakpointTest, TestCase::Duration::QUICK);
         AddTestCase(new A2gStochasticFadingTest, TestCase::Duration::QUICK);
+        AddTestCase(new A2gSpatialCorrelationTest, TestCase::Duration::QUICK);
         AddTestCase(new MultiLayerRouterConvergesTest, TestCase::Duration::QUICK);
         AddTestCase(new RouterGatesDataPlaneTest, TestCase::Duration::QUICK);
         AddTestCase(new AeronauticalReachesArrivalTest, TestCase::Duration::QUICK);

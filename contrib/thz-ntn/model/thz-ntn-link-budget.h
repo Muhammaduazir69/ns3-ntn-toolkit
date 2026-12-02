@@ -198,6 +198,21 @@ class ThzNtnLinkBudget : public Object
                                        double bandwidthHz,
                                        double noiseFigureDb) const;
 
+    /**
+     * \brief Same, at an explicit carrier frequency instead of the
+     *        DefaultFrequency attribute (used by the presets, which each carry
+     *        their own carrier).
+     * \param freqHz carrier frequency in Hz
+     */
+    LinkBudgetResult ComputeLinkBudget(Ptr<MobilityModel> tx,
+                                       Ptr<MobilityModel> rx,
+                                       double txPowerDbm,
+                                       double txGainDbi,
+                                       double rxGainDbi,
+                                       double bandwidthHz,
+                                       double noiseFigureDb,
+                                       double freqHz) const;
+
     // ---- Legacy parameter-based computation ----
 
     /**

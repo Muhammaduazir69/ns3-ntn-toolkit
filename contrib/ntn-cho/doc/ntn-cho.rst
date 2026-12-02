@@ -23,6 +23,18 @@ measurements with a MAC-CE-style fast switch) and trajectory-predictive
 CHO (PCHO), with optional RACH-less execution from ephemeris/GNSS
 timing-advance pre-compensation.
 
+Two of the standardized conditions have a fallback. CondEventD1 measures
+against the fixed reference locations of TS 38.331 5.5.4.15 when
+``ChoConfig::d1UseFixedReferenceLocations`` is set with
+``d1ReferenceLocation1`` / ``d1ReferenceLocation2``; left unset it uses the
+live beam center of each cell, which moves with the satellite. CondEventT1
+evaluates the absolute window when ``ChoConfig::t1ThresholdEpoch`` is
+non-zero; left at zero it is a serving-cell time-to-exit test. Only
+``ntn-cho-tte-campaign`` configures the absolute T1 epoch; the packet-level
+examples run both on the fallbacks. The evaluation is a network-side decision
+model: no conditional reconfiguration is signalled and no UE-side procedure
+evaluates the conditions.
+
 Orbit propagation and the Walker constellation geometry are **consumed**,
 not implemented here. ``NtnOrbitPredictor`` reads any ns-3
 ``MobilityModel`` registered with ``SetKinematicsSource()``; the
@@ -33,8 +45,8 @@ Vallado SGP4). The SNS3 ``satellite`` module's ``SatSGP4MobilityModel`` and
 antenna-gain-pattern grids are used only by scenarios that do not register a
 kinematics source and do not select the analytic beam.
 The real-stack examples additionally use the sibling toolkit modules
-``ntn-traffic`` (``NtnRealStackHelper`` — a real mmwave NR NTN cell with
-measured traffic) and ``ntn-constellation`` (``Sgp4MobilityModel`` +
+``ntn-traffic`` (``NtnRealStackHelper``: real NR NTN cells with measured
+traffic, on the 5G-LENA ``nr`` backend by default and ``mmwave`` optionally) and ``ntn-constellation`` (``Sgp4MobilityModel`` +
 ``WalkerConstellation``).
 
 Model description
@@ -152,31 +164,44 @@ Output
 the matching GeoJSON layers, and ``kpi_summary.txt``.  The real-stack
 examples write a ``sim_health.csv`` (via
 ``NtnRealStackHelper::WriteHealthReport()``) whose SINR/TBLER carry
-mmwave PHY-trace provenance, and print measured-KPI summaries to stdout.
+PHY-trace provenance, and print measured-KPI summaries to stdout.
 
 Examples
 ~~~~~~~~
 
-* ``ntn-cho-leo-basic.cc`` — smoke test on a real mmwave NR NTN cell:
-  SGP4 serving satellite, TR 38.811 UEs, CHO fed the measured SINR.
-* ``ntn-cho-full-constellation.cc`` — multi-satellite Walker
-  constellation; ``--algorithm=a3|location|time|tte-aware``.
-* ``ntn-cho-handover-traffic.cc`` — real UDP downlink across a CHO
-  handover between two SGP4 satellites on a real mmwave cell;
-  ``--trigger=tte-aware|ltm|pcho|a3|d1|t1|elevation|ta`` selects the
-  mechanism (the last five are the standardized 3GPP NTN classes) and
+* ``ntn-cho-leo-basic.cc``: smoke test on two real NR NTN cells (``nr``
+  backend by default): SGP4 serving satellite and its approaching neighbor,
+  TR 38.811 UEs, CHO fed the measured SINR; the default ``tte-aware`` run
+  executes one X2 handover.
+* ``ntn-cho-full-constellation.cc``: one serving satellite plus
+  ``--numCandidates`` approaching in-plane neighbors of a Walker shell as
+  real cells; UE 0 runs the CHO on a 5 s tick;
+  ``--algorithm=tte-aware|a3|location|d2|time|elevation``.
+* ``ntn-cho-handover-traffic.cc``: real UDP downlink across a CHO
+  handover between two SGP4 satellites on real NR cells;
+  ``--trigger=tte-aware|ltm|pcho|a3|d1|t1|d2|elevation|ta`` selects the
+  mechanism (``t1`` and ``d1`` run on their fallbacks here) and
   ``--rachLess=1`` enables RACH-less execution.
-* ``ntn-cho-real-stack.cc`` — real-stack flagship; TTE-aware / LTM /
-  PCHO decided on the measured mmwave SINR over real orbital dynamics.
+* ``ntn-cho-tte-campaign.cc``: constellation-scale system-level campaign
+  (link budget per terminal and satellite, no packets), the one example that
+  configures the absolute CondEventT1 epoch.
+* ``ntn-cho-real-stack.cc``: real-stack flagship; PCHO (default), TTE-aware,
+  LTM or a standardized class decided on the measured SINR over real orbital
+  dynamics.
 * ``ntn-realistic-mobility-demo.cc`` — seven-class UE mobility demo.
 
 Testing
 -------
 
-Two suites ship with the module:
+Three suites ship with the module (``ntn-cho`` registers 41 cases,
+``ntn-cho-depth`` 8 and ``ntn-standards-validation`` 4):
 
 * ``ntn-cho`` (``test/ntn-cho-test-suite.cc``) — unit tests for the CHO
   algorithm, the CHO state machine, and the NTN measurement model.
+* ``ntn-cho-depth`` (``test/ntn-cho-depth-test.cc``): CondEvent IE
+  conformance, the handover KPI recorder on a scripted timeline and on a
+  real ``nr`` handover, measurement-model reference and geometry sweeps,
+  CondEvents on a moving UE, visibility from kinematics sources.
 * ``ntn-standards-validation``
   (``test/ntn-standards-validation-test.cc``) — validates the mobility
   architecture against official orbital theory rather than against
@@ -192,6 +217,7 @@ Two suites ship with the module:
 .. sourcecode:: bash
 
    ./test.py -s ntn-cho
+   ./test.py -s ntn-cho-depth
    ./test.py -s ntn-standards-validation
 
 References

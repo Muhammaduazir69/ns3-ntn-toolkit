@@ -35,6 +35,7 @@
 #include "ns3/udp-socket-factory.h"
 #include "ns3/uinteger.h"
 
+#include <set>
 #include <vector>
 
 using namespace ns3;
@@ -102,6 +103,18 @@ class NtnOranHeaderRoundTripTest : public TestCase
         NS_TEST_ASSERT_MSG_EQ(+rx.GetSst(), 2, "sst");
         NS_TEST_ASSERT_MSG_EQ(rx.GetSd(), 0xABCDEFu, "sd");
         NS_TEST_ASSERT_MSG_EQ(+rx.GetQfi(), 61, "qfi");
+        // Default QFI of a 5QI: identity up to 63, and no two standardized 5QIs share one
+        // (5QI & 0x3F gave 65 the QFI of 1, 69 that of 5, 73 that of 9).
+        using H = NtnOranPayloadHeader;
+        NS_TEST_ASSERT_MSG_EQ(+H::QfiOfFiveQi(9), 9, "5QI 9 keeps QFI 9");
+        NS_TEST_ASSERT_MSG_EQ(+H::QfiOfFiveQi(82), 48, "5QI 82 maps to QFI 48");
+        std::set<uint8_t> seen;
+        for (uint8_t q : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 65, 66, 67, 69, 70, 71, 72, 73, 74, 75,
+                          76, 79, 80, 82, 83, 84, 85, 86, 87, 88, 89, 90})
+        {
+            NS_TEST_ASSERT_MSG_EQ(seen.insert(H::QfiOfFiveQi(q)).second, true, "QFI collision");
+            NS_TEST_ASSERT_MSG_LT(+H::QfiOfFiveQi(q), 64, "QFI is 6 bits");
+        }
         NS_TEST_ASSERT_MSG_EQ(rx.GetSrcId(), 4321, "srcId");
         NS_TEST_ASSERT_MSG_EQ(rx.GetDstId(), 8765, "dstId");
     }
