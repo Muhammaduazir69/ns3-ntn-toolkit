@@ -1,87 +1,38 @@
+<p align="center">
+  <img src="doc/figures/ntn-traffic-icon.webp" alt="ntn-traffic module icon" width="96" height="96"/>
+</p>
+
 <h1 align="center">ntn-traffic</h1>
 
 <p align="center"><strong>The real-stack spine: a 5G NR NTN data plane under satellite mobility, with every KPI measured in band</strong></p>
 
 <p align="center">
-  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-blue.svg" alt="ns-3.49"/></a>
-  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
-  <img src="https://img.shields.io/badge/3GPP-TR%2038.811%20%7C%20TR%2038.821-orange.svg" alt="3GPP TR 38.811 and TR 38.821"/>
-  <img src="https://img.shields.io/badge/backends-mmWave%20%7C%205G--LENA%20nr-purple.svg" alt="mmWave and 5G-LENA nr backends"/>
-  <img src="https://img.shields.io/badge/examples-11-informational.svg" alt="11 examples"/>
-</p>
-
-<p align="center">
+  <a href="https://6g-ntn.live">Live demo</a>
+  &nbsp;·&nbsp;
+  <a href="https://6g-ntn.live/simulator">Simulator</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">Toolkit</a>
-  &nbsp;|&nbsp;
+  &nbsp;·&nbsp;
   <a href="https://muhammaduazir69.github.io/ns3-ntn-toolkit/modules/ntn-traffic/">Docs</a>
-  &nbsp;|&nbsp;
+  &nbsp;·&nbsp;
   <a href="INSTALL.md">Install</a>
-  &nbsp;|&nbsp;
-  <a href="#examples">Examples</a>
-  &nbsp;|&nbsp;
-  <a href="#results">Results</a>
 </p>
-
----
-
-## Why this module
-
-Most satellite network studies compute their KPIs from a closed form: slant range over the speed of light for latency, a Shannon bound for throughput, a threshold for loss. That is fast, and it makes the mechanism under study impossible to falsify, because the KPI cannot disagree with the model that produced it. `ntn-traffic` exists so that it can disagree.
-
-`NtnRealStackHelper` assembles a genuine NR cell, either the mmWave backend or 5G-LENA `nr` at FR1, and puts it under satellite mobility: a real SpectrumPhy, an LDPC error model, RLC and PDCP with timers relaxed to the slant round trip, RRC, and an EPC with GTP tunneling. Delay, jitter and loss then come from an in-band header that carries a sequence number and a transmit timestamp through the tunnel, so they are properties of packets that crossed the radio stack. By default the service-link propagation delay is not on the radio channel: it is added to the backhaul leg as one mean over the UEs, so the application delay carries the slant while HARQ, CQI and random-access timing stay terrestrial (`ntn_timing_model` in `sim_health.csv` says which mode a run used). Every scenario writes a health record that labels each KPI as measured, modeled or configured, so a reader can tell the difference without reading the code. This module is the spine the other toolkit modules build their examples on, which is why it ships only inside the toolkit tree.
-
-## System design
 
 <p align="center">
-  <img src="doc/figures/ntn_traffic_architecture.png" alt="ntn-traffic architecture: NtnRealStackHelper, NR cell, channel models, ORAN applications, flow monitor" width="100%"/>
+  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-0F766E" alt="ns-3.49"/></a>
+  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-4A5872" alt="GPL-2.0"/></a>
+  <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-B45309" alt="DOI 10.1109/OJCOMS.2026.3745010"/></a>
 </p>
 
-<p align="center"><em>Figure 1. The caller supplies satellite and ground nodes that already carry mobility, plus any module physics; <code>NtnRealStackHelper</code> builds the NR NTN cell and chains the NTN channel models onto it. ORAN applications carry their QoS identity and timestamps in band through GTP, and <code>NtnOranAiFlowMonitor</code> turns the flows into KPM series for oran-ntn, ns3-ai-ntn and the exporters. Source: <code>doc/figures/make_architecture.py</code>.</em></p>
+<p align="center"><sub>Part of <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">ns3-ntn-toolkit</a>: ns-3.49 with 5G-LENA v5.2 and 14 NTN modules. Run the examples in the browser at <a href="https://6g-ntn.live">6g-ntn.live</a>.</sub></p>
 
-### Real-radio helper (`helper/ntn-real-stack-helper.h`)
+## What it is
 
-| Area | API | Notes |
-|---|---|---|
-| Build | `Build(gnbNodes, ueNodes)`, `SetRadioBackend`, `SetCarrierFrequencyHz`, `SetBandwidthHz`, `SetSatEirpDbm`, `SetUeTxPowerDbm` | Both node sets must already carry a `MobilityModel` (SGP4, TR 38.811, HAPS). Default backend mmwave; default carrier 2.185 GHz (n256 downlink), 20 MHz. |
-| Payload | `SetPayloadOption`, `SetFeederGeometry`, `ComputePayloadExtraDelay` | `Transparent` (slant/c: the feeder is crossed once, TR 38.821 Table 4.2-2), `RegenerativeRu` (slant/c + 0.25 ms), `RegenerativeRuDu` (slant/c + 0.15 ms), `FullGnb` (slant/c + 0.05 ms, default); feeder delay re-evaluated every second from live geometry. |
-| HARQ and RLC | `SetHarqEnabled`, `SetNtnHarqProfile`, `SetRlcAmEnabled` | mmwave backend: HARQ is off by default because terrestrial timers break over the slant; the NTN profile rescales the HARQ timeout and process count from the geometry. nr backend: HARQ always runs (16 to 32 processes sized to the slant) and `SetHarqEnabled` has no effect. `SetRlcAmEnabled(true)` selects RLC AM on both backends; shipped runs carry RLC UM. |
-| Uplink timing | `SetKOffsetConsumption`, `ComputeKOffsetSlots`, `GetGnbN2Delay` | Opt-in, nr backend: K_offset = ceil(RTT / slot) + 1, added to the UL DCI to PUSCH gap. This is the K_offset half of TS 38.213 Section 4.2 only; there is no UE timing advance, so with `SetAirInterfaceDelay(true)` the PUSCH reaches the gNB about one round trip after the granted slot (see Scope and limitations). Uses a vendored nr patch that raises the `N2Delay` cap. |
-| Channel | `AddExtraPropagationLoss`, `AddSpectrumChannelLoss`, `SetChannelUpdatePeriod`, `SetTddPattern` | Chains module physics (THz, Sionna RT, A2G) onto the live channel; the 3GPP channel regenerates every 100 ms so clusters follow the satellite. |
-| Traffic | `InstallTraffic(profile, start, stop)`, `InstallOranFlow(ueIdx, fiveQi, sst, sd, profile, start, stop)` | Canned mixes backed by `NtnOranApplication`. |
-| Measurement | `EnableAiFlowMonitor(prefix)`, `Collect()`, `GetMeanDlSinrDb`, `GetMeanDlTbler`, `GetRxThroughputMbps`, `GetMeanDelayMs`, `GetUeRecentSinrDb`, `WriteHealthReport()` | `sim_health.csv` gates assert trace provenance (transport blocks decoded, SINR from the PHY trace, an active error model); its `air_interface` tag is derived from the carrier per TS 38.104. |
+`ntn-traffic` is the measured data plane every other toolkit module builds on. `NtnRealStackHelper` stands up a real NR cell (5G-LENA `nr` at FR1, or the mmWave backend) under satellite mobility, with PHY, HARQ, RLC, PDCP, RRC and an EPC, and each scenario writes a health record that labels every KPI as measured, modeled or configured. The module ships only inside the toolkit tree.
 
-### ORAN application suite and flow monitor (`model/`)
+## Standards
 
-| Class | Role |
-|---|---|
-| `NtnOranPayloadHeader` | 24-byte in-band header: version, payload type, per-flow sequence (u32), TX timestamp in ns (u64), 5QI, S-NSSAI SST and SD, QFI, source and destination IDs. Rides inside the GTP tunnel, so it survives re-encapsulation. |
-| `NtnOranApplication` | Traffic source with TS 23.501 profiles: conversational voice (5QI 1), eMBB video (5QI 2), URLLC periodic (5QI 82), mMTC periodic, Poisson background (5QI 9), saturating CBR. |
-| `NtnOranSink` | Per QoS flow: one-way delay from the in-band timestamp, RFC 3550 jitter, loss from sequence gaps, throughput over the active span. |
-| `NtnCommandAndControlApp` | Platform telemetry (5QI 69) sampled from the node's real mobility, with a battery model. |
-| `NtnOranAiFlowMonitor`, `NtnOranFlowClassifier`, `NtnOranFlowProbe` | Built on ns-3 FlowMonitor; flows keyed by QoS identity instead of the IP 5-tuple; KPM series under TS 28.552 names (`DRB.UEThpDl`, `DRB.RlcSduDelayDl`, `DRB.PacketLossRateDl`, `L1M.RS-SINR`, ...); sliding-window features; EWMA z-score anomalies; XML, CSV, InfluxDB line protocol and E2SM-KPM-shaped exporters. |
-| `NtnTr38811ExcessLossModel`, `NtnSatBeamGainModel`, `NtnSpectrumSeamModel`, `NtnTdlSpectrumPropagationLossModel`, `NtnStaticExtraLossModel` | TR 38.811 excess loss with the scenario shadow-fading tables; the TR 38.811 Section 6.4.1 circular-aperture (Airy) beam pattern; a spectrum seam that composes losses; a frequency-selective tapped delay line (stand-in tap table); a runtime scalar loss for blockage or RIS events. |
-
-The module also keeps the classic generators: 3GPP HTTP over a satellite link, NRTV video over TCP or UDP, a CBR application, and the lightweight `NtnRealisticTrafficHelper` point-to-point data plane (no radio physics).
-
-## Results
-
-Measured radio against the 3GPP TR 38.821 Section 6.1.3 link-budget method, from a ten-seed campaign of the two shipped calibration examples (stored in the toolkit workspace under `papers/paper1_ojcoms_toolkit/revision_experiments/r1_seeds/`: per-seed run folders, `r1_calibration_samples.csv`, `r1_arraygain_samples.csv` and the summaries, September 2026). Study case Set-1 LEO-600, S-band downlink, handheld terminal, mmwave backend, a real SGP4 satellite at 600 km. Commands: `ntn-tr38821-calibration --simSeconds=600 --radio=mmwave --RngRun=1..10`, and `ntn-tr38821-array-gain-calibration` with `--boresightMode=point` and `nadir`, RngRun 1 to 10. The figure is built by `doc/figures/make_results.py`.
-
-<p align="center">
-  <img src="doc/figures/ntn_traffic_calibration.png" alt="Measured SINR against the TR 38.821 closed form, and measured beam pattern against the Airy pattern" width="100%"/>
-</p>
-
-<p align="center"><em>Figure 2. (a) SINR measured off the PHY trace against the TR 38.821 closed-form CNR over the pass, elevation at or above 10 deg, 10 seeds x 132 samples; the dashed line is the closed form shifted by the mean measured offset. (b) Beam pattern recovered from the paired difference of a fixed-boresight and a steered run sampled at the same instants, against the analytic TR 38.811 Airy pattern, 10 seeds x 118 pairs.</em></p>
-
-| Measured (10 seeds, mean with 95 % Student-t half-width across seeds) | Value |
-|---|---|
-| Offset of measured SINR over the TR closed form, elevation at or above 10 deg | 4.06 ± 0.22 dB |
-| Within-run spread of that offset (standard deviation) | 2.47 dB |
-| SINR decay from zenith to 10 deg: measured / TR free-space prediction | 10.47 ± 1.30 dB / 9.97 dB |
-| Beam pattern, fixed ground point: angles swept / RMS error / bias | 1.90 to 5.73 deg (0.87 beamwidths) / 2.85 ± 0.24 dB / 0.32 ± 0.58 dB |
-| Beam pattern, nadir-fixed: angles swept / RMS error | 1.27 to 50.5 deg / 2.71 ± 0.21 dB |
-
-Reading this honestly: the measured decay follows the TR free-space prediction within its interval, and the constant offset is the array gain of the spectrum model, reported rather than calibrated away. The examples' own pass or fail gates are stricter than the aggregate. On these 600 s runs the calibration example printed FAIL every time, because its spread gate is evaluated over all samples, including geometry below the horizon. The array-gain example's pattern gate (RMS under 3 dB) passed in all ten nadir runs and in five of the ten fixed-ground-point runs.
+3GPP TR 38.811 (NTN channel, shadow fading, beam pattern), TR 38.821 (Set-1 link budget), TS 38.101-5 (NTN FR1 bands n254 pairing, n255 and n256), TS 38.213 (K_offset), TS 38.104 (frequency ranges), TS 23.501 (5QI, QFI, S-NSSAI), TS 38.415, TS 28.552 (KPM), RFC 3550 (jitter).
 
 ## Quick start
 
@@ -145,6 +96,65 @@ All build to `build/contrib/ntn-traffic/examples/`.
 
 Nine suites, 118 test cases in all. `ntn-real-stack-helper` alone has 67, among them EIRP budget gates, X2 and feeder delays that follow geometry, K_offset consumed and not consumed, one-way delay bounded by the speed of light, slice BWP isolation, beam-gain angle dependence, channel update period, an independent budget oracle, and health gates that can fail.
 
+## Results
+
+Measured radio against the 3GPP TR 38.821 Section 6.1.3 link-budget method, from a ten-seed campaign of the two shipped calibration examples (stored in the toolkit workspace under `papers/paper1_ojcoms_toolkit/revision_experiments/r1_seeds/`: per-seed run folders, `r1_calibration_samples.csv`, `r1_arraygain_samples.csv` and the summaries, September 2026). Study case Set-1 LEO-600, S-band downlink, handheld terminal, mmwave backend, a real SGP4 satellite at 600 km. Commands: `ntn-tr38821-calibration --simSeconds=600 --radio=mmwave --RngRun=1..10`, and `ntn-tr38821-array-gain-calibration` with `--boresightMode=point` and `nadir`, RngRun 1 to 10. The figure is built by `doc/figures/make_results.py`.
+
+<p align="center">
+  <img src="doc/figures/ntn_traffic_calibration.png" alt="Measured SINR against the TR 38.821 closed form, and measured beam pattern against the Airy pattern" width="100%"/>
+</p>
+
+<p align="center"><em>Figure 2. (a) SINR measured off the PHY trace against the TR 38.821 closed-form CNR over the pass, elevation at or above 10 deg, 10 seeds x 132 samples; the dashed line is the closed form shifted by the mean measured offset. (b) Beam pattern recovered from the paired difference of a fixed-boresight and a steered run sampled at the same instants, against the analytic TR 38.811 Airy pattern, 10 seeds x 118 pairs.</em></p>
+
+| Measured (10 seeds, mean with 95 % Student-t half-width across seeds) | Value |
+|---|---|
+| Offset of measured SINR over the TR closed form, elevation at or above 10 deg | 4.06 ± 0.22 dB |
+| Within-run spread of that offset (standard deviation) | 2.47 dB |
+| SINR decay from zenith to 10 deg: measured / TR free-space prediction | 10.47 ± 1.30 dB / 9.97 dB |
+| Beam pattern, fixed ground point: angles swept / RMS error / bias | 1.90 to 5.73 deg (0.87 beamwidths) / 2.85 ± 0.24 dB / 0.32 ± 0.58 dB |
+| Beam pattern, nadir-fixed: angles swept / RMS error | 1.27 to 50.5 deg / 2.71 ± 0.21 dB |
+
+Reading this honestly: the measured decay follows the TR free-space prediction within its interval, and the constant offset is the array gain of the spectrum model, reported rather than calibrated away. The examples' own pass or fail gates are stricter than the aggregate. On these 600 s runs the calibration example printed FAIL every time, because its spread gate is evaluated over all samples, including geometry below the horizon. The array-gain example's pattern gate (RMS under 3 dB) passed in all ten nadir runs and in five of the ten fixed-ground-point runs.
+
+## Why this module
+
+Most satellite network studies compute their KPIs from a closed form: slant range over the speed of light for latency, a Shannon bound for throughput, a threshold for loss. That is fast, and it makes the mechanism under study impossible to falsify, because the KPI cannot disagree with the model that produced it. `ntn-traffic` exists so that it can disagree.
+
+`NtnRealStackHelper` assembles a genuine NR cell, either the mmWave backend or 5G-LENA `nr` at FR1, and puts it under satellite mobility: a real SpectrumPhy, an LDPC error model, RLC and PDCP with timers relaxed to the slant round trip, RRC, and an EPC with GTP tunneling. Delay, jitter and loss then come from an in-band header that carries a sequence number and a transmit timestamp through the tunnel, so they are properties of packets that crossed the radio stack. By default the service-link propagation delay is not on the radio channel: it is added to the backhaul leg as one mean over the UEs, so the application delay carries the slant while HARQ, CQI and random-access timing stay terrestrial (`ntn_timing_model` in `sim_health.csv` says which mode a run used). Every scenario writes a health record that labels each KPI as measured, modeled or configured, so a reader can tell the difference without reading the code. This module is the spine the other toolkit modules build their examples on, which is why it ships only inside the toolkit tree.
+
+## System design
+
+<p align="center">
+  <img src="doc/figures/ntn_traffic_architecture.png" alt="ntn-traffic architecture: NtnRealStackHelper, NR cell, channel models, ORAN applications, flow monitor" width="100%"/>
+</p>
+
+<p align="center"><em>Figure 1. The caller supplies satellite and ground nodes that already carry mobility, plus any module physics; <code>NtnRealStackHelper</code> builds the NR NTN cell and chains the NTN channel models onto it. ORAN applications carry their QoS identity and timestamps in band through GTP, and <code>NtnOranAiFlowMonitor</code> turns the flows into KPM series for oran-ntn, ns3-ai-ntn and the exporters. Source: <code>doc/figures/make_architecture.py</code>.</em></p>
+
+### Real-radio helper (`helper/ntn-real-stack-helper.h`)
+
+| Area | API | Notes |
+|---|---|---|
+| Build | `Build(gnbNodes, ueNodes)`, `SetRadioBackend`, `SetCarrierFrequencyHz`, `SetBandwidthHz`, `SetSatEirpDbm`, `SetUeTxPowerDbm` | Both node sets must already carry a `MobilityModel` (SGP4, TR 38.811, HAPS). Default backend mmwave; default carrier 2.185 GHz (n256 downlink), 20 MHz. |
+| Payload | `SetPayloadOption`, `SetFeederGeometry`, `ComputePayloadExtraDelay` | `Transparent` (slant/c: the feeder is crossed once, TR 38.821 Table 4.2-2), `RegenerativeRu` (slant/c + 0.25 ms), `RegenerativeRuDu` (slant/c + 0.15 ms), `FullGnb` (slant/c + 0.05 ms, default); feeder delay re-evaluated every second from live geometry. |
+| HARQ and RLC | `SetHarqEnabled`, `SetNtnHarqProfile`, `SetRlcAmEnabled` | mmwave backend: HARQ is off by default because terrestrial timers break over the slant; the NTN profile rescales the HARQ timeout and process count from the geometry. nr backend: HARQ always runs (16 to 32 processes sized to the slant) and `SetHarqEnabled` has no effect. `SetRlcAmEnabled(true)` selects RLC AM on both backends; shipped runs carry RLC UM. |
+| Uplink timing | `SetKOffsetConsumption`, `ComputeKOffsetSlots`, `GetGnbN2Delay` | Opt-in, nr backend: K_offset = ceil(RTT / slot) + 1, added to the UL DCI to PUSCH gap. With `SetAirInterfaceDelay(true)` each UE also applies its own uplink timing advance, N_TA = 2 x slant / c (nr patch 27, `NrUePhy::NtnUplinkTimingAdvance`, on by default since 3 Dec 2026; before that fix the PUSCH reached the gNB about one round trip after the granted slot). See Scope and limitations for what is not modeled. Uses a vendored nr patch that raises the `N2Delay` cap. |
+| Channel | `AddExtraPropagationLoss`, `AddSpectrumChannelLoss`, `SetChannelUpdatePeriod`, `SetTddPattern` | Chains module physics (THz, Sionna RT, A2G) onto the live channel; the 3GPP channel regenerates every 100 ms so clusters follow the satellite. |
+| Traffic | `InstallTraffic(profile, start, stop)`, `InstallOranFlow(ueIdx, fiveQi, sst, sd, profile, start, stop)` | Canned mixes backed by `NtnOranApplication`. |
+| Measurement | `EnableAiFlowMonitor(prefix)`, `Collect()`, `GetMeanDlSinrDb`, `GetMeanDlTbler`, `GetRxThroughputMbps`, `GetMeanDelayMs`, `GetUeRecentSinrDb`, `WriteHealthReport()` | `sim_health.csv` gates assert trace provenance (transport blocks decoded, SINR from the PHY trace, an active error model); its `air_interface` tag is derived from the carrier per TS 38.104. |
+
+### ORAN application suite and flow monitor (`model/`)
+
+| Class | Role |
+|---|---|
+| `NtnOranPayloadHeader` | 24-byte in-band header: version, payload type, per-flow sequence (u32), TX timestamp in ns (u64), 5QI, S-NSSAI SST and SD, QFI, source and destination IDs. Rides inside the GTP tunnel, so it survives re-encapsulation. |
+| `NtnOranApplication` | Traffic source with TS 23.501 profiles: conversational voice (5QI 1), eMBB video (5QI 2), URLLC periodic (5QI 82), mMTC periodic, Poisson background (5QI 9), saturating CBR. |
+| `NtnOranSink` | Per QoS flow: one-way delay from the in-band timestamp, RFC 3550 jitter, loss from sequence gaps, throughput over the active span. |
+| `NtnCommandAndControlApp` | Platform telemetry (5QI 69) sampled from the node's real mobility, with a battery model. |
+| `NtnOranAiFlowMonitor`, `NtnOranFlowClassifier`, `NtnOranFlowProbe` | Built on ns-3 FlowMonitor; flows keyed by QoS identity instead of the IP 5-tuple; KPM series under TS 28.552 names (`DRB.UEThpDl`, `DRB.RlcSduDelayDl`, `DRB.PacketLossRateDl`, `L1M.RS-SINR`, ...); sliding-window features; EWMA z-score anomalies; XML, CSV, InfluxDB line protocol and E2SM-KPM-shaped exporters. |
+| `NtnTr38811ExcessLossModel`, `NtnSatBeamGainModel`, `NtnSpectrumSeamModel`, `NtnTdlSpectrumPropagationLossModel`, `NtnStaticExtraLossModel` | TR 38.811 excess loss with the scenario shadow-fading tables; the TR 38.811 Section 6.4.1 circular-aperture (Airy) beam pattern; a spectrum seam that composes losses; a frequency-selective tapped delay line (stand-in tap table); a runtime scalar loss for blockage or RIS events. |
+
+The module also keeps the classic generators: 3GPP HTTP over a satellite link, NRTV video over TCP or UDP, a CBR application, and the lightweight `NtnRealisticTrafficHelper` point-to-point data plane (no radio physics).
+
 ## Dependencies
 
 ns-3.49 `core`, `network`, `internet`, `applications`, `point-to-point`, `propagation`, `mobility`, `flow-monitor`, `lte`, the toolkit's vendored `mmwave` and `nr` (with the ntn patches in `contrib/nr/ntn-patches/`), and `magister-stats`.
@@ -159,10 +169,6 @@ ns-3.49 `core`, `network`, `internet`, `applications`, `point-to-point`, `propag
 - **TDL tap table.** `NtnTdlSpectrumPropagationLossModel` uses a documented stand-in, not TR 38.811 Table 6.9.2, so "NTN-TDL" is not claimable.
 - **Multi-UE NR handover.** `ntn-nr-handover-pass` with more than one UE hits a limitation of the vendored 5G-LENA X2 data-forwarding path; the A3 and X2 decision itself fires.
 - Half-duplex collisions are dropped and counted (`halfduplex_*_drops` in `sim_health.csv`) rather than fatal; read them next to `phy_rx_tb`.
-
-## Standards
-
-3GPP TR 38.811 (NTN channel, shadow fading, beam pattern), TR 38.821 (Set-1 link budget), TS 38.101-5 (NTN FR1 bands n254 pairing, n255 and n256), TS 38.213 (K_offset), TS 38.104 (frequency ranges), TS 23.501 (5QI, QFI, S-NSSAI), TS 38.415, TS 28.552 (KPM), RFC 3550 (jitter).
 
 ## Citation
 

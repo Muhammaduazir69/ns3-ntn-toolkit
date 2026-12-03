@@ -1,40 +1,103 @@
-<!-- hero-banner -->
-<p align="center"><a href="https://muhammaduazir69.github.io/ntn-cho-framework/"><img src="doc/figures/ntn-cho-framework-banner.jpg" alt="ntn-cho-framework: LEO conditional handover in ns-3. The banner shows Fig. 1 of the accompanying study; click to open the project page." width="100%"/></a></p>
+<p align="center">
+  <img src="doc/figures/ntn-cho-icon.webp" alt="ntn-cho module icon" width="96" height="96"/>
+</p>
 
 <h1 align="center">ntn-cho</h1>
 
 <p align="center"><strong>Conditional handover for LEO: time-to-exit estimation from the ephemeris and the full standardized NTN trigger set</strong></p>
 
 <p align="center">
-  <a href="https://youtu.be/JNStiBst68I"><img src="https://img.shields.io/badge/YouTube-Watch%20the%205--minute%20demo-red?logo=youtube" alt="Watch on YouTube"/></a>
-  <a href="https://6g-ntn.live"><img src="https://img.shields.io/badge/Live-6g--ntn.live-2ea44f?logo=googlechrome&logoColor=white" alt="Open the live NTN Control Center"/></a>
-  <a href="https://muhammaduazir69.github.io/ntn-cho-framework/"><img src="https://img.shields.io/badge/Project%20page-ntn--cho--framework-6a10d5?logo=githubpages&logoColor=white" alt="Project page"/></a>
-  <a href="https://github.com/Muhammaduazir69/ntn-cho-framework/releases/latest"><img src="https://img.shields.io/github/v/release/Muhammaduazir69/ntn-cho-framework?label=release&color=3424d6" alt="Latest release"/></a>
-  <a href="https://www.linkedin.com/in/muhammad-uzair-285331185/"><img src="https://img.shields.io/badge/LinkedIn-Muhammad%20Uzair-0A66C2?logo=linkedin&logoColor=white" alt="LinkedIn"/></a><br/>
-  <sub><b>New on 6g-ntn.live:</b> a live ns-3 console, 115 examples with editable parameters, a 3D globe of real constellations, open datasets (CC BY 4.0) and a validation page with 690 test cases in 41 suites.</sub><br/>
-</p>
-
-<p align="center">
-  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-blue.svg" alt="ns-3.49"/></a>
-  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
-  <img src="https://img.shields.io/badge/3GPP-TS%2038.331%20CondEvent-orange.svg" alt="3GPP TS 38.331 CondEvent"/>
-  <img src="https://img.shields.io/badge/triggers-A3%20%7C%20D1%20%7C%20D2%20%7C%20T1%20%7C%20elev%20%7C%20TA-purple.svg" alt="trigger classes"/>
-  <img src="https://img.shields.io/badge/examples-6-informational.svg" alt="6 examples"/>
-</p>
-
-<p align="center">
+  <a href="https://6g-ntn.live">Live demo</a>
+  &nbsp;·&nbsp;
+  <a href="https://6g-ntn.live/simulator">Simulator</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">Toolkit</a>
-  &nbsp;|&nbsp;
+  &nbsp;·&nbsp;
   <a href="https://muhammaduazir69.github.io/ns3-ntn-toolkit/modules/ntn-cho/">Docs</a>
-  &nbsp;|&nbsp;
+  &nbsp;·&nbsp;
+  <a href="https://muhammaduazir69.github.io/ntn-cho-framework/">Project page</a>
+  &nbsp;·&nbsp;
   <a href="INSTALL.md">Install</a>
-  &nbsp;|&nbsp;
-  <a href="#examples">Examples</a>
-  &nbsp;|&nbsp;
-  <a href="#results">Results</a>
 </p>
 
----
+<p align="center">
+  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-0F766E" alt="ns-3.49"/></a>
+  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-4A5872" alt="GPL-2.0"/></a>
+  <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-B45309" alt="DOI 10.1109/OJCOMS.2026.3745010"/></a>
+  <a href="https://github.com/Muhammaduazir69/ntn-cho-framework/releases/latest"><img src="https://img.shields.io/github/v/release/Muhammaduazir69/ntn-cho-framework?label=release&color=0F766E" alt="Latest release"/></a>
+</p>
+
+<p align="center"><sub>Part of <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">ns3-ntn-toolkit</a>: ns-3.49 with 5G-LENA v5.2 and 14 NTN modules. Run the examples in the browser at <a href="https://6g-ntn.live">6g-ntn.live</a>.</sub></p>
+
+## What it is
+
+`ntn-cho` decides conditional handovers for LEO from the ephemeris. It estimates how long each candidate cell will stay serviceable (time to exit, TTE) from propagated orbits and evaluates the TS 38.331 NTN trigger classes (A3, A4, D1, D2, T1), plus the elevation and timing-advance mechanisms that TR 38.821 studies, against live geometry. On the default `nr` backend each decision runs as a real network-triggered X2 handover; CHO is modeled at the decision and timing level on the network side, with no conditional reconfiguration sent over the air.
+
+## Standards
+
+3GPP TS 38.331 (conditional reconfiguration, CondEvent A3, A4, D1, D2, T1), TS 38.300 (handover), TS 38.133 (measurement), TS 38.321 (random access), TR 38.821 (NTN mobility, interruption budget, Set-1), TR 38.811 (UE classes, channel).
+
+## Quick start
+
+Inside the toolkit, where the module is already present and built:
+
+```bash
+./ns3 run "ntn-cho-real-stack --duration=60"
+./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --simTime=60"
+./test.py -s ntn-cho
+```
+
+Standalone, into an existing ns-3.49 tree:
+
+```bash
+git clone -b ntn-cho-v4 https://github.com/Muhammaduazir69/ntn-cho-framework.git contrib/ntn-cho
+./ns3 configure --enable-examples --enable-tests
+./ns3 build
+```
+
+`INSTALL.md` lists the dependencies. The real-stack examples build on `ntn-traffic` and `ntn-constellation`, so the toolkit tree is the easiest place to run them.
+
+## Examples
+
+Binaries land in `build/contrib/ntn-cho/examples/`.
+
+| Example | What it shows | Command |
+|---|---|---|
+| `ntn-cho-real-stack` | Trajectory-predictive CHO by default (or TTE-aware, Rel-19 LTM, or any standardized class) deciding on the measured SINR of a real NR NTN cell while satellites fly SGP4 Walker orbits and UEs move by TR 38.811 class; prints the mechanism counters. | `./ns3 run "ntn-cho-real-stack --duration=60 --trigger=pcho --rachLess=1"` |
+| `ntn-cho-handover-traffic` | Real UDP downlink handed over by `NtnChoAlgorithm` as the serving satellite recedes and its in-plane neighbor approaches; every trigger class selectable (default `tte-aware`); trigger-decided handovers reported apart from the opt-in baseline rule. | `./ns3 run "ntn-cho-handover-traffic --simSeconds=60 --trigger=tte-aware"` |
+| `ntn-cho-full-constellation` | One serving satellite and `--numCandidates` approaching in-plane neighbors of a Walker shell as real cells, one beam each; UE 0 runs the CHO on a 5 s tick; policies a3, location, d2, time, elevation, tte-aware; CSV and GeoJSON layers per timestep, `kpi_summary.txt`. | `./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --numUes=3"` |
+| `ntn-cho-tte-campaign` | Constellation-scale system-level campaign: every terminal runs its own `NtnChoAlgorithm` against every satellite of a Walker shell, with a configurable ephemeris error. Policies `a3`, `d2`, `t1`, `elev`, `tte-eager`, `mst`, `tte-cho`. | `./ns3 run "ntn-cho-tte-campaign --policy=tte-cho --numUes=100 --simTime=600"` |
+| `ntn-cho-leo-basic` | Smoke test: an SGP4 serving satellite and its approaching neighbor, TR 38.811 UEs, real UDP traffic, CHO on a 200 ms cadence with measured SINR; the default `tte-aware` run executes one X2 handover. | `./ns3 run "ntn-cho-leo-basic --trigger=tte-aware --simTime=12 --numUes=4"` |
+| `ntn-realistic-mobility-demo` | One UE per TR 38.811 class, trajectories written to `mobility_trace.csv`. | `./ns3 run "ntn-realistic-mobility-demo --simTime=600"` |
+
+## Tests
+
+```bash
+./test.py -s ntn-cho
+./test.py -s ntn-standards-validation
+```
+
+- `ntn-cho` registers 41 test cases: the algorithm and state machine, the monitoring loop across a handover, one execution in flight at a time, D1 on fixed reference locations, D2 trigger, A4 combination and time to trigger, slant-based RACH interruption, RACH-less execution and its timing advance, the standardized triggers, T1 as an absolute window, LTM cadence and report counting, TTE estimation and its sigma propagation under ephemeris error, orbit-predictor time offsets and accuracy, exit-triggered selection, and well-formed handover CSVs.
+- `ntn-cho-depth` (`./test.py -s ntn-cho-depth`) registers 8: CondEvent IE conformance, the KPI recorder on a scripted timeline and on a real `nr` handover, measurement-model reference, determinism and geometry sweeps, CondEvents on a moving UE, and visibility from kinematics sources.
+- `ntn-standards-validation` registers 4: SGP4 against Kepler theory, the zenith-pass Doppler envelope, ENU pass geometry, and the elevation and slant relation (about 1932 km at 10 deg for LEO-600).
+
+## Results
+
+### Four policies, ten seeds (historical, April 2026)
+
+The four-policy, ten-seed comparison that stood here (handovers per run, success and ping-pong for A3, time-based, location and TTE-aware on a 66-satellite, 30-UE, 600 s scenario) has been withdrawn from this page. It was produced in April 2026 by the earlier self-contained version of `ntn-cho-full-constellation`, which the current example replaced, and the current example cannot produce it: it builds one serving satellite plus `--numCandidates` in-plane neighbors (default 2), only UE 0 runs a CHO, and decisions are taken on a 5 s tick, so a 600 s run makes at most 120 attempts. The old figure files remain under `doc/figures/` (`ntn_cho_ten_seed_kpis.*`, `make_results.py`) for the record and are not current results.
+
+What the current example does with its defaults: 60 s, three TR 38.811 UEs under the serving satellite at 780 km, two approaching in-plane neighbors as real `nr` cells, the `tte-aware` policy without the D1 gate, and a real X2 handover for each CHO decision, written to `handover_events.csv` and `kpi_summary.txt`. A new policy comparison needs a rerun with this code.
+
+### Handover rate of the exit-triggered rule
+
+<p align="center">
+  <img src="doc/figures/ntn_cho_rate.png" alt="Handover rate against shell size and latitude, analysis, Monte Carlo and ns-3" width="100%"/>
+</p>
+
+<p align="center"><em>Figure 3. Handover rate under line of sight on a 550 km, 53 deg Walker shell (phasing F = 17). (a) Against the number of satellites at 30 deg N; (b) against terminal latitude for 1584 satellites. Lines: analysis; open markers: exact-geometry Monte Carlo; filled markers: ns-3 with <code>ntn-cho-tte-campaign</code>, fresh seeds 11 to 20, 1200 s horizon, 95 % intervals.</em></p>
+
+From the November 2026 campaign of `examples/ntn-cho-tte-campaign.cc` (all runs from one recorded binary and frozen libraries; code and data in the toolkit workspace under `paper/taes-2026-cho-ephemeris/`, `runs_nov/` with `PROVENANCE.txt`, analysis in `analysis_nov/` and `analysis_rate/`): the exit-triggered maximum-service-time rule handed over 0.242 ± 0.004 times per terminal-minute in ns-3 against 0.234 in the exact-geometry Monte Carlo, and the nearest-satellite rule 0.826 against 0.847. The Poisson pass model overstated Walker rates by 4 to 18 percent for shells with enough satellites in view.
 
 ## Why this module
 
@@ -71,68 +134,6 @@ The CHO algorithm is the only decision maker in the packet-level examples: they 
 
 **Signaling scope.** CHO is modeled at the decision and timing level, on the network side: no conditional reconfiguration is sent, no candidate is prepared at a target, and no UE-side procedure evaluates the condition. A decision is executed as an ordinary network-triggered X2 handover on the radio underneath, which by default is the 5G-LENA `nr` backend of `NtnRealStackHelper` (`--radio=nr`; with `--radio=mmwave` the helper refuses `TriggerHandover` and every execution is counted as a failure). RACH is latency accounting: the modeled interruption is priced as four one-way slant traversals plus the response window and processing (2d/c pre-compensation when RACH-less) and delays no packet. The core network is the one `NtnRealStackHelper` builds for the selected backend; see the `ntn-traffic` documentation. Trigger evaluation and counters are exact; the lower-layer handover protocol is abstracted.
 
-## Results
-
-### Four policies, ten seeds (historical, April 2026)
-
-The four-policy, ten-seed comparison that stood here (handovers per run, success and ping-pong for A3, time-based, location and TTE-aware on a 66-satellite, 30-UE, 600 s scenario) has been withdrawn from this page. It was produced in April 2026 by the earlier self-contained version of `ntn-cho-full-constellation`, which the current example replaced, and the current example cannot produce it: it builds one serving satellite plus `--numCandidates` in-plane neighbors (default 2), only UE 0 runs a CHO, and decisions are taken on a 5 s tick, so a 600 s run makes at most 120 attempts. The old figure files remain under `doc/figures/` (`ntn_cho_ten_seed_kpis.*`, `make_results.py`) for the record and are not current results.
-
-What the current example does with its defaults: 60 s, three TR 38.811 UEs under the serving satellite at 780 km, two approaching in-plane neighbors as real `nr` cells, the `tte-aware` policy without the D1 gate, and a real X2 handover for each CHO decision, written to `handover_events.csv` and `kpi_summary.txt`. A new policy comparison needs a rerun with this code.
-
-### Handover rate of the exit-triggered rule
-
-<p align="center">
-  <img src="doc/figures/ntn_cho_rate.png" alt="Handover rate against shell size and latitude, analysis, Monte Carlo and ns-3" width="100%"/>
-</p>
-
-<p align="center"><em>Figure 3. Handover rate under line of sight on a 550 km, 53 deg Walker shell (phasing F = 17). (a) Against the number of satellites at 30 deg N; (b) against terminal latitude for 1584 satellites. Lines: analysis; open markers: exact-geometry Monte Carlo; filled markers: ns-3 with <code>ntn-cho-tte-campaign</code>, fresh seeds 11 to 20, 1200 s horizon, 95 % intervals.</em></p>
-
-From the November 2026 campaign of `examples/ntn-cho-tte-campaign.cc` (all runs from one recorded binary and frozen libraries; code and data in the toolkit workspace under `paper/taes-2026-cho-ephemeris/`, `runs_nov/` with `PROVENANCE.txt`, analysis in `analysis_nov/` and `analysis_rate/`): the exit-triggered maximum-service-time rule handed over 0.242 ± 0.004 times per terminal-minute in ns-3 against 0.234 in the exact-geometry Monte Carlo, and the nearest-satellite rule 0.826 against 0.847. The Poisson pass model overstated Walker rates by 4 to 18 percent for shells with enough satellites in view.
-
-## Quick start
-
-Inside the toolkit, where the module is already present and built:
-
-```bash
-./ns3 run "ntn-cho-real-stack --duration=60"
-./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --simTime=60"
-./test.py -s ntn-cho
-```
-
-Standalone, into an existing ns-3.49 tree:
-
-```bash
-git clone -b main https://github.com/Muhammaduazir69/ntn-cho-framework.git contrib/ntn-cho
-./ns3 configure --enable-examples --enable-tests
-./ns3 build
-```
-
-`INSTALL.md` lists the dependencies. The real-stack examples build on `ntn-traffic` and `ntn-constellation`, so the toolkit tree is the easiest place to run them.
-
-## Examples
-
-Binaries land in `build/contrib/ntn-cho/examples/`.
-
-| Example | What it shows | Command |
-|---|---|---|
-| `ntn-cho-real-stack` | Trajectory-predictive CHO by default (or TTE-aware, Rel-19 LTM, or any standardized class) deciding on the measured SINR of a real NR NTN cell while satellites fly SGP4 Walker orbits and UEs move by TR 38.811 class; prints the mechanism counters. | `./ns3 run "ntn-cho-real-stack --duration=60 --trigger=pcho --rachLess=1"` |
-| `ntn-cho-handover-traffic` | Real UDP downlink handed over by `NtnChoAlgorithm` as the serving satellite recedes and its in-plane neighbor approaches; every trigger class selectable (default `tte-aware`); trigger-decided handovers reported apart from the opt-in baseline rule. | `./ns3 run "ntn-cho-handover-traffic --simSeconds=60 --trigger=tte-aware"` |
-| `ntn-cho-full-constellation` | One serving satellite and `--numCandidates` approaching in-plane neighbors of a Walker shell as real cells, one beam each; UE 0 runs the CHO on a 5 s tick; policies a3, location, d2, time, elevation, tte-aware; CSV and GeoJSON layers per timestep, `kpi_summary.txt`. | `./ns3 run "ntn-cho-full-constellation --algorithm=tte-aware --numUes=3"` |
-| `ntn-cho-tte-campaign` | Constellation-scale system-level campaign: every terminal runs its own `NtnChoAlgorithm` against every satellite of a Walker shell, with a configurable ephemeris error. Policies `a3`, `d2`, `t1`, `elev`, `tte-eager`, `mst`, `tte-cho`. | `./ns3 run "ntn-cho-tte-campaign --policy=tte-cho --numUes=100 --simTime=600"` |
-| `ntn-cho-leo-basic` | Smoke test: an SGP4 serving satellite and its approaching neighbor, TR 38.811 UEs, real UDP traffic, CHO on a 200 ms cadence with measured SINR; the default `tte-aware` run executes one X2 handover. | `./ns3 run "ntn-cho-leo-basic --trigger=tte-aware --simTime=12 --numUes=4"` |
-| `ntn-realistic-mobility-demo` | One UE per TR 38.811 class, trajectories written to `mobility_trace.csv`. | `./ns3 run "ntn-realistic-mobility-demo --simTime=600"` |
-
-## Tests
-
-```bash
-./test.py -s ntn-cho
-./test.py -s ntn-standards-validation
-```
-
-- `ntn-cho` registers 41 test cases: the algorithm and state machine, the monitoring loop across a handover, one execution in flight at a time, D1 on fixed reference locations, D2 trigger, A4 combination and time to trigger, slant-based RACH interruption, RACH-less execution and its timing advance, the standardized triggers, T1 as an absolute window, LTM cadence and report counting, TTE estimation and its sigma propagation under ephemeris error, orbit-predictor time offsets and accuracy, exit-triggered selection, and well-formed handover CSVs.
-- `ntn-cho-depth` (`./test.py -s ntn-cho-depth`) registers 8: CondEvent IE conformance, the KPI recorder on a scripted timeline and on a real `nr` handover, measurement-model reference, determinism and geometry sweeps, CondEvents on a moving UE, and visibility from kinematics sources.
-- `ntn-standards-validation` registers 4: SGP4 against Kepler theory, the zenith-pass Doppler envelope, ENU pass geometry, and the elevation and slant relation (about 1932 km at 10 deg for LEO-600).
-
 ## Dependencies
 
 - **Required:** ns-3.49 and the SNS3 [`satellite`](https://github.com/sns3/sns3-satellite) module (`NtnOrbitPredictor` uses its SGP4 mobility and antenna patterns); toolkit module `ntn-rrc` (linked by `CMakeLists.txt`; the tests use its `NtnRachWindow`, the model sources include none of its headers).
@@ -147,10 +148,6 @@ Binaries land in `build/contrib/ntn-cho/examples/`.
 - `EnableMultiBandCho` and the THz attributes configure a code path no public method reaches (`PrepareMultiBandCandidates` is private and uncalled).
 - `ntn-cho-tte-campaign` is a system-level simulation in the TR 38.821 Section 6.1 sense: link budget per terminal and satellite on the ns-3 event queue, not a packet-level PHY.
 - The elevation and TA mechanisms are TR 38.821 study items, not standardized CondEvents.
-
-## Standards
-
-3GPP TS 38.331 (conditional reconfiguration, CondEvent A3, A4, D1, D2, T1), TS 38.300 (handover), TS 38.133 (measurement), TS 38.321 (random access), TR 38.821 (NTN mobility, interruption budget, Set-1), TR 38.811 (UE classes, channel).
 
 ## Citation
 

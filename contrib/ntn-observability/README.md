@@ -1,107 +1,42 @@
-<!-- hero-banner -->
-<p align="center"><a href="https://muhammaduazir69.github.io/ntn-observability/"><img src="doc/figures/ntn-observability-banner.jpg" alt="ntn-observability: ns-3 NTN telemetry to InfluxDB, Grafana, Cesium. The banner shows the toolkit architecture (IEEE OJ-COMS 2026, Fig. 2); click to open the project page." width="100%"/></a></p>
+<p align="center">
+  <img src="doc/figures/ntn-observability-icon.webp" alt="ntn-observability module icon" width="96" height="96"/>
+</p>
 
 <h1 align="center">ntn-observability</h1>
 
 <p align="center"><strong>One scene recorder feeding InfluxDB, Grafana, NetSimulyzer and Cesium from measured KPIs, with a documented time anchor and a reproducibility manifest</strong></p>
 
 <p align="center">
-  <a href="https://youtu.be/JNStiBst68I"><img src="https://img.youtube.com/vi/JNStiBst68I/maxresdefault.jpg" alt="NTN Control Center: end-to-end simulation of non-terrestrial networks in ns-3 (video)" width="560"/></a><br/>
-  <a href="https://youtu.be/JNStiBst68I"><img src="https://img.shields.io/badge/YouTube-Watch%20the%205--minute%20demo-red?logo=youtube" alt="Watch on YouTube"/></a><br/>
-  <a href="https://6g-ntn.live"><img src="https://img.shields.io/badge/Live-6g--ntn.live-2ea44f?logo=googlechrome&logoColor=white" alt="Open the live NTN Control Center"/></a><br/>
-  <sub><b>Try it live:</b> <a href="https://6g-ntn.live">6g-ntn.live</a> runs the toolkit's examples in the browser, with open datasets, a scenario gallery and a research forum.</sub><br/>
-  <sub>The NTN Control Center runs and visualizes the ntn-observability examples on a live 3D globe (5-minute video).</sub>
-  <a href="https://muhammaduazir69.github.io/ntn-observability/"><img src="https://img.shields.io/badge/Project%20page-ntn--observability-6a10d5?logo=githubpages&logoColor=white" alt="Project page"/></a>
-  <a href="https://github.com/Muhammaduazir69/ntn-observability/releases/latest"><img src="https://img.shields.io/github/v/release/Muhammaduazir69/ntn-observability?label=release&color=3424d6" alt="Latest release"/></a>
-  <a href="https://www.linkedin.com/in/muhammad-uzair-285331185/"><img src="https://img.shields.io/badge/LinkedIn-Muhammad%20Uzair-0A66C2?logo=linkedin&logoColor=white" alt="LinkedIn"/></a><br/>
-  <sub><b>New on 6g-ntn.live:</b> a live ns-3 console, 115 examples with editable parameters, a 3D globe of real constellations, open datasets (CC BY 4.0) and a validation page with 690 test cases in 41 suites.</sub><br/>
-</p>
-
-
-<p align="center">
-  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-blue.svg" alt="ns-3.49"/></a>
-  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-green.svg" alt="GPL-2.0"/></a>
-  <img src="https://img.shields.io/badge/sinks-InfluxDB%20%C2%B7%20NetSimulyzer%20%C2%B7%20CZML-purple.svg" alt="InfluxDB NetSimulyzer CZML"/>
-  <img src="https://img.shields.io/badge/metrics-TS%2028.552%20names-orange.svg" alt="TS 28.552 measurement names"/>
-  <img src="https://img.shields.io/badge/tests-17%20cases-success.svg" alt="17 test cases"/>
-  <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-00629B.svg" alt="DOI"/></a>
-</p>
-
-<p align="center">
+  <a href="https://6g-ntn.live">Live demo</a>
+  &nbsp;·&nbsp;
+  <a href="https://6g-ntn.live/simulator">Simulator</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">Toolkit</a>
   &nbsp;·&nbsp;
   <a href="https://muhammaduazir69.github.io/ns3-ntn-toolkit/modules/ntn-observability/">Docs</a>
   &nbsp;·&nbsp;
+  <a href="https://muhammaduazir69.github.io/ntn-observability/">Project page</a>
+  &nbsp;·&nbsp;
   <a href="INSTALL.md">Install</a>
-  &nbsp;·&nbsp;
-  <a href="#results">Results</a>
-  &nbsp;·&nbsp;
-  <a href="#examples">Examples</a>
 </p>
-
----
-
-## Why this module
-
-A multi-hour, multi-satellite run produces the telemetry a real RAN does (SINR,
-TBLER, goodput, timing advance, satellite positions, handovers), but ns-3's
-default trace surface stops at flat ASCII files. Visualizing an orbital
-simulation is also a question of what you refuse to draw: a globe that shows
-satellites moving is easy, while one that shows which satellite actually serves
-which terminal, at a time that maps back to simulation time, is the one that can
-catch a bug. This module records the scene once and exports it to the tools
-operators already use, with links traveling alongside positions, labels escaped
-on the way out, and a manifest that makes each run reproducible.
-
-## System design
 
 <p align="center">
-  <img src="doc/figures/ntn_observability_design.png" alt="ntn-observability system design: measured sources (NR NTN radio, SGP4 geometry, control events, AI flow monitor) feed the recording core (NtnObservabilityHelper, NtnSceneRecorder, EnableAiFlowMonitor), which writes line protocol, NetSimulyzer JSON, CZML and KPM series into InfluxDB with Grafana, NetSimulyzer, a Cesium globe and analysis scripts; the metric schema, the reproducibility manifest and the dashboard gate sit underneath" width="960"/>
+  <a href="https://www.nsnam.org"><img src="https://img.shields.io/badge/ns--3-3.49-0F766E" alt="ns-3.49"/></a>
+  <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html"><img src="https://img.shields.io/badge/license-GPL--2.0-4A5872" alt="GPL-2.0"/></a>
+  <a href="https://doi.org/10.1109/OJCOMS.2026.3745010"><img src="https://img.shields.io/badge/DOI-10.1109%2FOJCOMS.2026.3745010-B45309" alt="DOI 10.1109/OJCOMS.2026.3745010"/></a>
+  <a href="https://github.com/Muhammaduazir69/ntn-observability/releases/latest"><img src="https://img.shields.io/github/v/release/Muhammaduazir69/ntn-observability?label=release&color=0F766E" alt="Latest release"/></a>
 </p>
 
-<p align="center"><sub>Measured sources on the left, the recording core in the middle, sinks and external tools on the right. The schema names every measurement once; <code>tools/check_dashboard_producers.py</code> traces each Grafana panel back to the code that emits it. Script: <code>doc/figures/make_ntn_observability_design.py</code>.</sub></p>
+<p align="center"><sub>Part of <a href="https://github.com/Muhammaduazir69/ns3-ntn-toolkit">ns3-ntn-toolkit</a>: ns-3.49 with 5G-LENA v5.2 and 14 NTN modules. Run the examples in the browser at <a href="https://6g-ntn.live">6g-ntn.live</a>.</sub></p>
 
-## Results
+## What it is
 
-<p align="center">
-  <img src="doc/figures/ntn_observability_results.png" alt="Three panels over a 60 s LEO pass read back from the exported line-protocol file: (a) elevation falls from 89 to 51 degrees while slant range grows from 550 to 688 km; (b) measured SINR near 25 dB with sparse TBLER spikes; (c) sink goodput near 4.9 Mb/s, easing to 4.5 Mb/s" width="960"/>
-</p>
+`ntn-observability` records the scene of a run once (satellite positions, serving links, handovers and measured KPIs) and exports it to InfluxDB and Grafana, NetSimulyzer and Cesium. Exports carry a documented time anchor back to simulation time and a manifest that makes each run reproducible.
 
-<p align="center"><sub>One run of <code>ntn-observability-traffic</code> (60 s, 550 km SGP4 pass, 20 GHz, 85 dBm EIRP, seed 1), plotted from the line-protocol file the sink wrote rather than from simulator memory: <code>sweep-results-2026-06-25/ntn-observability/traffic-heavy.lp</code> in the toolkit workspace (59 points, 58 with a PHY sample). Script: <code>doc/figures/make_ntn_observability_results.py</code>.</sub></p>
+## Standards
 
-Read back from the export: elevation 89.2 to 51.3 degrees, slant range 550 to
-688 km, mean per-second SINR 25.08 dB, mean per-second goodput 4.84 Mb/s. The
-run's own health record (`traffic-heavy-out/sim_health.csv`, all rows passing)
-gives the whole-run values: 26,119 transport blocks received, SINR 24.96 dB,
-TBLER 0.033, 4.71 Mb/s throughput, 7.81 ms one-way delay from in-band
-timestamps, 3.3 % application loss. Goodput eases from about 4.9 to 4.5 Mb/s over
-the last 20 s as the slant range grows; the plot is drawn from the exported
-series, not from a separate log.
-
-Also stored from the same sweep: `ntn-netsimulyzer-official-demo` (6 SGP4
-satellites, 4 TR 38.811 UEs, 15 s) wrote a NetSimulyzer scene with 190 events,
-a CZML file and a manifest that round-trips (`netsim-scene.log`: mean DL SINR
-17.34 dB, TBLER 0.041, 16.58 Mb/s).
-
-## Classes
-
-| Header | Provides |
-|---|---|
-| `model/ntn-metric-schema.h` | header-only canonical schema: `measurement::`, `tag::`, `field::` tables naming every KPI once; pinned by a test |
-| `model/ntn-influx-sink.h` | `NtnInfluxSink`: InfluxDB v2 line protocol with key escaping, file or UDP transport, run-id tags, `MaxBufferPoints` (default 1,000,000; oldest points dropped and counted), base epoch reported |
-| `model/ntn-netsimulyzer-exporter.h` | `NtnNetSimulyzerExporter`: streaming JSON in the NIST NetSimulyzer 1.0 schema |
-| `model/ntn-scene-recorder.h` | `NtnSceneRecorder`: one tap that reads mobility positions (ECEF or local ENU, converted to ECEF), KPIs and events, and fans them out to NetSimulyzer and CZML |
-| `model/ntn-repro-manifest.h` | `NtnReproManifest`: git SHA, ns-3 version, scenario, seed, TLE epoch, service models, argv; `WriteJson()` and `LoadJson()` |
-| `model/ntn-dataset-writer.h` | header-only ntn-dataset@1 record for examples not built on `NtnRealStackHelper`: `WriteDatasetRecord()` (manifest + `sim_health.csv`, measured or analytic), `StartSceneFromNodeList()` (globe scene from the node list), `AddContextSatelliteNodes()` |
-| `model/ntn-flow-kpi-series.h` | header-only `StartFlowKpiSeries(outDir, flowMonitorHelper)`: per-terminal `ue_kpi.csv` and per-satellite `cell_kpi.csv` for custom data planes, from FlowMonitor every second (IP throughput, loss, one-way delay, jitter; elevation and slant range of the highest satellite in Earth-fixed scenes); idle intervals write no row |
-| `helper/ntn-observability-helper.h` | `NtnObservabilityHelper`: one-call setup of the sinks with consistent run-id tagging |
-| `helper/ntn-scene-helper.h` | wiring helpers for the scene recorder |
-| `dashboards/` | four Grafana dashboards: Overview, Handover, Radio, ISL |
-| `docker/` | InfluxDB 2.7, Grafana 10.4 and a Telegraf sidecar, with provisioning |
-
-The per-flow KPM exporter `NtnOranAiFlowMonitor` lives in `ntn-traffic`; the
-canonical wiring is `NtnRealStackHelper::EnableAiFlowMonitor(prefix)`, which
-writes `<prefix>_kpm_series.csv` and `.lp` at the end of the run.
+3GPP TS 28.552 and TS 32.425 measurement names; O-RAN E2SM-KPM measurement
+identities; CZML; InfluxDB line protocol; NetSimulyzer scene JSON 1.0.
 
 ## Quick start
 
@@ -153,6 +88,68 @@ the scene recorder under `Simulator::Run()`, the base epoch applied to emitted
 points, the local-ENU to ECEF conversion at known geometries, and declared beams
 and handover links reaching the NetSimulyzer sink.
 
+## Results
+
+<p align="center">
+  <img src="doc/figures/ntn_observability_results.png" alt="Three panels over a 60 s LEO pass read back from the exported line-protocol file: (a) elevation falls from 89 to 51 degrees while slant range grows from 550 to 688 km; (b) measured SINR near 25 dB with sparse TBLER spikes; (c) sink goodput near 4.9 Mb/s, easing to 4.5 Mb/s" width="960"/>
+</p>
+
+<p align="center"><sub>One run of <code>ntn-observability-traffic</code> (60 s, 550 km SGP4 pass, 20 GHz, 85 dBm EIRP, seed 1), plotted from the line-protocol file the sink wrote rather than from simulator memory: <code>sweep-results-2026-06-25/ntn-observability/traffic-heavy.lp</code> in the toolkit workspace (59 points, 58 with a PHY sample). Script: <code>doc/figures/make_ntn_observability_results.py</code>.</sub></p>
+
+Read back from the export: elevation 89.2 to 51.3 degrees, slant range 550 to
+688 km, mean per-second SINR 25.08 dB, mean per-second goodput 4.84 Mb/s. The
+run's own health record (`traffic-heavy-out/sim_health.csv`, all rows passing)
+gives the whole-run values: 26,119 transport blocks received, SINR 24.96 dB,
+TBLER 0.033, 4.71 Mb/s throughput, 7.81 ms one-way delay from in-band
+timestamps, 3.3 % application loss. Goodput eases from about 4.9 to 4.5 Mb/s over
+the last 20 s as the slant range grows; the plot is drawn from the exported
+series, not from a separate log.
+
+Also stored from the same sweep: `ntn-netsimulyzer-official-demo` (6 SGP4
+satellites, 4 TR 38.811 UEs, 15 s) wrote a NetSimulyzer scene with 190 events,
+a CZML file and a manifest that round-trips (`netsim-scene.log`: mean DL SINR
+17.34 dB, TBLER 0.041, 16.58 Mb/s).
+
+## Why this module
+
+A multi-hour, multi-satellite run produces the telemetry a real RAN does (SINR,
+TBLER, goodput, timing advance, satellite positions, handovers), but ns-3's
+default trace surface stops at flat ASCII files. Visualizing an orbital
+simulation is also a question of what you refuse to draw: a globe that shows
+satellites moving is easy, while one that shows which satellite actually serves
+which terminal, at a time that maps back to simulation time, is the one that can
+catch a bug. This module records the scene once and exports it to the tools
+operators already use, with links traveling alongside positions, labels escaped
+on the way out, and a manifest that makes each run reproducible.
+
+## System design
+
+<p align="center">
+  <img src="doc/figures/ntn_observability_design.png" alt="ntn-observability system design: measured sources (NR NTN radio, SGP4 geometry, control events, AI flow monitor) feed the recording core (NtnObservabilityHelper, NtnSceneRecorder, EnableAiFlowMonitor), which writes line protocol, NetSimulyzer JSON, CZML and KPM series into InfluxDB with Grafana, NetSimulyzer, a Cesium globe and analysis scripts; the metric schema, the reproducibility manifest and the dashboard gate sit underneath" width="960"/>
+</p>
+
+<p align="center"><sub>Measured sources on the left, the recording core in the middle, sinks and external tools on the right. The schema names every measurement once; <code>tools/check_dashboard_producers.py</code> traces each Grafana panel back to the code that emits it. Script: <code>doc/figures/make_ntn_observability_design.py</code>.</sub></p>
+
+## Classes
+
+| Header | Provides |
+|---|---|
+| `model/ntn-metric-schema.h` | header-only canonical schema: `measurement::`, `tag::`, `field::` tables naming every KPI once; pinned by a test |
+| `model/ntn-influx-sink.h` | `NtnInfluxSink`: InfluxDB v2 line protocol with key escaping, file or UDP transport, run-id tags, `MaxBufferPoints` (default 1,000,000; oldest points dropped and counted), base epoch reported |
+| `model/ntn-netsimulyzer-exporter.h` | `NtnNetSimulyzerExporter`: streaming JSON in the NIST NetSimulyzer 1.0 schema |
+| `model/ntn-scene-recorder.h` | `NtnSceneRecorder`: one tap that reads mobility positions (ECEF or local ENU, converted to ECEF), KPIs and events, and fans them out to NetSimulyzer and CZML |
+| `model/ntn-repro-manifest.h` | `NtnReproManifest`: git SHA, ns-3 version, scenario, seed, TLE epoch, service models, argv; `WriteJson()` and `LoadJson()` |
+| `model/ntn-dataset-writer.h` | header-only ntn-dataset@1 record for examples not built on `NtnRealStackHelper`: `WriteDatasetRecord()` (manifest + `sim_health.csv`, measured or analytic), `StartSceneFromNodeList()` (globe scene from the node list), `AddContextSatelliteNodes()` |
+| `model/ntn-flow-kpi-series.h` | header-only `StartFlowKpiSeries(outDir, flowMonitorHelper)`: per-terminal `ue_kpi.csv` and per-satellite `cell_kpi.csv` for custom data planes, from FlowMonitor every second (IP throughput, loss, one-way delay, jitter; elevation and slant range of the highest satellite in Earth-fixed scenes); idle intervals write no row |
+| `helper/ntn-observability-helper.h` | `NtnObservabilityHelper`: one-call setup of the sinks with consistent run-id tagging |
+| `helper/ntn-scene-helper.h` | wiring helpers for the scene recorder |
+| `dashboards/` | four Grafana dashboards: Overview, Handover, Radio, ISL |
+| `docker/` | InfluxDB 2.7, Grafana 10.4 and a Telegraf sidecar, with provisioning |
+
+The per-flow KPM exporter `NtnOranAiFlowMonitor` lives in `ntn-traffic`; the
+canonical wiring is `NtnRealStackHelper::EnableAiFlowMonitor(prefix)`, which
+writes `<prefix>_kpm_series.csv` and `.lp` at the end of the run.
+
 ## Dependencies
 
 ns-3.49 core, mobility and network; `ntn-traffic`, `ntn-rrc`, `ntn-cho`,
@@ -174,11 +171,6 @@ simulation-time stamps to ingest time.
 - The results above are from a June 2026 sweep. The module has since gained the
   base-epoch, escaping and handover-edge fixes covered by the tests; rerun the
   example to regenerate the series on the current code.
-
-## Standards
-
-3GPP TS 28.552 and TS 32.425 measurement names; O-RAN E2SM-KPM measurement
-identities; CZML; InfluxDB line protocol; NetSimulyzer scene JSON 1.0.
 
 ## Citation
 
