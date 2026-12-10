@@ -704,6 +704,23 @@ LteRlcUm::ReassembleAndDeliver(Ptr<Packet> packet)
     // Received framing Info
     NS_LOG_LOGIC("Framing Info = " << (uint16_t)framingInfo);
 
+    // The FI field is the transmitter's ground truth about SDU boundaries, while expectedSnLost is
+    // inferred from 10-bit SN continuity, which aliases (a stale PDU in the reception buffer after an
+    // SN wrap, or an old-epoch PDU after a handover, can sit exactly at the expected SN). When a PDU
+    // that starts a new SDU arrives while a partial SDU is held, the held SDU's tail was lost: per
+    // TS 36.322 5.1.2.2.3 it cannot be reassembled and is discarded. The old code only logged
+    // "Transition not possible" and kept the stale head, so the following segments were concatenated
+    // onto it and a non-IP SDU reached the upper layers ("MmWaveNetDevice::Receive - Unknown IP
+    // type", ntn-scalability-load-regimes eMBB, 10 UEs, 4.52 s). Same rule as NrRlcUm.
+    if (!expectedSnLost && m_reassemblingState == WAITING_SI_SF &&
+        (framingInfo & LteRlcHeader::NO_FIRST_BYTE) == 0)
+    {
+        NS_LOG_WARN("SN=" << currSeqNumber << " starts a new SDU (FI=" << (uint16_t)framingInfo
+                          << ") while a partial SDU is held: discarding it and resynchronising");
+        m_keepS0 = nullptr;
+        m_reassemblingState = WAITING_S0_FULL;
+    }
+
     // Reassemble the list of SDUs (when there is no losses)
     if (!expectedSnLost)
     {
@@ -1242,6 +1259,18 @@ LteRlcUm::ExpireReorderingTimer(void)
     NS_LOG_LOGIC("New VR(UR) = " << m_vrUr);
 
     ReassembleSnInterval(oldVrUr, m_vrUr);
+
+    // Same defect and fix as NrRlcUm::ExpireReorderingTimer (TS 36.322 5.1.2.2.4): an SDU whose
+    // continuation was among the PDUs given up on can never be completed. Left in WAITING_SI_SF,
+    // it survives until the 10-bit SN wraps and an unrelated later segment is concatenated onto
+    // it, delivering a corrupt non-IP SDU ("MmWaveNetDevice::Receive - Unknown IP type" abort;
+    // ntn-scalability-load-regimes, eMBB regime, 10 UEs, 1.51 s, 11 Dec 2026). Drop it.
+    if (m_reassemblingState == WAITING_SI_SF)
+    {
+        NS_LOG_LOGIC("Discarding partially reassembled SDU stranded by t-Reordering expiry");
+        m_keepS0 = nullptr;
+        m_reassemblingState = WAITING_S0_FULL;
+    }
 
     if (m_vrUh > m_vrUr)
     {
