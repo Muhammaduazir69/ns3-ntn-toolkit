@@ -137,20 +137,23 @@ class LeoBentPipe
         return m_outageS;
     }
 
+    /// The delay statistics are NaN when no satellite served during the run (no sample), so
+    /// a dataset writes an empty cell rather than 0 or the DBL_MAX initial value.
     double GetMinDelayMs() const
     {
-        return m_minDelayS * 1e3;
+        return m_weightS > 0 ? m_minDelayS * 1e3 : std::numeric_limits<double>::quiet_NaN();
     }
 
     double GetMaxDelayMs() const
     {
-        return m_maxDelayS * 1e3;
+        return m_weightS > 0 ? m_maxDelayS * 1e3 : std::numeric_limits<double>::quiet_NaN();
     }
 
     /// Time-weighted mean one-way delay of the bottleneck (ms).
     double GetMeanDelayMs() const
     {
-        return m_weightS > 0 ? 1e3 * m_delayTimeS / m_weightS : 0.0;
+        return m_weightS > 0 ? 1e3 * m_delayTimeS / m_weightS
+                             : std::numeric_limits<double>::quiet_NaN();
     }
 
   private:

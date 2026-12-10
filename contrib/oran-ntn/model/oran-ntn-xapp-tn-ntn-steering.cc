@@ -59,6 +59,13 @@ OranNtnXappTnNtnSteering::GetTypeId()
                           DoubleValue(-3.0),
                           MakeDoubleAccessor(&OranNtnXappTnNtnSteering::m_minSinrNtn),
                           MakeDoubleChecker<double>())
+            .AddAttribute("ExpectedRateBandwidthMHz",
+                          "Bandwidth (MHz) used to turn a cell's reported SINR into an "
+                          "expected rate when the report carries no measured throughput "
+                          "(a cell the UE is not served by)",
+                          DoubleValue(20.0),
+                          MakeDoubleAccessor(&OranNtnXappTnNtnSteering::m_expectedRateBwMhz),
+                          MakeDoubleChecker<double>(0.1))
             .AddTraceSource("SteeringDecision",
                             "A steering decision was made for a UE",
                             MakeTraceSourceAccessor(
@@ -183,6 +190,21 @@ OranNtnXappTnNtnSteering::GetSteeringMetrics() const
 
 // ---- E2 data processing ----
 
+double
+OranNtnXappTnNtnSteering::RateOf(const E2KpmReport& r) const
+{
+    if (std::isfinite(r.throughput_Mbps))
+    {
+        return r.throughput_Mbps;
+    }
+    if (!std::isfinite(r.sinr_dB))
+    {
+        return 0.0;
+    }
+    const double se = std::min(7.4063, std::log2(1.0 + std::pow(10.0, r.sinr_dB / 10.0)));
+    return m_expectedRateBwMhz * se; // MHz x b/s/Hz = Mb/s
+}
+
 void
 OranNtnXappTnNtnSteering::ProcessKpmReport(const E2KpmReport& report)
 {
@@ -194,8 +216,9 @@ OranNtnXappTnNtnSteering::ProcessKpmReport(const E2KpmReport& report)
     {
         // NTN (satellite) measurements
         state.ntnSinr = report.sinr_dB;
-        state.ntnThroughput = report.throughput_Mbps;
-        state.ntnLoad = report.prbUtilization;
+        state.ntnThroughput = RateOf(report);
+        // Unmeasured load is unknown, not "full": no load penalty is applied.
+        state.ntnLoad = std::isfinite(report.prbUtilization) ? report.prbUtilization : 0.0;
         state.ntnTte = report.tte_s;
         state.ntnGnbId = report.gnbId;
 
@@ -208,8 +231,8 @@ OranNtnXappTnNtnSteering::ProcessKpmReport(const E2KpmReport& report)
     {
         // TN (terrestrial) measurements
         state.tnSinr = report.sinr_dB;
-        state.tnThroughput = report.throughput_Mbps;
-        state.tnLoad = report.prbUtilization;
+        state.tnThroughput = RateOf(report);
+        state.tnLoad = std::isfinite(report.prbUtilization) ? report.prbUtilization : 0.0;
         state.tnGnbId = report.gnbId;
 
         NS_LOG_DEBUG("UE " << report.ueId << " TN report:"

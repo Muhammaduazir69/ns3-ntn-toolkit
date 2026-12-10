@@ -171,22 +171,27 @@ SampleEverySecond(Wiring* w)
         if (std::isnan(rsrpDbm))
         {
             const double bwHz = w->rs->GetBandwidthHz();
-            double nfDb = w->rs->GetUeNoiseFigureDb();
-            if (std::isnan(nfDb))
-            {
-                nfDb = 5.0; // both backends' attribute default
-            }
-            const double noiseFloorDbm = -174.0 + nfDb + 10.0 * std::log10(bwHz);
-            const double rssiDbm = measSinr + noiseFloorDbm;
+            // The noise figure must come from the live UE PHY. When it cannot be read, no RSRP
+            // is reconstructed (an assumed 5 dB would silently replace the scenario's value).
+            const double nfDb = w->rs->GetUeNoiseFigureDb();
             const uint32_t re = w->rs->GetSignalResourceElements();
-            rsrpDbm = (re > 0) ? rssiDbm - 10.0 * std::log10(static_cast<double>(re))
-                               : std::nan("");
+            if (!std::isnan(nfDb) && re > 0 && bwHz > 0.0)
+            {
+                const double noiseFloorDbm = -174.0 + nfDb + 10.0 * std::log10(bwHz);
+                const double rssiDbm = measSinr + noiseFloorDbm;
+                rsrpDbm = rssiDbm - 10.0 * std::log10(static_cast<double>(re));
+            }
             rsrpProv = "derived-per-re";
         }
         Point p;
         p.measurement = measurement::kRadio;
         p.tags[tag::kRunId] = w->runId;
-        p.tags[tag::kCellId] = "C-1";
+        // The UE's own serving cell, read from its PHY/RRC (not a fixed label).
+        const uint16_t servingCell = w->rs->GetUeServingCellId(0);
+        if (servingCell != 0)
+        {
+            p.tags[tag::kCellId] = std::to_string(servingCell);
+        }
         p.tags[tag::kUeImsi] = "100001";
         // sinr_db is MEASURED (PHY trace). rsrp_dbm is either the UE's reported
         // value (measured) or a per-RE reconstruction from it (derived-per-re);

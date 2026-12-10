@@ -12,8 +12,8 @@
  *       time_s, ue (destination node id), flows, ip_rx_thp_mbps, rx_pkts, lost_pkts, loss_ratio,
  *       owd_ms, jitter_ms, sat_node, elevation_deg, slant_range_km, rtt_geom_ms
  *   <outDir>/cell_kpi.csv  the same packets grouped by that node's highest satellite:
- *       time_s, cell_id (satellite node id; 0 also stands for "no satellite geometry", and the
- *       sat_node column of ue_kpi.csv, empty in that case, tells the two apart), active_ues,
+ *       time_s, cell_id (satellite node id; empty for the packets of terminals without
+ *       satellite geometry, as the sat_node column of ue_kpi.csv), active_ues,
  *       ip_rx_thp_mbps, rx_pkts, lost_pkts, loss_ratio, owd_ms
  *
  * Throughput counts IP bytes (FlowMonitor sees IP packets), delay and jitter are FlowMonitor's
@@ -305,7 +305,9 @@ Sample(std::shared_ptr<FlowKpiSeriesState> st, bool final = false)
     for (const auto& [sat, c] : perSat)
     {
         const double nan = std::nan("");
-        *st->cell << Field(now, 3) << "," << (sat < 0 ? 0 : sat) << "," << perSatUes[sat] << ","
+        // No satellite geometry: an empty cell id, not 0 (node 0 can be a real satellite).
+        *st->cell << Field(now, 3) << "," << (sat < 0 ? std::string() : std::to_string(sat)) << ","
+                  << perSatUes[sat] << ","
                   << Field(8.0 * c.bytes / dt / 1e6, 4) << "," << c.rx << "," << c.lost << ","
                   << Field((c.rx + c.lost) ? double(c.lost) / (c.rx + c.lost) : nan, 5) << ","
                   << Field(c.rx ? 1e3 * c.delayS / c.rx : nan, 3) << "\n";

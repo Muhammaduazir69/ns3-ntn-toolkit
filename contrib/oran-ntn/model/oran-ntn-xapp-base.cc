@@ -13,6 +13,8 @@
 #include <ns3/simulator.h>
 #include <ns3/uinteger.h>
 
+#include <chrono>
+#include <cmath>
 #include <limits>
 
 namespace ns3
@@ -658,19 +660,29 @@ void
 OranNtnXappBase::RecordDecision(bool success, double confidence, double latency_ms)
 {
     m_metrics.totalDecisions++;
-
-    // Running average of confidence
     double n = static_cast<double>(m_metrics.totalDecisions);
-    m_metrics.avgConfidence =
-        m_metrics.avgConfidence * ((n - 1) / n) + confidence / n;
 
-    // Running average of latency
+    // Confidence: averaged over the decisions that carry one. An xApp without a
+    // calibrated confidence passes NaN; nine xApps used to pass a constant
+    // (0.80 ... 1.0) that the metrics file then reported as an average.
+    if (std::isfinite(confidence))
+    {
+        const double k = static_cast<double>(++m_metrics.confidenceSamples);
+        m_metrics.avgConfidence = m_metrics.avgConfidence * ((k - 1) / k) + confidence / k;
+    }
+
+    // Latency: a caller that did not time its own decision (latency_ms <= 0)
+    // gets the measured wall-clock time of the decision cycle it ran in, so
+    // every decision has a measured latency instead of 0.
+    if (latency_ms <= 0.0 && m_cycleStartNs != 0)
+    {
+        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+        latency_ms = (now - m_cycleStartNs) / 1e6;
+    }
     m_metrics.avgDecisionLatency_ms =
         m_metrics.avgDecisionLatency_ms * ((n - 1) / n) + latency_ms / n;
-
-    // Store the raw sample so the helper can derive P50/P95/P99 at write time.
-    // Negative or zero samples (e.g. callers that did not instrument chrono)
-    // are skipped to avoid polluting the percentile distribution.
     if (latency_ms > 0.0)
     {
         m_metrics.decisionLatencies_ms.push_back(latency_ms);
@@ -687,7 +699,11 @@ OranNtnXappBase::DecisionCycleWrapper()
         return;
     }
 
+    m_cycleStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
     DecisionCycle();
+    m_cycleStartNs = 0;
 
     m_decisionEvent = Simulator::Schedule(m_decisionInterval,
                                            &OranNtnXappBase::DecisionCycleWrapper,

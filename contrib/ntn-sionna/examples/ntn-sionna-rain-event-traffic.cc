@@ -305,9 +305,13 @@ main(int argc, char* argv[])
             }
             else
             {
+                // The chain's own breakdown of its last evaluation: rain (P.618/P.838) and gas
+                // (P.676) separately. GetLastLossDb() is their sum (plus LMS when enabled), so
+                // it used to be printed as rain_dB next to a gas_dB of 0.
+                const auto comp = chain->GetLastComponents();
                 rate = chain->GetRainRateMmH();
-                rainDb = atmo->GetLastLossDb();
-                gasDb = 0.0;
+                rainDb = comp.rainDb;
+                gasDb = comp.gaseousDb;
             }
             ticks.push_back({now.GetSeconds(), rainDb, sinr, mbps});
             std::printf("  %5.1f  %7.2f  %7.2f  %8.2f  %8.3f  %8.3f  %8.2f  %8.3f  %9.3f\n",

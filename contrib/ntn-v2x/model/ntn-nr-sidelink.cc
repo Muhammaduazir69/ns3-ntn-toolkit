@@ -799,6 +799,20 @@ NtnSlChannel::GetPrrWithinRange(double rangeM) const
     return att ? double(suc) / att : 0.0;
 }
 
+uint64_t
+NtnSlChannel::GetRxAttemptsWithinRange(double rangeM) const
+{
+    uint64_t att = 0;
+    for (const auto& [bin, b] : m_rangeBuckets)
+    {
+        if (b.range <= rangeM + 1e-9)
+        {
+            att += b.attempt;
+        }
+    }
+    return att;
+}
+
 std::vector<NtnSlChannel::PrrBin>
 NtnSlChannel::GetPrrType1Curve(double binM) const
 {

@@ -34,14 +34,21 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 using namespace ns3;
 
-// SAGIN-4: whether the RSRP written into the KPM rows came from the UE's own
-// RRC measurement report or was reconstructed. Set where the report is built,
-// read where the CSV row is written, so the provenance column cannot drift from
-// the value it describes.
-static bool g_rsrpMeasured = false;
+// SAGIN-4: where the RSRP / RSRQ written into each KPM row came from. Recorded
+// per report (keyed by its timestamp) where the report is built and read where
+// the CSV row is written, so the provenance column cannot drift from the value
+// it describes even when an indication is delivered after the next report.
+struct RadioProvenance
+{
+    const char* rsrp{"no-measurement"};
+    const char* rsrq{"no-measurement"};
+    const char* cqi{"no-measurement"};
+};
+static std::map<double, RadioProvenance> g_provenance;
 
 NS_LOG_COMPONENT_DEFINE("SaginFlightLeoE2");
 
@@ -63,6 +70,27 @@ ElevDeg(const Vector& ue, const Vector& sat)
     const Vector d(sat.x - ue.x, sat.y - ue.y, sat.z - ue.z);
     const double horiz = std::sqrt(d.x * d.x + d.y * d.y);
     return std::atan2(d.z, std::max(horiz, 1e-3)) * 180.0 / M_PI;
+}
+
+// Wideband CQI from a measured SINR with the 5G-LENA NrAmc ShannonModel rule:
+// spectral efficiency SE = log2(1 + SINR / Gamma), Gamma = -ln(5 BER) / 1.5,
+// BER = 1e-5 (NrAmc::GetBer for the NR error models), then the highest CQI of
+// TS 38.214 Table 5.2.2.1-2 whose efficiency does not exceed SE (CQI 0 = out of
+// range). Replaces the former heuristic CQI = SINR / 2 + 7.
+uint8_t
+CqiFromSinrTs38214(double sinrDb)
+{
+    static const double kSeTable1[16] = {0.0,    0.1523, 0.2344, 0.3770, 0.6016, 0.8770,
+                                         1.1758, 1.4766, 1.9141, 2.4063, 2.7305, 3.3223,
+                                         3.9023, 4.5234, 5.1152, 5.5547};
+    const double gamma = -std::log(5.0 * 1e-5) / 1.5;
+    const double se = std::log2(1.0 + std::pow(10.0, sinrDb / 10.0) / gamma);
+    uint8_t cqi = 0;
+    while (cqi < 15 && kSeTable1[cqi + 1] <= se)
+    {
+        ++cqi;
+    }
+    return cqi;
 }
 
 double
@@ -149,49 +177,39 @@ EmitKpm(Context* ctx, Time reportPeriod)
     // Prefer the UE's own reported RSRP where the backend produces one. It is
     // the TS 38.331 measResultPCell value mapped by TS 38.133, quantized to
     // 1 dB exactly as a real UE reports it.
-    const double reportedRsrp = ctx->rs->GetServingRsrpDbm();
-    g_rsrpMeasured = !std::isnan(reportedRsrp);
-    if (g_rsrpMeasured)
+    // GetUeRsrpDbmOrDerived returns the UE's own measResultPCell RSRP when a
+    // report arrived in the last second, else the TS 38.215 5.1.1 per-RE
+    // reconstruction from the measured SINR with the live PHY noise figure
+    // (NaN when neither exists; the old 5 dB noise-figure fallback is gone).
+    RadioProvenance prov;
+    bool rsrpFromReport = false;
+    r.rsrp_dBm = ctx->rs->GetUeRsrpDbmOrDerived(0, &rsrpFromReport);
+    if (std::isfinite(r.rsrp_dBm))
     {
-        r.rsrp_dBm = reportedRsrp;
+        prov.rsrp = rsrpFromReport ? "rrc-meas-report" : "derived-per-re";
     }
-    else if (!haveMeas)
+    // RSRQ: only the UE's reported serving-cell RSRQ (TS 38.215 5.1.3 via the
+    // TS 38.331 periodical report). The former value was the algebraic
+    // SINR / (1 + SINR), which omits the N_RB / RSSI normalization of RSRQ; a
+    // quantity with no measurement behind it is now left empty.
+    const Time rsrqAge = ctx->rs->GetUeMeasReportAge(0, ctx->rs->GetUeServingCellId(0));
+    r.rsrq_dB = (rsrqAge >= Seconds(0) && rsrqAge <= Seconds(1))
+                    ? ctx->rs->GetUeServingRsrqDb(0)
+                    : std::nan("");
+    if (std::isfinite(r.rsrq_dB))
     {
-        // Before the first PHY measurement there is no SINR to reconstruct RSRP
-        // from (doing so from the old -100 dB sentinel wrote -195 dBm rows, below
-        // any TS 38.133 reportable value). No measurement, no RSRP.
-        r.rsrp_dBm = std::nan("");
+        prov.rsrq = "rrc-meas-report";
     }
-    else
-    {
-        // No measurement report on this backend. Reconstruct per TS 38.215
-        // Sec. 5.1.1 - a PER-RESOURCE-ELEMENT power - rather than applying a
-        // fixed offset, and mark the row derived below.
-        double nfDb = ctx->rs->GetUeNoiseFigureDb();
-        if (std::isnan(nfDb))
-        {
-            nfDb = 5.0;
-        }
-        const double bwHz = ctx->rs->GetBandwidthHz();
-        const uint32_t re = ctx->rs->GetSignalResourceElements();
-        const double noiseDbm = -174.0 + nfDb + 10.0 * std::log10(bwHz);
-        r.rsrp_dBm = (re > 0) ? (r.sinr_dB + noiseDbm - 10.0 * std::log10(static_cast<double>(re)))
-                              : std::nan("");
-    }
-    // RSRQ and CQI remain ALGEBRAIC functions of the SINR. Neither is measured
-    // anywhere on this path, and inventing a source for them would be worse
-    // than saying so: the CSV now carries a provenance column that names them.
     if (haveMeas)
     {
-        const double sinrLin = std::pow(10.0, r.sinr_dB / 10.0);
-        r.rsrq_dB = std::max(-19.5, std::min(-3.0, 10.0 * std::log10(sinrLin / (1.0 + sinrLin))));
-        r.cqi = static_cast<uint8_t>(std::clamp(r.sinr_dB / 2.0 + 7.0, 0.0, 15.0));
+        r.cqi = CqiFromSinrTs38214(r.sinr_dB);
+        prov.cqi = "ts38214-table1-shannon-from-sinr";
     }
     else
     {
-        r.rsrq_dB = std::nan("");
         r.cqi = 0; // TS 38.214 CQI 0 = "out of range"; radioValid=false marks it as no information
     }
+    g_provenance[r.timestamp] = prov;
     // LIVE measured throughput over the report window: GetRxThroughputMbps()
     // is an end-of-run aggregate (computed in Collect()) and reads 0 during
     // the run — the regeneration sweep caught this column stuck at zero.
@@ -229,6 +247,7 @@ main(int argc, char* argv[])
     double satAltM = 550000.0;
     double satSpeed = 7500.0;
     double satEirpDbm = 80.0; // Ka-band budget
+    bool measReports = true;
     uint8_t sliceId = 0;
     std::string outputDir = "sagin-flight-leo-e2-output";
     std::string radio = "nr"; // radio backend: "nr" (5G-LENA FR1) | "mmwave" (FR2)
@@ -244,6 +263,10 @@ main(int argc, char* argv[])
     cmd.AddValue("satEirpDbm", "Satellite EIRP / gNB Tx power (dBm)", satEirpDbm);
     cmd.AddValue("radio", "Radio backend: nr (FR1) or mmwave", radio);
     cmd.AddValue("outputDir", "Output directory", outputDir);
+    cmd.AddValue("measReports",
+                 "nr backend: TS 38.331 periodical RSRP/RSRQ measurement reports (ms480), the "
+                 "source of the measured RSRP/RSRQ in the KPM rows",
+                 measReports);
     cmd.Parse(argc, argv);
 
     // Aircraft = UE (great-circle leg); LEO satellite = mmwave gNB with the E2 node.
@@ -292,6 +315,12 @@ main(int argc, char* argv[])
     {
         rs.SetNumerology(3); // 120 kHz SCS: 20 GHz is Ka-band NTN (TS 38.101-5 FR2-NTN, 60/120 kHz)
     }
+    if (radio != "mmwave" && measReports)
+    {
+        // The mmwave backend runs ideal RRC and never reports; on nr this gives
+        // the KPM rows a UE-reported RSRP and RSRQ instead of a reconstruction.
+        rs.SetPeriodicMeasurementReports(true, MilliSeconds(480));
+    }
     rs.Build(satNodes, ueNodes);
     rs.InstallTraffic(NtnRealStackHelper::TrafficProfile::EmbbStreaming,
                       Seconds(1.0), Seconds(simSeconds - 0.5));
@@ -313,7 +342,7 @@ main(int argc, char* argv[])
 
     std::filesystem::create_directories(outputDir);
     std::ofstream kpmOut(outputDir + "/sagin-flight-leo-kpm.csv");
-    kpmOut << "t_s,gnbId,ueId,rsrp_dBm,rsrp_provenance,rsrq_provenance,cqi_provenance,"
+    kpmOut << "t_s,gnbId,ueId,rsrp_dBm,rsrp_provenance,rsrq_dB,rsrq_provenance,cqi_provenance,"
               "meas_sinr_dB,cqi,elev_deg,doppler_Hz,prop_delay_ms,"
               "meas_throughput_Mbps,sliceId\n";
     uint64_t indicationsDelivered = 0;
@@ -323,13 +352,20 @@ main(int argc, char* argv[])
         // the CSV writes empty radio fields instead of a placeholder number.
         const bool meas = r.radioValid;
         kpmOut << r.timestamp << "," << r.gnbId << "," << r.ueId << ",";
-        if (meas && !std::isnan(r.rsrp_dBm))
+        // RSRP is written whenever it exists: a UE report carries an RSRP even
+        // before the first PHY SINR sample (radioValid covers the SINR).
+        if (std::isfinite(r.rsrp_dBm))
         {
             kpmOut << r.rsrp_dBm;
         }
-        kpmOut << ","
-               << (!meas ? "no-measurement" : (g_rsrpMeasured ? "rrc-meas-report" : "derived-per-re"))
-               << (meas ? ",derived-from-sinr,derived-from-sinr," : ",no-measurement,no-measurement,");
+        const auto pit = g_provenance.find(r.timestamp);
+        const RadioProvenance prov = (pit != g_provenance.end()) ? pit->second : RadioProvenance{};
+        kpmOut << "," << prov.rsrp << ",";
+        if (std::isfinite(r.rsrq_dB))
+        {
+            kpmOut << r.rsrq_dB;
+        }
+        kpmOut << "," << prov.rsrq << "," << (meas ? prov.cqi : "no-measurement") << ",";
         if (meas)
         {
             kpmOut << r.sinr_dB << "," << static_cast<unsigned>(r.cqi);

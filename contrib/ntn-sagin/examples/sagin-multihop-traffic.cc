@@ -109,7 +109,7 @@ Ptr<NtnOranSink> g_sink;
 uint64_t g_lastRx = 0;
 
 double g_eirpDbm = 70.0;
-double g_noiseDbm = -95.0;
+double g_noiseDbm = -94.0; // set in main() from kTB + NF (see --bwMHz, --noiseFigureDb)
 double g_minSnrDb = 3.0;
 double g_freqHz = 2e9;
 
@@ -333,8 +333,17 @@ main(int argc, char* argv[])
     cmd.AddValue("eirpDbm", "Per-hop EIRP (dBm)", eirpDbm);
     cmd.AddValue("minSnrDb", "Decode threshold for the binary link budget (dB)",
                  g_minSnrDb);
+    // Receiver noise floor N = kT0 B + NF (T0 = 290 K, -174 dBm/Hz) instead of
+    // a fixed -95 dBm. Defaults: a 20 MHz n256 carrier (TS 38.101-5) and the
+    // TR 38.821 Table 6.1.1.1-3 handheld noise figure of 7 dB, giving -94 dBm.
+    double bwMHz = 20.0;
+    double noiseFigureDb = 7.0;
+    cmd.AddValue("bwMHz", "Receiver noise bandwidth for the link budget (MHz)", bwMHz);
+    cmd.AddValue("noiseFigureDb", "Receiver noise figure for the link budget (dB)",
+                 noiseFigureDb);
     cmd.Parse(argc, argv);
 
+    g_noiseDbm = -174.0 + 10.0 * std::log10(bwMHz * 1e6) + noiseFigureDb;
     g_eirpDbm = eirpDbm;
     g_freqHz = freqGHz * 1e9;
 
@@ -494,8 +503,9 @@ main(int argc, char* argv[])
 
     std::printf("# sagin-multihop-traffic (Ground->UAV->HAPS->{LEO-A|LEO-B}->GW->SRV)\n");
     std::printf("#   sim=%.0fs freq=%.1fGHz load=%.1fMbps lead=%.0fs minElev=%.0f "
-                "eirp=%.0fdBm\n",
-                simSeconds, freqGHz, dataRateMbps, leadSeconds, minElevDeg, eirpDbm);
+                "eirp=%.0fdBm noise=%.1fdBm\n",
+                simSeconds, freqGHz, dataRateMbps, leadSeconds, minElevDeg, eirpDbm,
+                g_noiseDbm);
     std::printf("#   ENU ref (LEO-A subpoint @ t=0) = (%.2f, %.2f)  orbit n=%.4e rad/s\n",
                 refLat, refLon, meanMotion);
     std::printf("#   'route' = router's chosen LEO; viaA/viaB = Mbps the GW "

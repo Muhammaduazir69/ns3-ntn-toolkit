@@ -37,6 +37,7 @@
 #include "ns3/walker-constellation.h"
 #include "ns3/constant-position-mobility-model.h"
 #include "ns3/a2g-channel-tr36777.h"
+#include "ns3/haps-mobility-model.h"
 #include "ns3/core-module.h"
 #include "ns3/mobility-module.h"
 #include "ns3/multi-layer-router.h"
@@ -50,6 +51,8 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
+#include <string>
 
 using namespace ns3;
 
@@ -100,8 +103,11 @@ main(int argc, char* argv[])
     satNodes.Get(0)->AggregateObject(uav);
 
     // HAPS + LEO backhaul layers (geometry context for the multi-layer router).
-    Ptr<ConstantPositionMobilityModel> haps = CreateObject<ConstantPositionMobilityModel>();
-    haps->SetPosition(Vector(0.0, 0.0, 20000.0));
+    // The HAPS flies the module's station-keeping model (figure-eight at
+    // 20 km, 15 m/s, 5 km radius, bounded altitude walk) instead of a
+    // ConstantPosition placeholder pinned over the origin.
+    Ptr<HapsMobilityModel> haps = CreateObject<HapsMobilityModel>();
+    haps->SetCenter(Vector(0.0, 0.0, 0.0));
     // Real SGP4 orbit projected into the scenario's local ENU frame: the
     // satellite passes overhead near t=0 and recedes with genuine orbital
     // dynamics (no straight-line placeholder).
@@ -135,15 +141,29 @@ main(int argc, char* argv[])
         Simulator::Schedule(Seconds(t), [&out, ueMob, router, t]() {
             auto path = router->Route(ueMob);
             int nHops = static_cast<int>(path.size()) - 1;
-            double uavEl = -90, uavRng = 0, hapsEl = -90, hapsRng = 0, leoEl = -90, leoRng = 0;
+            // A layer absent from the route has no measured elevation or range:
+            // its two fields stay empty (was a -90 deg / 0 km sentinel).
+            std::string cols[3];
             for (auto& h : path)
             {
-                if (h.layer == SaginLayer::Uav) { uavEl = h.elevationDeg; uavRng = h.rangeM / 1000.0; }
-                else if (h.layer == SaginLayer::Haps) { hapsEl = h.elevationDeg; hapsRng = h.rangeM / 1000.0; }
-                else if (h.layer == SaginLayer::Leo) { leoEl = h.elevationDeg; leoRng = h.rangeM / 1000.0; }
+                const int k = (h.layer == SaginLayer::Uav)    ? 0
+                              : (h.layer == SaginLayer::Haps) ? 1
+                              : (h.layer == SaginLayer::Leo)  ? 2
+                                                              : -1;
+                if (k >= 0)
+                {
+                    std::ostringstream c;
+                    c << std::fixed << std::setprecision(3) << h.elevationDeg << ","
+                      << h.rangeM / 1000.0;
+                    cols[k] = c.str();
+                }
             }
-            out << std::fixed << std::setprecision(3) << t << "," << nHops << "," << uavEl << ","
-                << uavRng << "," << hapsEl << "," << hapsRng << "," << leoEl << "," << leoRng << "\n";
+            out << std::fixed << std::setprecision(3) << t << "," << nHops;
+            for (const auto& c : cols)
+            {
+                out << "," << (c.empty() ? std::string(",") : c);
+            }
+            out << "\n";
         });
     }
 
@@ -189,9 +209,9 @@ main(int argc, char* argv[])
     // models and the access cell are untouched.
     NodeContainer ctxNodes;
     ctxNodes.Create(2);
-    Ptr<ConstantPositionMobilityModel> hapsCtx = CreateObject<ConstantPositionMobilityModel>();
-    hapsCtx->SetPosition(haps->GetPosition());
-    ctxNodes.Get(0)->AggregateObject(hapsCtx);
+    // The router keeps only a pointer to the HAPS model, so the context node can
+    // carry the same station-keeping instance (one trajectory, not a frozen copy).
+    ctxNodes.Get(0)->AggregateObject(haps);
     Ptr<ns3::ntncon::Sgp4MobilityModel> leoCtxSgp4 = CreateObject<ns3::ntncon::Sgp4MobilityModel>();
     leoCtxSgp4->SetElementsSgp4(satElements[0]);
     Ptr<NtnEnuProjectionMobilityModel> leoCtx = CreateObject<NtnEnuProjectionMobilityModel>();

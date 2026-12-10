@@ -41,15 +41,17 @@
  *     pipeline is auxiliary ONLY (its SINR is closed-form thermal-noise) — the
  *     headline SINR is always the measured PHY value.
  *
- * Output CSV schemas are unchanged (handover_events / measurements /
- * tte_computations / kpi_timeseries / kpi_summary + GeoJSON), but every value
- * now comes from the real plane / real algorithm. In measurements.csv,
- * sinr_dB is the measured mmwave PHY value; the decomposition columns are the
- * physical link budget from real geometry + configured beam EIRP:
- * path_loss_dB = free-space loss FSPL(slant,fc), antenna_gain_dB = beam EIRP
- * (Tx power+gain), rsrp_dBm = EIRP - FSPL, doppler_Hz = Kepler+J2 relative
- * radial velocity. (The measured SINR additionally reflects the channel's
- * beamforming/array gains, so it need not equal eirp - FSPL - noise.)
+ * Output CSVs: handover_events / measurements / tte_computations /
+ * kpi_timeseries / kpi_summary + GeoJSON; every value comes from the real
+ * plane / real algorithm, and a value that was not measured is an empty field
+ * (null in GeoJSON). In measurements.csv each row is UE i against its own
+ * serving cell and satellite: sinr_dB is the measured PHY value, rsrp_dBm the
+ * TS 38.215 per-RE SS-RSRP (UE report, else derived from the measured SINR
+ * and noise floor), path_loss_dB the free-space loss FSPL(slant, fc), eirp_dBm
+ * the configured satellite EIRP (this column was mislabelled antenna_gain_dB),
+ * doppler_Hz the radial velocity of the UE's own serving satellite. In
+ * tte_computations.csv a time-to-exit saturated at the look-ahead horizon is
+ * empty and flagged in tte_saturated.
  *
  *   ./ns3 run "ntn-cho-full-constellation --simTime=120 --numUes=6 \
  *       --algorithm=tte-aware --outputDir=/tmp/ntn-cho"
@@ -83,6 +85,7 @@
 #include <iostream>
 #include <limits>
 #include <sstream>
+#include <string>
 #include <vector>
 
 using namespace ns3;
@@ -185,6 +188,55 @@ std::ofstream g_ueTrackFile;
 std::ofstream g_satGeo, g_ueGeo, g_beamGeo, g_hoGeo;
 bool g_fSat = true, g_fUe = true, g_fHo = true, g_fBeam = true;
 
+/// A CSV field: \p v at \p prec decimals, or empty when not measured (NaN).
+std::string
+CsvOpt(double v, int prec)
+{
+    if (!std::isfinite(v))
+    {
+        return std::string();
+    }
+    std::ostringstream o;
+    o << std::fixed << std::setprecision(prec) << v;
+    return o.str();
+}
+
+/// The same for a GeoJSON property: null when not measured.
+std::string
+JsonOpt(double v, int prec)
+{
+    const std::string f = CsvOpt(v, prec);
+    return f.empty() ? std::string("null") : f;
+}
+
+/// A time-to-exit in seconds, or NaN when it is saturated at the estimator's
+/// look-ahead horizon (a floor on the exit time, not an estimate of it).
+double
+TteOrNan(const NtnTteEstimator::TteResult& r)
+{
+    if (g_tte && r.tte >= g_tte->GetMaxPredictionWindow())
+    {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return r.tte.GetSeconds();
+}
+
+/// The cell (and satellite) the radio currently serves UE \p ue from; nullptr
+/// while the UE is not attached.
+const CellRef*
+UeServingCell(uint32_t ue)
+{
+    const uint16_t cell = g_rs->GetUeServingCellId(ue);
+    for (const auto& c : g_cells)
+    {
+        if (cell != 0 && c.cellId == cell)
+        {
+            return &c;
+        }
+    }
+    return nullptr;
+}
+
 // Map a CHO algorithm/baseline string to a real trigger type.
 NtnChoAlgorithm::TriggerType
 TriggerFor(const std::string& a)
@@ -272,9 +324,19 @@ ChoTick()
     ++g_sinrSamples;
 
     g_cho->UpdateServingMeasurement(servSinr);
-    // --measSource=rrc gives no beam-gain input (the elevation map is invented).
-    const double servGain = g_measRrc ? std::numeric_limits<double>::quiet_NaN()
-                                     : std::max(-20.0, (servElev - 45.0) / 5.0);
+    // Beam-gain input: the orbit predictor's analytic TR 38.811 6.4.1 beam
+    // (TR 38.821 Set-1 peak gain and 3 dB width, steered at the terminal),
+    // evaluated at UE 0's position. It replaces an invented elevation map,
+    // max(-20, (elev - 45) / 5). NaN without the predictor or under
+    // --measSource=rrc. The algorithm stores the value; no trigger reads it.
+    const GeoCoordinate ueGeoForGain(u);
+    auto beamGainDb = [&ueGeoForGain](const CellRef& c) {
+        return (g_orbit && g_orbit->UsingGeometricBeam())
+                   ? g_orbit->ComputeBeamGain(c.predId, c.beamId, ueGeoForGain)
+                   : std::numeric_limits<double>::quiet_NaN();
+    };
+    const double servGain =
+        g_measRrc ? std::numeric_limits<double>::quiet_NaN() : beamGainDb(serv);
     g_cho->UpdateMeasurement(attCell, servSinr, servGain);
     g_cho->UpdateCandidateSlantRange(attCell, servSlant);
 
@@ -343,8 +405,9 @@ ChoTick()
                                          std::numeric_limits<double>::quiet_NaN());
             }
             g_cho->UpdateCandidateSlantRange(c.cellId, candSlant);
+            // NaN = not reported (the CandidateInfo default -100 is no SINR).
             cands.push_back({c.cellId, c.labelSatId,
-                             rep.fresh ? rep.candSinrDb : -100.0, // -100 = not measured (CandidateInfo default)
+                             rep.fresh ? rep.candSinrDb : std::numeric_limits<double>::quiet_NaN(),
                              std::numeric_limits<double>::quiet_NaN(), candElev, candSlant,
                              c.predId, c.beamId});
             continue;
@@ -367,7 +430,7 @@ ChoTick()
         {
             candSinr = servSinr + 20.0 * std::log10(servSlant / std::max(1.0, candSlant));
         }
-        const double candGain = std::max(-20.0, (candElev - 45.0) / 5.0);
+        const double candGain = beamGainDb(c);
         g_cho->UpdateMeasurement(c.cellId, candSinr, candGain);
         g_cho->UpdateCandidateSlantRange(c.cellId, candSlant);
         cands.push_back({c.cellId, c.labelSatId, candSinr, candGain, candElev, candSlant,
@@ -450,61 +513,73 @@ ChoTick()
                                                  beamInfos, tteGainTh);
         for (const auto& r : tteResults)
         {
-            tteByCell[r.cellId] = r.tte.GetSeconds();
+            // A TTE saturated at the look-ahead horizon is a floor, not an
+            // estimate: its field is empty and tte_saturated says why.
+            const bool saturated = r.tte >= g_tte->GetMaxPredictionWindow();
+            const Time choTte = g_cho->GetCandidateTte(r.cellId);
+            tteByCell[r.cellId] = TteOrNan(r);
             g_tteFile << std::fixed << std::setprecision(3) << t << ",0," << r.satId
-                      << ",0," << r.cellId << "," << std::setprecision(2)
-                      << r.tte.GetSeconds() << "," << r.currentGain_dB << ","
-                      << r.peakGain_dB << ","
-                      << (g_cho->IsCandidateAdmitted(r.cellId) ? 1 : 0) << ","
-                      << g_cho->GetCandidateTte(r.cellId).GetSeconds() << ","
+                      << ",0," << r.cellId << "," << CsvOpt(TteOrNan(r), 2) << ","
+                      << std::setprecision(2) << r.currentGain_dB << "," << r.peakGain_dB
+                      << "," << (g_cho->IsCandidateAdmitted(r.cellId) ? 1 : 0) << ","
+                      << CsvOpt(choTte >= g_tte->GetMaxPredictionWindow()
+                                    ? std::numeric_limits<double>::quiet_NaN()
+                                    : choTte.GetSeconds(),
+                                2)
+                      << ","
                       << ((r.currentSinr_dB >= g_qualityTh &&
                            r.tte.GetSeconds() >= g_tteMinimum)
                               ? 1
                               : 0)
-                      << "," << g_algorithm << "\n";
+                      << "," << g_algorithm << "," << (saturated ? 1 : 0) << "\n";
         }
     }
 
     // ---- Per-UE measurement rows (every 5 s), measured serving SINR ----
+    // Each row is UE i against ITS OWN serving cell and satellite. It used to
+    // take UE 0's cell and satellite for every UE (and the original serving
+    // satellite's velocity for the Doppler), so after any handover, or for any
+    // UE on another cell, the geometry columns described a different link.
     if (std::fmod(t, 5.0) < g_dt)
     {
         for (size_t i = 0; i < g_ueModels.size(); ++i)
         {
             const double sinr = g_rs->GetUeRecentSinrDb(static_cast<uint32_t>(i));
-            if (std::isnan(sinr))
+            const CellRef* ueServ = UeServingCell(static_cast<uint32_t>(i));
+            if (std::isnan(sinr) || !ueServ)
             {
                 continue;
             }
+            const Vector ueSatPos = ueServ->sat->GetPosition();
             double lat, lon, alt;
             g_ueModels[i]->GetGeodetic(lat, lon, alt);
             const Vector ui = g_ueModels[i]->GetPosition();
-            const double elev = ntngeo::ElevationDeg(ui, sPos);
-            const double slant = ntngeo::SlantRangeM(ui, sPos);
+            const double elev = ntngeo::GeodeticElevationDeg(ui, ueSatPos);
+            const double slant = ntngeo::SlantRangeM(ui, ueSatPos);
             const double delayMs = slant / 299792458.0 * 1000.0;
-            // Link-budget decomposition from REAL geometry + configured beam
-            // EIRP. sinr is the measured PHY value (kept); rsrp/path_loss/
-            // antenna_gain are the free-space budget (rsrp = eirp - FSPL) and
-            // doppler is the Kepler+J2 relative radial velocity.
+            // sinr: measured PHY value. rsrp: SS-RSRP per resource element
+            // (TS 38.215 5.1.1), from the UE's measurement report when one is
+            // fresh, else from its measured SINR and the noise floor
+            // (NtnRealStackHelper::GetUeRsrpDbmOrDerived); empty when neither
+            // exists. It used to be EIRP minus free-space loss, a total power
+            // ~28 dB above a per-RE RSRP on 20 MHz. path_loss: free-space
+            // loss over the live slant range (TR 38.811 6.6.2, FSPL term).
+            // eirp: the configured satellite EIRP. doppler: TR 38.811 radial
+            // velocity of this UE's own serving satellite.
             const double fcHz = g_rs->GetCarrierFrequencyHz();
             const double eirpDbm = g_rs->GetSatEirpDbm();
             const double dPl = (slant > 1.0 ? slant : 1.0);
             const double fsplDb = 20.0 * std::log10(dPl) +
                                   20.0 * std::log10(fcHz) - 147.55221;
-            const double rsrpDbm = eirpDbm - fsplDb;
-            const Vector vSat = g_servSat->GetVelocity();
-            const Vector vUe = g_ueModels[i]->GetVelocity();
-            const Vector rVec(ui.x - sPos.x, ui.y - sPos.y, ui.z - sPos.z);
-            const double rNorm0 = std::sqrt(rVec.x * rVec.x + rVec.y * rVec.y +
-                                            rVec.z * rVec.z);
-            const double rNorm = (rNorm0 > 1.0 ? rNorm0 : 1.0);
-            const double rangeRate =
-                ((vUe.x - vSat.x) * rVec.x + (vUe.y - vSat.y) * rVec.y +
-                 (vUe.z - vSat.z) * rVec.z) /
-                rNorm;
-            const double dopplerHz = -(fcHz / 299792458.0) * rangeRate;
+            const double rsrpDbm = g_rs->GetUeRsrpDbmOrDerived(static_cast<uint32_t>(i));
+            const double dopplerHz = ntngeo::DopplerHz(ui,
+                                                       g_ueModels[i]->GetVelocity(),
+                                                       ueSatPos,
+                                                       ueServ->sat->GetVelocity(),
+                                                       fcHz);
             g_measFile << std::fixed << std::setprecision(3) << t << "," << i << ","
-                       << serv.labelSatId << ",0," << attCell << ","
-                       << std::setprecision(2) << rsrpDbm << "," << sinr << ","
+                       << ueServ->labelSatId << ",0," << ueServ->cellId << ","
+                       << CsvOpt(rsrpDbm, 2) << "," << std::setprecision(2) << sinr << ","
                        << fsplDb << "," << eirpDbm << ","
                        << std::setprecision(1) << elev << ","
                        << std::setprecision(2) << (slant / 1000.0) << ","
@@ -591,7 +666,10 @@ ChoTick()
         }
         const bool requested = g_lastActuationAccepted;
         // Do NOT grade it here; the verdict resolves one decision tick later.
-        const double tos = (g_lastHoTime >= 0.0) ? (t - g_lastHoTime) : t;
+        // Time of stay is known from the second handover on; before it, the
+        // dwell on the first cell began before the run and is not measured.
+        const double tos = (g_lastHoTime >= 0.0) ? (t - g_lastHoTime)
+                                                 : std::numeric_limits<double>::quiet_NaN();
         const bool isPP =
             (g_lastHoTime >= 0.0 && chosen == g_lastSourceCell && tos < 10.0);
         g_serving = curCell; // source cell of this handover, for the rows below
@@ -600,10 +678,11 @@ ChoTick()
             ++g_ppCount;
         }
 
-        // Target snapshot.
-        double tgtSinr = servSinr;
-        double tgtElev = servElev;
-        double ttePred = 0.0;
+        // Target snapshot. NaN = not available (no candidate row, no TTE
+        // computed this tick, or a saturated TTE), written as an empty field.
+        double tgtSinr = std::numeric_limits<double>::quiet_NaN();
+        double tgtElev = std::numeric_limits<double>::quiet_NaN();
+        double ttePred = std::numeric_limits<double>::quiet_NaN();
         uint32_t tgtSatId = 0;
         for (auto& c : cands)
         {
@@ -628,12 +707,13 @@ ChoTick()
             pre << std::fixed << std::setprecision(3) << t << ",0,"
                 << g_serving << "," << chosen << "," << serv.labelSatId << ","
                 << tgtSatId << ",0,0," << g_algorithm << ","
-                << std::setprecision(2) << servSinr << "," << tgtSinr << ","
-                << ttePred << "," << tos << ",";
+                << std::setprecision(2) << servSinr << "," << CsvOpt(tgtSinr, 2) << ","
+                << CsvOpt(ttePred, 2) << "," << CsvOpt(tos, 2) << ",";
             // A19: the serving cell's own time-to-exit, computed with the same
             // estimator and threshold the candidates were ranked by, so the two
             // are directly comparable.
-            double servTte = -1.0;
+            // Empty when not computed, invalid or saturated at the horizon.
+            double servTte = std::numeric_limits<double>::quiet_NaN();
             if (g_tte)
             {
                 const auto r = g_tte->ComputeTte(GeoCoordinate(g_ueModels[0]->GetPosition()),
@@ -643,12 +723,14 @@ ChoTick()
                                                  g_orbit ? g_orbit->GainThresholdForMinElevationDb(
                                                                10.0, g_leoAltM)
                                                          : 0.0);
-                servTte = r.tte.GetSeconds();
+                servTte = TteOrNan(r);
             }
-            suf << "," << std::setprecision(6) << ueLat << ","
-                << ueLon << ",0," << g_ueModels[0]->GetClassName() << ","
-                << std::setprecision(1) << servElev << "," << tgtElev << ","
-                << std::setprecision(2) << servTte << ",";
+            // ue_speed_mps: UE 0's measured ground speed (it was a constant 0).
+            const Vector ueVel = g_ueModels[0]->GetVelocity();
+            suf << "," << std::setprecision(6) << ueLat << "," << ueLon << ","
+                << std::setprecision(2) << ueVel.GetLength() << ","
+                << g_ueModels[0]->GetClassName() << "," << std::setprecision(1) << servElev
+                << "," << CsvOpt(tgtElev, 1) << "," << CsvOpt(servTte, 2) << ",";
             g_hoPendingPrefix = pre.str();
             g_hoPendingSuffix = suf.str();
             g_hoPendingIsPP = isPP;
@@ -665,8 +747,8 @@ ChoTick()
                  << std::setprecision(1) << t << ",\"sourceCell\":" << g_serving
                  << ",\"targetCell\":" << chosen << ",\"success\":";
             gpost << ",\"pingPong\":" << (isPP ? "true" : "false") << ",\"algorithm\":\""
-                  << g_algorithm << "\",\"tte\":" << std::setprecision(2) << ttePred
-                  << ",\"sinrBefore\":" << servSinr << ",\"sinrAfter\":" << tgtSinr
+                  << g_algorithm << "\",\"tte\":" << JsonOpt(ttePred, 2)
+                  << ",\"sinrBefore\":" << servSinr << ",\"sinrAfter\":" << JsonOpt(tgtSinr, 2)
                   << "},\"geometry\":{\"type\":\"Point\",\"coordinates\":["
                   << std::setprecision(6) << ueLon << "," << ueLat << "]}}";
             g_hoPendingGeoPre = gpre.str();
@@ -720,19 +802,27 @@ ChoTick()
                  << slon << "," << slat << "," << (salt) << "]}}";
         g_fSat = false;
 
-        // Serving-beam footprint: the sub-satellite ground point plus a 3 dB spot
-        // radius (~alt·tan(3°)), emitted per timestep so the beam layer is real
-        // instead of an empty FeatureCollection.
+        // Serving-beam footprint of the beam model the CHO oracle uses: the
+        // analytic TR 38.811 6.4.1 beam, steered at UE 0, so its boresight
+        // ground point is UE 0 and its 3 dB radius across the slant direction
+        // is slant * tan(theta_3dB / 2) for the configured beamwidth. It used
+        // to be drawn at the sub-satellite point with alt * tan(3 deg), a
+        // fixed angle that matched no configured beam. Without the analytic
+        // beam the radius is null.
         if (!g_fBeam)
         {
             g_beamGeo << ",\n";
         }
-        const double beamRadiusKm = (salt / 1000.0) * std::tan(3.0 * M_PI / 180.0);
+        const double beamRadiusKm =
+            (g_orbit && g_orbit->UsingGeometricBeam())
+                ? servSlant / 1000.0 *
+                      std::tan(0.5 * g_orbit->GetBeam3dbWidthDeg() * M_PI / 180.0)
+                : std::numeric_limits<double>::quiet_NaN();
         g_beamGeo << "{\"type\":\"Feature\",\"properties\":{\"satId\":" << serv.labelSatId
                   << ",\"time\":" << std::setprecision(1) << t
-                  << ",\"beam_radius_km\":" << std::setprecision(1) << beamRadiusKm
+                  << ",\"beam_radius_km\":" << JsonOpt(beamRadiusKm, 1)
                   << "},\"geometry\":{\"type\":\"Point\",\"coordinates\":[" << std::setprecision(6)
-                  << slon << "," << slat << "]}}";
+                  << ueLon << "," << ueLat << "]}}";
         g_fBeam = false;
 
         for (size_t i = 0; i < g_ueModels.size(); ++i)
@@ -740,12 +830,19 @@ ChoTick()
             double lat, lon, alt;
             g_ueModels[i]->GetGeodetic(lat, lon, alt);
             const double sinr = g_rs->GetUeRecentSinrDb(static_cast<uint32_t>(i));
-            const bool served = !std::isnan(sinr);
+            // UE i's own serving cell, satellite and elevation. The row used to
+            // carry UE 0's cell, satellite and serving elevation for every UE.
+            const CellRef* ueServ = UeServingCell(static_cast<uint32_t>(i));
+            const bool served = !std::isnan(sinr) && ueServ != nullptr;
+            const double ueElev =
+                ueServ ? ntngeo::GeodeticElevationDeg(g_ueModels[i]->GetPosition(),
+                                                      ueServ->sat->GetPosition())
+                       : std::numeric_limits<double>::quiet_NaN();
             g_ueTrackFile << std::fixed << std::setprecision(3) << t << "," << i << ","
                           << std::setprecision(6) << lat << "," << lon << ",";
             if (served)
             {
-                g_ueTrackFile << attCell << "," << serv.labelSatId << ","
+                g_ueTrackFile << ueServ->cellId << "," << ueServ->labelSatId << ","
                               << std::setprecision(2) << sinr << ",";
             }
             else
@@ -754,16 +851,17 @@ ChoTick()
             }
             g_ueTrackFile << g_ueModels[i]->GetClassName() << ","
                           << (served ? "connected" : "searching") << ","
-                          << std::setprecision(1) << servElev << "\n";
+                          << CsvOpt(ueElev, 1) << "\n";
 
             if (!g_fUe)
             {
                 g_ueGeo << ",\n";
             }
             g_ueGeo << "{\"type\":\"Feature\",\"properties\":{\"ueId\":" << i
-                    << ",\"time\":" << std::setprecision(1) << t
-                    << ",\"servingCell\":" << attCell
-                    << ",\"sinr_dB\":" << std::setprecision(2) << (served ? sinr : -100.0)
+                    << ",\"time\":" << std::setprecision(1) << t << ",\"servingCell\":"
+                    << (ueServ ? std::to_string(ueServ->cellId) : std::string("null"))
+                    << ",\"sinr_dB\":"
+                    << JsonOpt(served ? sinr : std::numeric_limits<double>::quiet_NaN(), 2)
                     << ",\"hoState\":\"" << (served ? "connected" : "searching")
                     << "\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":["
                     << std::setprecision(6) << lon << "," << lat << "]}}";
@@ -774,15 +872,33 @@ ChoTick()
     // ---- KPI timeseries (every 5 s) ----
     if (std::fmod(t, 5.0) < g_dt)
     {
-        const double rate = (g_totalHos > 0) ? 100.0 * g_successHos / g_totalHos : 100.0;
-        const double avgSinr =
-            (g_sinrSamples > 0) ? g_sumServSinr / g_sinrSamples : 0.0;
-        const double hoPerUeMin =
-            (t > 0) ? g_totalHos / (double)g_ueModels.size() / (t / 60.0) : 0.0;
+        // No handover attempted yet: the success rate is undefined (0/0), not
+        // 100 %, and an average over no SINR sample is not 0 dB. Both are written
+        // empty, the CSV convention for "no measurement".
+        auto fmt = [](bool have, double v, int prec) {
+            if (!have)
+            {
+                return std::string();
+            }
+            std::ostringstream o;
+            o << std::fixed << std::setprecision(prec) << v;
+            return o.str();
+        };
+        // Over COMPLETED attempts: a handover still in execution is neither a success nor a
+        // failure yet (it read 0 % at t = 5 s with one HO in flight).
+        const uint32_t completedHos = g_successHos + g_failedHos;
+        const std::string rate =
+            fmt(completedHos > 0, completedHos ? 100.0 * g_successHos / completedHos : 0.0, 1);
+        const std::string avgSinr =
+            fmt(g_sinrSamples > 0, g_sinrSamples ? g_sumServSinr / g_sinrSamples : 0.0, 2);
+        // g_totalHos counts the CHO handovers of UE 0, the one terminal the
+        // algorithm decides for, so the per-UE rate is over that one UE. It was
+        // divided by every UE in the run, which scaled it down by --numUes.
+        const std::string hoPerUeMin =
+            fmt(t > 0, t > 0 ? g_totalHos / (t / 60.0) : 0.0, 4);
         g_kpiFile << std::fixed << std::setprecision(3) << t << "," << g_totalHos << ","
                   << g_successHos << "," << g_failedHos << "," << g_ppCount << ","
-                  << std::setprecision(1) << rate << "," << std::setprecision(2)
-                  << avgSinr << "," << std::setprecision(4) << hoPerUeMin << "\n";
+                  << rate << "," << avgSinr << "," << hoPerUeMin << "\n";
     }
 
     if (std::fmod(t, 30.0) < g_dt)
@@ -1337,12 +1453,12 @@ main(int argc, char* argv[])
              << "serving_tte_s,failure_reason\n";
     g_measFile.open(outputDir + "/measurements.csv");
     g_measFile << "time_s,ue_id,sat_id,beam_id,cell_id,rsrp_dBm,sinr_dB,"
-               << "path_loss_dB,antenna_gain_dB,elevation_deg,range_km,"
+               << "path_loss_dB,eirp_dBm,elevation_deg,range_km,"
                << "doppler_Hz,propagation_delay_ms,ue_lat,ue_lon\n";
     g_tteFile.open(outputDir + "/tte_computations.csv");
     g_tteFile << "time_s,ue_id,sat_id,beam_id,cell_id,tte_predicted_s,"
               << "current_gain_dB,peak_gain_dB,cho_admitted,cho_tte_s,oracle_admitted,"
-              << "trigger_type\n";
+              << "trigger_type,tte_saturated\n";
     g_satTrackFile.open(outputDir + "/satellite_tracks.csv");
     g_satTrackFile << "time_s,sat_id,lat,lon,altitude_km,velocity_mps\n";
     g_ueTrackFile.open(outputDir + "/ue_tracks.csv");

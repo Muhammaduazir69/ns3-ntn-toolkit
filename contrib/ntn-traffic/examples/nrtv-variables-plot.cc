@@ -239,10 +239,17 @@ main(int argc, char* argv[])
         double meanJitterMs = (g_jitterSamples > 0) ? g_jitterSumMs / g_jitterSamples : 0.0;
         // ntn-dataset@1: standard manifest + sim_health for this measured example
         // (plan/MASTER_PLAN_GLOBE_DATASET_E2E_2026-11.md).
+        // No sample means not measured: an empty cell, not 0 ms.
         std::ostringstream delayStr;
-        delayStr << meanDelayMs;
+        if (g_delaySamples > 0)
+        {
+            delayStr << meanDelayMs;
+        }
         std::ostringstream jitterStr;
-        jitterStr << meanJitterMs;
+        if (g_jitterSamples > 0)
+        {
+            jitterStr << meanJitterMs;
+        }
         ns3::ntnobs::WriteDatasetRecord(
             ".",
             "nrtv-variables-plot",

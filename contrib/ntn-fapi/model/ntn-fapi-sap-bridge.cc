@@ -732,6 +732,7 @@ NtnFapiSapBridge::SetNtnTimingAdvance(Time roundTrip, Time preCompensated)
 {
     m_taRoundTrip = roundTrip;
     m_taPreComp = preCompensated;
+    m_haveNtnTa = true;
     // A UE that over-compensates still lands inside the window, so clamp at
     // zero rather than reporting a negative advance.
     const int64_t residualNs = roundTrip.GetNanoSeconds() - preCompensated.GetNanoSeconds();

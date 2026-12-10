@@ -320,8 +320,19 @@ class SaginLeoBackhaul
         {
             ++m_outageSteps;
         }
-        m_csv << Simulator::Now().GetSeconds() << "," << m_cur << "," << eS << "," << eG << ","
-              << oneWay * 1e3 << "," << switched << "\n";
+        // Outage rows (no satellite above both masks) leave the satellite,
+        // elevation and delay fields empty: no link was measured, so neither
+        // the -1 / -90 deg sentinels nor a literal "nan" belong in the CSV.
+        m_csv << Simulator::Now().GetSeconds() << ",";
+        if (up)
+        {
+            m_csv << m_cur << "," << eS << "," << eG << "," << oneWay * 1e3;
+        }
+        else
+        {
+            m_csv << ",,,";
+        }
+        m_csv << "," << switched << "\n";
         // Fire just before the helper's own refresh at the same instant, so it
         // folds this step's value without a one-step lag.
         const Time now = Simulator::Now();

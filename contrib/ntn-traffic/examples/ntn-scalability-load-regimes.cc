@@ -818,8 +818,19 @@ WriteCsvRow(std::ostream& os,
        << r.MeanPktSizeB() << ',' << std::setprecision(4) << r.PerUePktPerS(cfg.ues) << ','
        << std::setprecision(1) << r.PerUeOfferedBps(cfg.ues) << ','
        << r.AggregateOfferedBps() << ',' << r.txPkts << ',' << r.rxPkts << ','
-       << std::setprecision(6) << r.DeliveryRatio() << ',' << std::setprecision(3)
-       << r.meanOwdMs << ',' << r.wallS << ',' << std::setprecision(4)
+       << std::setprecision(6);
+    // ntn-dataset@1: nothing sent (or nothing received) leaves the ratio (or the mean OWD)
+    // unmeasured, an empty cell rather than 0.
+    if (r.txPkts > 0)
+    {
+        os << r.DeliveryRatio();
+    }
+    os << ',' << std::setprecision(3);
+    if (r.rxPkts > 0)
+    {
+        os << r.meanOwdMs;
+    }
+    os << ',' << r.wallS << ',' << std::setprecision(4)
        << r.WallPerSimS(cfg.duration) << ',' << std::setprecision(2) << r.peakRssMb << ','
        << r.servingReassigns << ',' << r.geomEvals << ',' << boundClass << '\n';
     os << std::defaultfloat;

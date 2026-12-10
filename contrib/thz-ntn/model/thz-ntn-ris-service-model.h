@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Muhammad Uzair
 // SPDX-License-Identifier: GPL-2.0-only
 
-// thz-ntn-ris-service-model — Roadmap §4.3.6 THz-RIS-SM service model.
+// thz-ntn-ris-service-model, Roadmap §4.3.6 THz-RIS-SM service model.
 //
 // Defines an O-RAN-style service model around `ThzNtnRisController`:
 //
@@ -33,6 +33,7 @@
 #include <ns3/object.h>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace ns3
@@ -61,7 +62,7 @@ class ThzNtnRisServiceModel : public Object
         uint32_t risId{0};
         std::vector<double> phaseProfile_rad; //!< current phase profile
         double estimatedChannelGain_dB{0.0};   //!< RIS reflection gain
-        double snr_dB{0.0};                    //!< most recent measured SNR
+        double snr_dB{std::numeric_limits<double>::quiet_NaN()}; //!< measured SNR; NaN = not measured
     };
 
     /// Control directive issued by an xApp.

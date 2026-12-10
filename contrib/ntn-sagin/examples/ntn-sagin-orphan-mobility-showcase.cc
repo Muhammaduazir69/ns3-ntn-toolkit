@@ -7,7 +7,8 @@
  * SAGIN classes a real home, a real packet plane, and a 3D scene:
  *
  *   - sagin::HapsTrajectoryMobilityModel — a HAPS flying a supplied trajectory
- *     (a programmatic loiter racetrack), interpolated to Simulator::Now().
+ *     (a programmatic station-keeping figure-eight at a physical HAPS ground
+ *     speed), interpolated to Simulator::Now().
  *   - ntnv2x::MaritimeMobilityModel — a vessel under way in a sea area.
  *   - sagin::HstMobilityModel: a high-speed train; its trackside Doppler
  *     (GetDopplerHz) and the live satellite-to-train Doppler are printed.
@@ -60,6 +61,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 
 using namespace ns3;
@@ -163,7 +165,15 @@ main(int argc, char* argv[])
     // The HAPS trajectory CSV was written to a bare relative name, so it landed
     // in whatever directory the example was launched from.
     cmd.AddValue("outputDir", "Directory for the run's artifacts", outputDir);
+    // HAPS station-keeping figure-eight. Defaults match sagin::HapsMobilityModel
+    // (StationKeepRadius 5 km, HorizontalSpeed 15 m/s), a solar-HAPS loiter.
+    double hapsRadiusM = 5000.0;
+    double hapsSpeedMps = 15.0;
+    cmd.AddValue("hapsRadiusM", "HAPS figure-eight half-width (m)", hapsRadiusM);
+    cmd.AddValue("hapsSpeedMps", "HAPS ground speed along the figure-eight (m/s)", hapsSpeedMps);
     cmd.Parse(argc, argv);
+    NS_ABORT_MSG_UNLESS(hapsRadiusM > 0.0 && hapsSpeedMps >= 0.0,
+                        "--hapsRadiusM must be > 0 and --hapsSpeedMps >= 0");
     g_simTime = duration;
 
     // ---- Satellite: real SGP4 projected into the local ENU frame ----
@@ -192,20 +202,45 @@ main(int argc, char* argv[])
     satNodes.Get(0)->AggregateObject(satEnu);
     g_sat = satEnu;
 
-    // ---- HAPS: a programmatic loiter racetrack at ~20 km, round-tripped
+    // ---- HAPS: a station-keeping figure-eight at 20 km, round-tripped
     //      through HapsTrajectoryImporter::LoadCsv to exercise the importer. ----
+    // The track is the lemniscate of Bernoulli flown by sagin::HapsMobilityModel,
+    // east = R cos(p) / (1 + sin^2 p), north = R sin(p) cos(p) / (1 + sin^2 p),
+    // advanced along its arc length (ds = R dp / sqrt(1 + sin^2 p)) at the
+    // configured ground speed. The old trace squeezed one loop of a
+    // 0.05 x 0.08 deg pattern into the run, whatever its length: about 400 m/s
+    // over a 120 s run, more than ten times what a stratospheric platform flies.
     sagin::HapsTrajectoryTrace progTrace;
     progTrace.platform_id = "haps-1";
-    for (int k = 0; k <= 36; ++k)
     {
-        const double frac = static_cast<double>(k) / 36.0;
-        const double ang = 2.0 * M_PI * frac; // one loiter loop over the run
-        sagin::HapsTrajectorySample s;
-        s.time_s = frac * duration;
-        s.lat_deg = refLat + 0.05 * std::sin(ang);
-        s.lon_deg = refLon + 0.08 * std::sin(2.0 * ang); // figure-eight ground track
-        s.alt_m = 20000.0;
-        progTrace.samples.push_back(s);
+        constexpr double kEarthR = 6371000.0; // mean Earth radius for the small-offset map
+        constexpr double kSampleS = 2.0;      // trace sample spacing (s)
+        constexpr double kSubStepS = 0.1;     // arc-length integration step (s)
+        const double cosLat = std::cos(refLat * M_PI / 180.0);
+        double phase = 0.0;
+        double tInt = 0.0;
+        const double tEnd = duration + kSampleS;
+        for (double tS = 0.0; tS <= tEnd + 1e-9; tS += kSampleS)
+        {
+            while (tInt + 1e-9 < tS)
+            {
+                const double s0 = std::sin(phase);
+                const double sMid = std::sin(
+                    phase + 0.5 * hapsSpeedMps * kSubStepS * std::sqrt(1.0 + s0 * s0) / hapsRadiusM);
+                phase += hapsSpeedMps * kSubStepS * std::sqrt(1.0 + sMid * sMid) / hapsRadiusM;
+                tInt += kSubStepS;
+            }
+            const double sp = std::sin(phase);
+            const double cp = std::cos(phase);
+            const double east = hapsRadiusM * cp / (1.0 + sp * sp);
+            const double north = hapsRadiusM * sp * cp / (1.0 + sp * sp);
+            sagin::HapsTrajectorySample smp;
+            smp.time_s = tS;
+            smp.lat_deg = refLat + (north / kEarthR) * 180.0 / M_PI;
+            smp.lon_deg = refLon + (east / (kEarthR * std::max(cosLat, 1e-6))) * 180.0 / M_PI;
+            smp.alt_m = 20000.0;
+            progTrace.samples.push_back(smp);
+        }
     }
     // Serialise the trajectory to a CSV in the importer's documented column
     // layout, then load it back with HapsTrajectoryImporter::LoadCsv so the
@@ -216,6 +251,7 @@ main(int argc, char* argv[])
                                 "orphan-haps-trajectory.csv";
     {
         std::ofstream f(hapsCsv);
+        f << std::setprecision(10); // default 6 digits quantized lat/lon to ~10 m
         f << "platform_id,time_s,lat_deg,lon_deg,alt_m\n";
         for (const auto& s : progTrace.samples)
         {
@@ -271,7 +307,8 @@ main(int argc, char* argv[])
                 aisImp.LastRowsRead());
 
     std::cout << "\n=== orphan-mobility showcase (HAPS + maritime + HST + SGP4) ===\n"
-              << "  HAPS loiter @20km, vessel @8 m/s, HST @500 km/h, real LEO pass, "
+              << "  HAPS figure-eight @20km (" << hapsSpeedMps << " m/s, " << hapsRadiusM
+              << " m), vessel @8 m/s, HST @500 km/h, real LEO pass, "
                  "local-ENU about ("
               << refLat << "," << refLon << ")\n\n";
 

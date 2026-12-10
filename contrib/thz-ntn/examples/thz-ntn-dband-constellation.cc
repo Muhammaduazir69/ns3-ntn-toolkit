@@ -411,10 +411,13 @@ main(int argc, char* argv[])
         argc,
         argv,
         {{"terminals_served", std::to_string(servedTerminals), "analytic"},
-         {"coverage_ratio", std::to_string(static_cast<double>(servedTerminals) / numUts), "analytic"},
+         // Empty (not measured) instead of 0 when there is nothing to average.
+         {"coverage_ratio",
+          numUts > 0 ? std::to_string(static_cast<double>(servedTerminals) / numUts) : "",
+          "analytic"},
          {"total_capacity_gbps", std::to_string(totalCapacity), "analytic"},
          {"mean_capacity_gbps",
-          std::to_string(servedTerminals > 0 ? totalCapacity / servedTerminals : 0.0),
+          servedTerminals > 0 ? std::to_string(totalCapacity / servedTerminals) : "",
           "analytic"}});
     Simulator::Destroy();
 

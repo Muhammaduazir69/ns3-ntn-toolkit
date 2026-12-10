@@ -60,7 +60,14 @@ SwarmProbe()
     for (uint32_t i = 0; i < g_numUavs; ++i)
     {
         const double s = g_rs->GetUeRecentSinrDb(i);
-        std::printf(" %5.1f", std::isnan(s) ? 0.0 : s);
+        if (std::isnan(s))
+        {
+            std::printf("   n/a"); // no PHY sample yet, not a 0 dB reading
+        }
+        else
+        {
+            std::printf(" %5.1f", s);
+        }
     }
     std::printf(" dB\n");
     Simulator::Schedule(Seconds(2.0), &SwarmProbe);

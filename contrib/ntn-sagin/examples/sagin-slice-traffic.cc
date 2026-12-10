@@ -10,10 +10,13 @@
  * A SaginSliceRouter maps each QFI to its slice profile and chooses a serving
  * layer (HAPS / LEO / GEO). Layer mobility is real: the LEO flies a genuine
  * SGP4 Walker pass (overhead near t=0, receding through the run), the HAPS
- * station-keeps on its figure-8, and the GEO is quasi-static at the true
- * geostationary slant range. The slice router is re-run every second on the
- * LIVE geometry and each slice's serving link delay is retuned to the chosen
- * layer's current slant range — so the layer choice changes DURING the run
+ * station-keeps on its figure-8, and the GEO is an Earth-fixed WGS-84 point on
+ * the equator at the geostationary altitude, projected into the gateway ENU
+ * frame, so its slant range and elevation follow the gateway latitude (it was
+ * pinned at the zenith, which is only true for a gateway on the equator).
+ * The slice router is re-run every second on the LIVE geometry and each
+ * slice's serving link delay is retuned to the chosen layer's current slant
+ * range, so the layer choice changes DURING the run
  * and acts on real packets. Per-slice delay/jitter/loss are MEASURED by
  * NtnOranSink from in-band NtnOranPayloadHeader bytes (WS1 application
  * suite): URLLC stays on the low-delay layer, mMTC accepts the high-delay
@@ -31,6 +34,7 @@
 #include "ns3/ipv4-address-helper.h"
 #include "ns3/ntn-oran-application.h"
 #include "ns3/ntn-oran-sink.h"
+#include "ns3/ntn-geodetic-fixed-mobility-model.h"
 #include "ns3/ntn-tr38811-mobility-model.h"
 #include "ns3/ipv4-global-routing-helper.h"
 #include "ns3/point-to-point-channel.h"
@@ -70,6 +74,10 @@ main(int argc, char* argv[])
     cmd.AddValue("hapsAltKm", "HAPS altitude (km)", hapsAltKm);
     cmd.AddValue("leoAltKm", "LEO altitude (km)", leoAltKm);
     cmd.AddValue("geoAltKm", "GEO altitude (km)", geoAltKm);
+    double geoLonOffsetDeg = 0.0;
+    cmd.AddValue("geoLonOffsetDeg",
+                 "GEO orbital slot longitude relative to the gateway meridian (deg)",
+                 geoLonOffsetDeg);
     cmd.Parse(argc, argv);
 
     constexpr double kC = 299792458.0;
@@ -108,14 +116,17 @@ main(int argc, char* argv[])
     leoMob->SetSource(leoSgp4);
     leoMob->SetReference(leoSubLat, leoSubLon, 0.0);
 
-    // GEO: quasi-static IS the physically correct behaviour for a
-    // geostationary satellite. The ground gateway is taken to sit on the
-    // equator at the GEO's longitude, so in this local ENU frame the GEO is
-    // at zenith with a slant range equal to the geostationary altitude
-    // (35 786 km above the sub-satellite point, TR 38.821 GEO geometry).
-    Ptr<ConstantPositionMobilityModel> geoMob =
-        CreateObject<ConstantPositionMobilityModel>();
-    geoMob->SetPosition(Vector(0, 0, geoAltKm * 1000.0));
+    // GEO: quasi-static is the physically correct behavior for a
+    // geostationary satellite, but the gateway sits at the LEO's t=0
+    // sub-point, not on the equator, so the GEO is NOT at its zenith. It is
+    // an Earth-fixed point on the equator at the geostationary altitude
+    // (orbital slot = gateway meridian + geoLonOffsetDeg), seen from the
+    // gateway through the same ENU projection as the LEO.
+    Ptr<NtnGeodeticFixedMobilityModel> geoEcef = CreateObject<NtnGeodeticFixedMobilityModel>();
+    geoEcef->SetGeodetic(0.0, leoSubLon + geoLonOffsetDeg, geoAltKm * 1000.0);
+    Ptr<NtnEnuProjectionMobilityModel> geoMob = CreateObject<NtnEnuProjectionMobilityModel>();
+    geoMob->SetSource(geoEcef);
+    geoMob->SetReference(leoSubLat, leoSubLon, 0.0);
 
     mlr->AddNode(SaginLayer::Haps, hapsMob);
     mlr->AddNode(SaginLayer::Leo, leoMob);
@@ -232,33 +243,31 @@ main(int argc, char* argv[])
 
     std::printf("# sagin-slice-traffic (SaginSliceRouter cross-layer steering)\n");
     std::printf("#   sim=%.0fs perSliceLoad=%.1fMbps  (SGP4 LEO pass; HAPS "
-                "station-keeping; GEO quasi-static at %.0f km)\n",
+                "station-keeping; GEO Earth-fixed at %.0f km altitude)\n",
                 simSeconds, dataRateMbps, geoAltKm);
     std::printf("#   slice→layer transitions (chosen by SaginSliceRouter on live geometry):\n");
 
     Simulator::Stop(Seconds(simSeconds + 0.1));
     // Globe scene of this run's own geometry (ntn-dataset@1, plan L4). The router's layer
-    // models hang off no node, so device-less context nodes carry copies of them in the
+    // models hang off no node, so device-less context nodes carry them in the
     // scenario's ENU frame (the LEO's sub-satellite point at t = 0): the gateway at the
-    // origin, the HAPS at its station-keeping center, the SGP4 LEO and the GEO at zenith.
-    // The copies leave the router's models, and so the slice decisions, untouched.
+    // origin, the HAPS on its station-keeping track, an SGP4 copy of the LEO and the GEO
+    // at its equatorial slot. Aggregation does not alter the models or the slice decisions.
     NodeContainer ctxNodes;
     ctxNodes.Create(4);
     Ptr<ConstantPositionMobilityModel> gCtx = CreateObject<ConstantPositionMobilityModel>();
     gCtx->SetPosition(Vector(0, 0, 0));
     ctxNodes.Get(0)->AggregateObject(gCtx);
-    Ptr<ConstantPositionMobilityModel> hapsCtx = CreateObject<ConstantPositionMobilityModel>();
-    hapsCtx->SetPosition(Vector(0, 0, hapsAltKm * 1000.0));
-    ctxNodes.Get(1)->AggregateObject(hapsCtx);
+    // The router holds bare pointers to the HAPS and GEO models, so the context
+    // nodes carry those same instances (the HAPS track, not a frozen copy).
+    ctxNodes.Get(1)->AggregateObject(hapsMob);
     Ptr<ns3::ntncon::Sgp4MobilityModel> leoCtxSgp4 = CreateObject<ns3::ntncon::Sgp4MobilityModel>();
     leoCtxSgp4->SetElementsSgp4(satElements[0]);
     Ptr<NtnEnuProjectionMobilityModel> leoCtx = CreateObject<NtnEnuProjectionMobilityModel>();
     leoCtx->SetSource(leoCtxSgp4);
     leoCtx->SetReference(leoSubLat, leoSubLon, 0.0);
     ctxNodes.Get(2)->AggregateObject(leoCtx);
-    Ptr<ConstantPositionMobilityModel> geoCtx = CreateObject<ConstantPositionMobilityModel>();
-    geoCtx->SetPosition(Vector(0, 0, geoAltKm * 1000.0));
-    ctxNodes.Get(3)->AggregateObject(geoCtx);
+    ctxNodes.Get(3)->AggregateObject(geoMob);
     // ntn-dataset@1 per-terminal and per-satellite KPI series (IPv4 FlowMonitor).
     FlowMonitorHelper kpiFlowmon;
     kpiFlowmon.InstallAll();

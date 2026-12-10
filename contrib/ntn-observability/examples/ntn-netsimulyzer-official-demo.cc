@@ -251,9 +251,10 @@ main(int argc, char* argv[])
         scene->TrackKpiSeries(ueSceneId0, ntnobs::NtnSceneRecorder::Tbler, "tbler");
     // The Euclidean nearest-satellite argmin is a GEOMETRIC candidate only — it
     // is NOT what the RRC layer serves. Record it as its own clearly-named
-    // series so it is never mistaken for an executed handover.
+    // series so it is never mistaken for an executed handover. It is an index, not a
+    // block error rate, so it is declared as an identifier series (no TBLER label).
     const uint32_t geoCandSeries =
-        scene->TrackKpiSeries(ueSceneId0, ntnobs::NtnSceneRecorder::Tbler, "best-geo-candidate-idx");
+        scene->TrackKpiSeries(ueSceneId0, ntnobs::NtnSceneRecorder::Info, "best-geo-candidate-idx");
     scene->EnableNetSimulyzer(out + ".scene.json");
     scene->EnableCzml(out + ".czml");
 

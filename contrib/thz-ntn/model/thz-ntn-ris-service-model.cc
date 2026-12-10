@@ -97,8 +97,9 @@ ThzNtnRisServiceModel::EmitIndication()
     msg.risId = m_risId;
     msg.phaseProfile_rad = m_currentPhases;
     msg.estimatedChannelGain_dB = m_lastChannelGain_dB;
-    msg.snr_dB = 0.0; // intentionally unset; downstream observability
-                      // wires SNR from the PHY/MAC stack.
+    // Not measured by the service model: NaN (an invented 0 dB used to be
+    // sent). Downstream observability wires the SNR from the PHY/MAC stack.
+    msg.snr_dB = std::numeric_limits<double>::quiet_NaN();
     ++m_indEmitted;
     for (auto& cb : m_subscribers)
     {

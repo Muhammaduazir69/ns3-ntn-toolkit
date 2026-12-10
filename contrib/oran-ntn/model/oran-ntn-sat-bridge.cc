@@ -540,7 +540,7 @@ OranNtnSatBridge::ComputeFullLinkBudget(uint32_t ueId,
     // \warning + the NS_LOG_WARN above). Global invariant 5.
     double spectralEff = std::log2(1.0 + std::pow(10.0, report.sinr_dB / 10.0));
     report.throughput_Mbps = spectralEff * m_bandwidth_Hz / 1e6;
-    report.latency_ms = report.propagationDelay_ms * 2.0; // RTT
+    report.latency_ms = std::nan(""); // not measured (was 2 x propagation: an RTT in a one-way field)
 
     // Cell-level (defaults)
     auto satIt = m_satStates.find(satId);

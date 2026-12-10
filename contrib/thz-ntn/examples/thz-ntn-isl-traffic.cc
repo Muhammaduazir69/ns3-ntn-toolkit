@@ -122,6 +122,12 @@ main(int argc, char* argv[])
                 "plane1/slot0\n",
                 numPlanes, satsPerPlane);
     const bool legacy = std::isfinite(legacyConductedDbm);
+    // Legacy mode splits (P - 30 dB) equally over the two dishes; a valid dish gain is
+    // 0..80 dBi, so the conducted power must lie in [30, 190] dBm.
+    NS_ABORT_MSG_IF(legacy && (legacyConductedDbm < 30.0 || legacyConductedDbm > 190.0),
+                    "--legacyConductedDbm must be within [30, 190] dBm (each dish gets "
+                    "(P-30)/2 dBi, valid 0..80); got "
+                        << legacyConductedDbm);
     if (legacy)
     {
         numerology = 1;

@@ -31,6 +31,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <string>
 #include <system_error>
 
 using namespace ns3;
@@ -170,7 +172,9 @@ main(int argc, char* argv[])
         sliceOwd[s] = st.meanOwdMs;
         sliceLost[s] = st.lostPackets;
         const double bwpSinr = rs.GetBwpMeanSinrDb(sliceBwp[s]);
-        sliceSinr[s] = std::isnan(bwpSinr) ? 0.0 : bwpSinr;
+        // NaN when no TB was decoded on the BWP: kept NaN and written as an
+        // empty field, never as 0 dB.
+        sliceSinr[s] = bwpSinr;
         // SLICE-1 FIX (2026-08-24): replay the MEASURED delay DISTRIBUTION.
         // Stamping every packet with st.meanOwdMs made the monitor's p99 the
         // p99 of a constant, so a percentile SLA could never breach however
@@ -244,16 +248,28 @@ main(int argc, char* argv[])
     // constant backhaul), so that breach is structural.
     {
         using SstT = decltype(profiles[0].snssai.sst);
-        auto breachFor = [&](SstT sst, bool& lat, bool& rel) {
-            lat = rel = false;
+        // A verdict the monitor withheld (too few samples for a p99 or for the
+        // reliability target) is written as an empty field, not as "no breach".
+        auto breachFor = [&](SstT sst, std::string& lat, std::string& rel) {
+            lat.clear();
+            rel.clear();
             for (const auto& b : breaches)
             {
                 if (b.snssai.sst == sst)
                 {
-                    lat = b.latencyBreach;
-                    rel = b.reliabilityBreach;
+                    lat = b.latencyVerdictWithheld ? "" : (b.latencyBreach ? "1" : "0");
+                    rel = b.reliabilityVerdictWithheld ? "" : (b.reliabilityBreach ? "1" : "0");
                 }
             }
+        };
+        auto opt = [](double v) {
+            if (std::isnan(v))
+            {
+                return std::string();
+            }
+            std::ostringstream o;
+            o << v;
+            return o.str();
         };
         const SstT sliceSst[3] = {profiles[0].snssai.sst, profiles[1].snssai.sst,
                                   profiles[2].snssai.sst};
@@ -264,15 +280,17 @@ main(int argc, char* argv[])
              "latency_breach,reliability_breach,provenance\n";
         for (int s = 0; s < 3; ++s)
         {
-            bool lat = false;
-            bool rel = false;
+            std::string lat;
+            std::string rel;
             breachFor(sliceSst[s], lat, rel);
+            // mean OWD exists only for a slice that delivered packets.
+            const double owd = sliceRxPkts[s] > 0 ? sliceOwd[s] : std::nan("");
             f << names[s] << "," << static_cast<unsigned>(sliceFiveQi[s]) << ","
               << static_cast<unsigned>(sliceSst[s]) << "," << static_cast<unsigned>(sliceBwp[s])
-              << "," << sliceSinr[s] << "," << sliceMbps[s] << "," << sliceOwd[s] << ","
+              << "," << opt(sliceSinr[s]) << "," << sliceMbps[s] << "," << opt(owd) << ","
               << static_cast<unsigned long>(sliceRxPkts[s]) << ","
-              << static_cast<unsigned long>(sliceLost[s]) << "," << (lat ? 1 : 0) << ","
-              << (rel ? 1 : 0) << ",measured-per-bwp\n";
+              << static_cast<unsigned long>(sliceLost[s]) << "," << lat << "," << rel
+              << ",measured-per-bwp\n";
         }
         f.close();
         std::printf("# wrote %s/slices.csv (per-slice measured KPIs + SLA verdicts)\n",

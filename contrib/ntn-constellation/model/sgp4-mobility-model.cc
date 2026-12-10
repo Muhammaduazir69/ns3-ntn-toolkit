@@ -578,6 +578,71 @@ Sgp4MobilityModel::GetEcefVelocity() const
                   v_eci_in_ecef.z);
 }
 
+double
+Sgp4MobilityModel::ElevationAtDeg(const Vector& g, Time offset) const
+{
+    Vector p;
+    Vector v;
+    GetEcefStateAt(offset, p, v);
+    // Geodetic normal at the ground point (Bowring), not the geocentric radial.
+    const double rho = std::sqrt(g.x * g.x + g.y * g.y);
+    const double ep2 = kWgs84E2 / (1.0 - kWgs84E2);
+    const double th = std::atan2(g.z * kEarthRadiusM, rho * kWgs84B);
+    const double sTh = std::sin(th);
+    const double cTh = std::cos(th);
+    const double lat = std::atan2(g.z + ep2 * kWgs84B * sTh * sTh * sTh,
+                                  rho - kWgs84E2 * kEarthRadiusM * cTh * cTh * cTh);
+    const double lon = std::atan2(g.y, g.x);
+    const Vector up(std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat));
+    const Vector d(p.x - g.x, p.y - g.y, p.z - g.z);
+    const double n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (n <= 0.0)
+    {
+        return 90.0;
+    }
+    const double s = (d.x * up.x + d.y * up.y + d.z * up.z) / n;
+    return std::asin(std::max(-1.0, std::min(1.0, s))) * kRadToDeg;
+}
+
+double
+Sgp4MobilityModel::TimeToElevationExitS(const Vector& groundEcef,
+                                        double minElevDeg,
+                                        Time horizon,
+                                        Time step,
+                                        bool* saturated) const
+{
+    if (saturated)
+    {
+        *saturated = false;
+    }
+    if (ElevationAtDeg(groundEcef, Seconds(0)) < minElevDeg)
+    {
+        return 0.0;
+    }
+    const double h = horizon.GetSeconds();
+    const double dt = std::max(0.01, step.GetSeconds());
+    double lo = 0.0;
+    for (double t = dt; t <= h + 1e-9; t += dt)
+    {
+        if (ElevationAtDeg(groundEcef, Seconds(t)) < minElevDeg)
+        {
+            double hi = t;
+            while (hi - lo > 0.01)
+            {
+                const double mid = 0.5 * (lo + hi);
+                (ElevationAtDeg(groundEcef, Seconds(mid)) < minElevDeg ? hi : lo) = mid;
+            }
+            return lo;
+        }
+        lo = t;
+    }
+    if (saturated)
+    {
+        *saturated = true;
+    }
+    return h;
+}
+
 void
 Sgp4MobilityModel::GetGeodetic(double& lat_deg, double& lon_deg,
                                  double& alt_m) const

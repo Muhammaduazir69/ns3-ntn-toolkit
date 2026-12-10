@@ -64,6 +64,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <sstream>
 
 using namespace ns3;
 
@@ -465,22 +466,33 @@ RunNr(double simTime,
     const double slantKm = CalculateDistance(ue0, sat) / 1e3;
     const double elevDeg = ntngeo::ElevationDeg(ue0, sat);
 
+    // ntn-dataset@1: a value that was not measured (no packet received, no PHY sample) is an
+    // empty cell, not 0 and not "nan".
+    auto cell = [](double v, bool measured = true) {
+        std::ostringstream o;
+        if (measured && std::isfinite(v))
+        {
+            o << v;
+        }
+        return o.str();
+    };
     std::ofstream csv(outputDir + "/cbr_kpi.csv");
     csv << "metric,value,unit,provenance\n"
         << "cbr_sent_packets," << sentPkts << ",count,CbrApplication::GetSent\n"
         << "cbr_rx_packets," << rxPkts << ",count,PacketSink+SeqTsSizeHeader\n"
-        << "cbr_loss_ratio," << lossRatio << ",ratio,in-band\n"
+        << "cbr_loss_ratio," << cell(lossRatio, sentPkts > 0) << ",ratio,in-band\n"
         << "cbr_seq_expected," << expected << ",count,in-band\n"
         << "throughput_mbps," << thrMbps << ",Mbps,PacketSink\n"
-        << "owd_mean_ms," << meanDelay << ",ms,in-band\n"
-        << "owd_min_ms," << (rxPkts ? minDelay : 0.0) << ",ms,in-band\n"
-        << "owd_max_ms," << maxDelay << ",ms,in-band\n"
-        << "ipdv_mean_abs_ms," << ipdv << ",ms,in-band RFC 3393\n"
-        << "dl_sinr_db," << rs.GetMeanDlSinrDb() << ",dB,RxPacketTraceUe\n"
-        << "dl_tbler," << rs.GetMeanDlTbler() << ",ratio,RxPacketTraceUe\n"
+        << "owd_mean_ms," << cell(meanDelay, rxPkts > 0) << ",ms,in-band\n"
+        << "owd_min_ms," << cell(minDelay, rxPkts > 0) << ",ms,in-band\n"
+        << "owd_max_ms," << cell(maxDelay, rxPkts > 0) << ",ms,in-band\n"
+        << "ipdv_mean_abs_ms," << cell(ipdv, ipdvN > 0) << ",ms,in-band RFC 3393\n"
+        << "dl_sinr_db," << cell(rs.GetMeanDlSinrDb()) << ",dB,RxPacketTraceUe\n"
+        << "dl_tbler," << cell(rs.GetMeanDlTbler()) << ",ratio,RxPacketTraceUe\n"
         << "phy_rx_tb," << rs.GetPhyRxTb() << ",count,RxPacketTraceUe\n"
         << "flowmon_rx_packets," << fmRx << ",count,FlowMonitor\n"
-        << "flowmon_mean_delay_ms," << (fmRx ? fmDelaySum / fmRx : 0.0) << ",ms,FlowMonitor\n"
+        << "flowmon_mean_delay_ms," << cell(fmRx ? fmDelaySum / fmRx : 0.0, fmRx > 0)
+        << ",ms,FlowMonitor\n"
         << "ue0_elevation_end_deg," << elevDeg << ",deg,SGP4+TR38.811\n"
         << "ue0_slant_end_km," << slantKm << ",km,SGP4+TR38.811\n";
 

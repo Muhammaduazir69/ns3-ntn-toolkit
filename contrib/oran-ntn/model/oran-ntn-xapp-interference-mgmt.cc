@@ -247,7 +247,7 @@ OranNtnXappInterferenceMgmt::DecisionCycle()
     if (!violationDetected)
     {
         NS_LOG_DEBUG("InterferenceMgmt: no threshold violations this cycle");
-        RecordDecision(true, 1.0, 0.0);
+        RecordDecision(true, std::nan(""), 0.0); // no calibrated confidence (was a constant 1.0); latency measured by the base
         return;
     }
 
@@ -289,7 +289,7 @@ OranNtnXappInterferenceMgmt::DecisionCycle()
         m_ifMetrics.maxInterference_dBm = maxIf;
     }
 
-    RecordDecision(true, 0.8, 0.0);
+    RecordDecision(true, std::nan(""), 0.0); // no calibrated confidence (was a constant 0.8); latency measured by the base
 }
 
 // --------------------------------------------------------------------------

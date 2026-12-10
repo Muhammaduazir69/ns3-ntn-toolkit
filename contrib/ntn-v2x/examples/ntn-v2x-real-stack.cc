@@ -87,6 +87,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "ns3/ntn-oran-application.h"
@@ -578,13 +579,24 @@ GeoRelayTick()
 
     for (uint32_t v = 0; v < n; ++v)
     {
-        char row[256];
-        std::snprintf(row, sizeof(row), "%.1f,%u,%.2f,%.2f,%.2f,%s,%d", t, v, loss[v], rsrp[v],
-                      g_rs->GetUeRecentSinrDb(v),
-                      g_vehDecision[v] == Decision::Direct
-                          ? "direct"
-                          : (g_vehDecision[v] == Decision::Relay ? "relay" : "outage"),
-                      g.relayOf[v]);
+        // No RSRP report / no SINR sample / no relay: empty fields, not the
+        // text "nan" or a -1 relay index.
+        auto num2 = [](double x) {
+            char buf[32] = "";
+            if (std::isfinite(x))
+            {
+                std::snprintf(buf, sizeof(buf), "%.2f", x);
+            }
+            return std::string(buf);
+        };
+        char head[64];
+        std::snprintf(head, sizeof(head), "%.1f,%u,%.2f,", t, v, loss[v]);
+        std::string row = std::string(head) + num2(rsrp[v]) + "," +
+                          num2(g_rs->GetUeRecentSinrDb(v)) + "," +
+                          (g_vehDecision[v] == Decision::Direct
+                               ? "direct"
+                               : (g_vehDecision[v] == Decision::Relay ? "relay" : "outage")) +
+                          "," + (g.relayOf[v] >= 0 ? std::to_string(g.relayOf[v]) : std::string());
         g.rows.emplace_back(row);
     }
 

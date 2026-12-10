@@ -124,7 +124,19 @@ main(int argc, char* argv[])
     cmd.AddValue("preset", "Configuration preset [default: TeraLink-225GHz]", preset);
     cmd.AddValue("debrisRangeKm", "ISAC debris target range in km [default: 0.5]",
                  debrisRangeKm);
+    double trackMeasNoiseDeg = 0.03;       // angle-of-arrival estimator std (deg)
+    cmd.AddValue("trackMeasNoiseDeg",
+                 "Beam-tracker angle measurement noise std in deg [default: 0.03]",
+                 trackMeasNoiseDeg);
     cmd.Parse(argc, argv);
+    // Zero-mean Gaussian angle-measurement noise drawn from the ns-3 RNG
+    // (seed/run controlled by RngSeed/RngRun). It replaces a deterministic
+    // 0.03*sin(7.3 t) / 0.03*cos(5.1 t) pair, which is a fixed waveform, not
+    // estimator noise.
+    Ptr<NormalRandomVariable> angleNoise = CreateObject<NormalRandomVariable>();
+    angleNoise->SetAttribute("Mean", DoubleValue(0.0));
+    angleNoise->SetAttribute("Variance",
+                             DoubleValue(trackMeasNoiseDeg * trackMeasNoiseDeg));
 
     std::cout << "=============================================================\n";
     std::cout << "  THz-NTN Full Stack Integration Demo\n";
@@ -368,8 +380,9 @@ main(int argc, char* argv[])
         double risSnr =
             dlResult.snr_dB + 10.0 * std::log10(1.0 + std::pow(10.0, risRelDb / 10.0));
 
-        // Effective communication rate (80% of resources for comms)
-        double commBw = downlinkBw * 0.8;
+        // Communication share = 1 - the ISAC sensing split configured on the
+        // ISAC object (a single source instead of a repeated 0.8 literal).
+        double commBw = downlinkBw * (1.0 - isac->GetResourceSplit());
         double effectiveSnrLin = std::pow(10.0, risSnr / 10.0);
         double dlRate = commBw * std::log2(1.0 + effectiveSnrLin) / 1e9;
         totalThroughput += dlRate * dt; // Gbit
@@ -381,9 +394,8 @@ main(int argc, char* argv[])
         double islCap = islChannel->ComputeIslCapacity_Gbps(islSnr);
 
         // ---- 4. Beam tracking ----
-        double measNoise = 0.03;
-        double noisyElev = elev + measNoise * std::sin(t * 7.3);
-        double noisyAzim = azim + measNoise * std::cos(t * 5.1);
+        double noisyElev = elev + angleNoise->GetValue();
+        double noisyAzim = azim + angleNoise->GetValue();
         tracker->UpdateMeasurement(noisyElev, noisyAzim, risSnr, t);
         // A declared beam failure freezes the filter until recovery is
         // started. Nothing started it, so after the first failure the

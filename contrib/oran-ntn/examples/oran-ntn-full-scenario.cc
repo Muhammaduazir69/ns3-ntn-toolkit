@@ -305,7 +305,7 @@ class RealGeometryKpmFeed
                         const bool feederDown =
                             (m_spaceRics && prev < m_spaceRics->size() &&
                              (*m_spaceRics)[prev] && (*m_spaceRics)[prev]->IsAutonomous());
-                        const double prevTte = EstimateTteS(ue, prev, prevElev);
+                        const double prevTte = EstimateTteS(uePos, ue, prev);
                         if (!feederDown && prevTte < m_p.groundHoTteS && best != prev &&
                             bestElev > prevElev)
                         {
@@ -333,7 +333,7 @@ class RealGeometryKpmFeed
             const double doppler = ntngeo::DopplerHz(uePos, ueVel, satPos[servingSat],
                                                      satVel[servingSat], m_p.freqGhz * 1e9);
             const double tte =
-                (chosenTte >= 0.0) ? chosenTte : EstimateTteS(ue, servingSat, elev);
+                (chosenTte >= 0.0) ? chosenTte : EstimateTteS(uePos, ue, servingSat);
             // Anchored UEs ride the REAL mmwave cell: thread the measured
             // throughput/bytes/TBLER from the live data plane into the KPM
             // report so the RIC acts on measured goodput (Global invariant 2).
@@ -383,7 +383,7 @@ class RealGeometryKpmFeed
                 cElev = ntngeo::ElevationDeg(uePos, satPos[cand]);
                 const double cDoppler = ntngeo::DopplerHz(uePos, ueVel, satPos[cand],
                                                           satVel[cand], m_p.freqGhz * 1e9);
-                cTte = EstimateTteS(ue, cand, cElev);
+                cTte = EstimateTteS(uePos, ue, cand);
                 m_helper->InjectKpmReport(cand + 1, ue, cSinr, cRsrp, cTte, cElev,
                                           cDoppler);
                 LogRow(t, ue, cand + 1, "candidate", cSinr, cRsrp, cElev, cDoppler,
@@ -444,9 +444,28 @@ class RealGeometryKpmFeed
                 }
                 const double tnRx = TnRxPowerDbm(tnDist);
                 const double tnSinr = std::min(30.0, tnRx - NoiseDbm());
+                // A UE only reports a cell it can detect. TS 38.133 intra-frequency SSB
+                // measurement side condition: SS-SINR >= -6 dB (FR1). A mast 100-450 km away
+                // (below the horizon) was reported at -175 dBm / -71 dB SINR, which no UE
+                // measures and which the steering xApp then weighed as a real TN option.
+                constexpr double kTnDetectSinrDb = -6.0;
+                if (!(tnSinr >= kTnDetectSinrDb))
+                {
+                    ++m_tnUndetectable;
+                    continue;
+                }
                 const uint32_t tnGnbId = 10001 + tnIdx;
-                m_helper->InjectKpmReport(tnGnbId, ue, tnSinr, tnRx, 999.0, 90.0, 0.0);
-                LogRow(t, ue, tnGnbId, "tn", tnSinr, tnRx, 90.0, 0.0, 999.0,
+                // Geometry of the terrestrial link, not placeholders: the
+                // elevation of the gNB mast seen from the UE, the Doppler of the
+                // UE's own motion, and no TTE (a fixed cell does not set; NaN
+                // was 999 s). These rows used 90 deg, 0 Hz and 999 s.
+                const double tnElev = ntngeo::ElevationDeg(uePos, m_tnGnbEcef[tnIdx]);
+                const double tnDop = ntngeo::DopplerHz(uePos, ueVel, m_tnGnbEcef[tnIdx],
+                                                       Vector(0, 0, 0), m_p.freqGhz * 1e9);
+                const double kNoTte = std::numeric_limits<double>::quiet_NaN();
+                m_helper->InjectKpmReport(tnGnbId, ue, tnSinr, tnRx, kNoTte, tnElev, tnDop,
+                                          -1.0, 0, -1.0, -1.0, false, -1.0, tnDist / 1e3);
+                LogRow(t, ue, tnGnbId, "tn", tnSinr, tnRx, tnElev, tnDop, kNoTte,
                        "geometry-budget", "geometry-budget");
             }
         }
@@ -503,39 +522,51 @@ class RealGeometryKpmFeed
     }
 
     /// TTE (s) until the satellite drops below the SERVICE elevation
-    /// (serviceElevDeg, the high-quality-link handover horizon — 25-40 deg in
-    /// real NTN systems, TR 38.821 VSAT cases), from the measured elevation
-    /// rate over the KPM period. This is distinct from minElevDeg, the hard
-    /// coverage floor below which the UE is dropped/reacquired: a UE riding its
-    /// serving satellite from the service elevation down to the floor reports
-    /// TTE<5 s the whole way, which is the on-board RIC's autonomous trigger.
-    double EstimateTteS(uint32_t ue, uint32_t satIdx, double elevDeg)
+    /// (serviceElevDeg, the high-quality-link handover horizon, 25-40 deg in
+    /// real NTN systems, TR 38.821 VSAT cases), from the PROPAGATED orbit
+    /// (Sgp4MobilityModel::TimeToElevationExitS). This is distinct from
+    /// minElevDeg, the hard coverage floor below which the UE is reacquired.
+    ///
+    /// It was a linear extrapolation of the elevation rate over one KPM period,
+    /// undefined at culmination and replaced there by a constant 600 s, so a
+    /// third of the KPM rows carried the same made-up TTE. The exit instant is
+    /// absolute, so it is cached and re-propagated every 5 s; in between the
+    /// TTE counts down exactly. A satellite already below the service mask has
+    /// TTE 0. A pass whose exit lies beyond the 900 s look-ahead reports 900 s,
+    /// a floor (counted in m_tteSaturated).
+    double EstimateTteS(const Vector& uePos, uint32_t ue, uint32_t satIdx)
     {
         const uint64_t key = static_cast<uint64_t>(ue) * 1000u + satIdx;
-        double tte = 600.0; // rising/flat pass: bounded "long" TTE
-        auto it = m_lastElev.find(key);
-        if (it != m_lastElev.end())
+        const double now = Simulator::Now().GetSeconds();
+        auto it = m_tteExit.find(key);
+        if (it == m_tteExit.end() || now - it->second.first >= 5.0)
         {
-            const double rate = (elevDeg - it->second) / m_p.kpmInterval; // deg/s
-            if (rate < -1e-3)
-            {
-                // Below the service elevation the link is already past its
-                // usable horizon: clamp TTE to ~0 (still inside coverage, but
-                // the on-board RIC must have handed over by now).
-                tte = std::max(1.0, (elevDeg - m_p.serviceElevDeg) / -rate);
-            }
+            bool sat = false;
+            const double tte = m_satMobs[satIdx]->TimeToElevationExitS(
+                uePos, m_p.serviceElevDeg, Seconds(900), Seconds(10), &sat);
+            m_tteSaturated += sat ? 1 : 0;
+            m_tteExit[key] = {now, now + tte};
+            return tte;
         }
-        m_lastElev[key] = elevDeg;
-        return tte;
+        return std::max(0.0, it->second.second - now);
     }
 
     void LogRow(double t, uint32_t ue, uint32_t gnbId, const char* role, double sinr,
                 double rsrp, double elev, double doppler, double tte,
                 const char* provenance, const char* rsrpProvenance)
     {
+        // Not measured (a terrestrial cell has no TTE) is an empty field, never "nan".
+        auto f = [](double v) {
+            std::ostringstream o;
+            if (std::isfinite(v))
+            {
+                o << std::fixed << std::setprecision(3) << v;
+            }
+            return o.str();
+        };
         m_csv << std::fixed << std::setprecision(3) << t << "," << ue << "," << gnbId
-              << "," << role << "," << sinr << "," << rsrp << "," << elev << ","
-              << doppler << "," << tte << "," << provenance << "," << rsrpProvenance
+              << "," << role << "," << f(sinr) << "," << f(rsrp) << "," << f(elev) << ","
+              << f(doppler) << "," << f(tte) << "," << provenance << "," << rsrpProvenance
               << "\n";
     }
 
@@ -576,11 +607,17 @@ class RealGeometryKpmFeed
     std::vector<Ptr<Sgp4MobilityModel>> m_satMobs;
     std::vector<Ptr<NtnTr38811MobilityModel>> m_ueModels;
     std::vector<Vector> m_tnGnbEcef;
+
+  public:
+    uint64_t m_tnUndetectable{0}; //!< TN cells below the TS 38.133 detection condition
+
+  private:
     SimParams m_p;
     uint32_t m_anchoredUes;
     NtnRealStackHelper* m_rs{nullptr};
     std::vector<Ptr<OranNtnSpaceRic>>* m_spaceRics{nullptr};
-    std::map<uint64_t, double> m_lastElev; // (ue,sat) -> last elevation
+    std::map<uint64_t, std::pair<double, double>> m_tteExit; // (ue,sat) -> (computed at, exit instant) s
+    uint64_t m_tteSaturated{0};
     std::map<uint32_t, uint32_t> m_serving; // ue -> serving sat (sticky mobility)
     std::map<uint32_t, uint64_t> m_lastRxBytes; // ue -> last measured DL bytes
     std::ofstream m_csv;
@@ -1062,6 +1099,8 @@ main(int argc, char* argv[])
     }
 
     helper->WriteAllMetrics(nearRtRic);
+    std::cout << "  TN reports withheld (below TS 38.133 SS-SINR -6 dB detection): "
+              << kpmFeed.m_tnUndetectable << "\n";
 
     // Print summary
     auto ricMetrics = nearRtRic->GetMetrics();

@@ -182,6 +182,12 @@ class NtnFapiSapBridge : public Object
     /// \param preCompensated the amount the UE already applied (Time() for none).
     void SetNtnTimingAdvance(Time roundTrip, Time preCompensated = Time());
     Time GetResidualTimingAdvance() const { return m_taResidual; }
+    /// Signed residual (round trip minus pre-compensation), negative when the
+    /// UE over-compensated. GetResidualTimingAdvance() clamps it at zero for
+    /// the RACH.indication field; a KPI file should carry the signed value.
+    Time GetSignedResidualTimingAdvance() const { return m_taRoundTrip - m_taPreComp; }
+    /// True once SetNtnTimingAdvance() was called, i.e. the residual is known.
+    bool HasNtnTimingAdvance() const { return m_haveNtnTa; }
     /// Residual expressed in T_C units of TS 38.211 section 4.1. FAPI-6: the
     /// RACH.indication timingAdvance field carries the TS 38.213 section 4.2 TA
     /// command index instead (units of 16 * 64 * T_c / 2^mu, 0..3846); the
@@ -332,6 +338,7 @@ class NtnFapiSapBridge : public Object
 
     Time m_taRoundTrip{Time()};
     Time m_taPreComp{Time()};
+    bool m_haveNtnTa{false};
     Time m_taResidual{Time()};
 
     uint64_t m_slotIndCount{0};

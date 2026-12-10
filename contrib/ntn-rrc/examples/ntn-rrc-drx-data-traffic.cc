@@ -149,10 +149,20 @@ GeoTick()
     g_drx->SetNtnRoundTripTime(ta);
     const double slantKm = g_ta->GetSlantRangeMetres() / 1000.0;
     const double sinr = g_rs->GetUeRecentSinrDb(0);
-    std::printf("  %6.1f  slant=%7.0fkm  TA=%8.3fms  drx=%-10s  measSINR=%6.2f dB\n",
+    // No DL TB decoded yet: say so instead of printing 0 dB.
+    char sinrTxt[16];
+    if (std::isnan(sinr))
+    {
+        std::snprintf(sinrTxt, sizeof(sinrTxt), "   n/a");
+    }
+    else
+    {
+        std::snprintf(sinrTxt, sizeof(sinrTxt), "%6.2f", sinr);
+    }
+    std::printf("  %6.1f  slant=%7.0fkm  TA=%8.3fms  drx=%-10s  measSINR=%s dB\n",
                 t, slantKm, ta.GetSeconds() * 1000.0,
                 g_drxEnabled ? StateName(g_drx->GetState()) : "OFF",
-                std::isnan(sinr) ? 0.0 : sinr);
+                sinrTxt);
     Simulator::Schedule(Seconds(1.0), &GeoTick);
 }
 } // namespace

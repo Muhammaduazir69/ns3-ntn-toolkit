@@ -688,7 +688,12 @@ main(int argc, char* argv[])
     std::function<void()> sample2 = [&]() {
         const Vector sp = sat2->GetPosition();
         const Vector up = ue2->GetPosition();
-        const double eu = ElevationDeg(up, sp);
+        // The data-plane UE stands on the WGS-84 ellipsoid (TR 38.811 UE class),
+        // so its elevation is taken about the geodetic normal, the same
+        // convention the helper uses for ue_kpi.csv. ElevationDeg() above is
+        // the zenith of the study's spherical Earth and differs by up to
+        // ~0.19 deg at mid latitudes.
+        const double eu = ntngeo::GeodeticElevationDeg(up, sp);
         if (decoded.have &&
             (decoded.fresh &&
              (!pc2->HasSib19() || !pc2->IsUplinkSynchronized() ||
@@ -712,8 +717,14 @@ main(int argc, char* argv[])
             dp << Simulator::Now().GetSeconds() << "," << t0 + Simulator::Now().GetSeconds()
                << "," << pc2->GetInformationAge().GetSeconds() << "," << eu << ","
                << truth * 1e6 << "," << err << "," << pc2->IsUplinkSynchronized() << ","
-               << decoded.received << "," << rs.GetUeRecentSinrDb(0) << ","
-               << rs.GetConsumedKOffsetSlots() << "\n";
+               << decoded.received << ",";
+            // No DL TB decoded yet: an empty field, not the text "nan".
+            const double ueSinr = rs.GetUeRecentSinrDb(0);
+            if (!std::isnan(ueSinr))
+            {
+                dp << ueSinr;
+            }
+            dp << "," << rs.GetConsumedKOffsetSlots() << "\n";
         }
         if (Simulator::Now() + MilliSeconds(100) < Seconds(dataPlaneS))
         {

@@ -58,8 +58,14 @@ LinkProbe()
     }
     const Vector u = g_vessel->GetPosition();
     const double sinr = g_rs->GetUeRecentSinrDb(0);
-    std::printf("  %6.1f  vessel=(%9.0f,%8.0f)  measSINR=%7.2f dB\n",
-                Simulator::Now().GetSeconds(), u.x, u.y, std::isnan(sinr) ? 0.0 : sinr);
+    // No PHY sample yet prints "n/a", not a 0 dB reading.
+    char sinrTxt[24] = "n/a";
+    if (!std::isnan(sinr))
+    {
+        std::snprintf(sinrTxt, sizeof(sinrTxt), "%7.2f dB", sinr);
+    }
+    std::printf("  %6.1f  vessel=(%9.0f,%8.0f)  measSINR=%s\n",
+                Simulator::Now().GetSeconds(), u.x, u.y, sinrTxt);
     Simulator::Schedule(Seconds(2.0), &LinkProbe);
 }
 } // namespace
@@ -97,7 +103,9 @@ main(int argc, char* argv[])
     // the TOTAL EIRP (antenna gain included), which is what the flag says.
     const bool eirpExplicit = (satEirpDbm >= 0.0);
 
-    // Parse a REAL Danish Maritime AIS export and take the first vessel's track.
+    // Parse a Danish Maritime Authority AIS export (DMA column format) and take
+    // the longest vessel track. The default file is the shipped hand-made DMA
+    // fixture, not a recorded track: pass --aisTrace for a real export.
     sagin::AisDanishImporter importer;
     auto traces = importer.LoadCsv(aisTrace);
     if (traces.empty())

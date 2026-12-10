@@ -295,6 +295,9 @@ class NtnSlChannel : public Object
     double GetPrr() const { return m_rxAttempt ? double(m_rxSuccess) / m_rxAttempt : 0.0; }
     /// PRR restricted to receivers within \p rangeM of the transmitter.
     double GetPrrWithinRange(double rangeM) const;
+    /// (tx, rx) pairs behind GetPrrWithinRange(\p rangeM); 0 means that PRR
+    /// was not measured (its 0.0 return is then a 0/0, not a 0 % PRR).
+    uint64_t GetRxAttemptsWithinRange(double rangeM) const;
     /// PRR over the receptions that were not lost to half duplex, i.e. what
     /// path loss and co-channel interference alone leave; GetPrrWithinRange
     /// counts half-duplex misses as failures, as TR 37.885 does.

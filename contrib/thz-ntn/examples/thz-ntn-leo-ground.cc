@@ -14,7 +14,7 @@
  * series, no measured radio. The elevation-sweep table is parametric by
  * design; the per-second pass time series is driven by a REAL SGP4 Walker
  * element (zenith at t=0, receding with genuine orbital dynamics) projected
- * into the local ENU frame — not the old triangular elevation profile.
+ * into the local ENU frame, not the old triangular elevation profile.
  */
 
 #include <ns3/command-line.h>
@@ -154,7 +154,7 @@ main(int argc, char* argv[])
     double txGain = 40.0;      // dBi (satellite UM-MIMO)
     double rxGain = 58.0;      // dBi (0.45 m ground reflector)
     double noiseFigure = 10.0; // dB
-    double simTime = 60.0;     // seconds (v2 — event-driven pass)
+    double simTime = 60.0;     // seconds (v2, event-driven pass)
     std::string outputDir = "thz-leo-ground-out";
 
     // ---- Parse command-line arguments ----
@@ -385,17 +385,34 @@ main(int argc, char* argv[])
         const double dy = s.y - g.y;
         const double dz = s.z - g.z;
         const double horiz = std::max(std::sqrt(dx * dx + dy * dy), 1e-3);
-        double elev = std::atan2(dz, horiz) * 180.0 / M_PI;
-        double range_m = std::sqrt(dx * dx + dy * dy + dz * dz);
-        elev = std::max(5.0, elev);
-        auto r = linkBudget->ComputeLinkBudget(ThzNtnLinkBudget::SAT_TO_GROUND,
-            freq, range_m, elev, txPower, txGain, rxGain, bandwidth, noiseFigure);
+        const double elev = std::atan2(dz, horiz) * 180.0 / M_PI;
+        const double range_m = std::sqrt(dx * dx + dy * dy + dz * dz);
+        // Below the 5 deg service mask (the lower validity limit of the
+        // P.618 weather and scintillation terms) the link is not served: the
+        // row keeps the true geometry and leaves the budget columns empty,
+        // and the data plane delivers nothing. The elevation used to be
+        // floored at 5 deg and written to elev_deg, so a satellite at the
+        // horizon was reported (and budgeted) as if it were at 5 deg.
+        const bool served = (elev >= 5.0);
+        ThzNtnLinkBudget::LinkBudgetResult r{};
+        if (served)
+        {
+            r = linkBudget->ComputeLinkBudget(ThzNtnLinkBudget::SAT_TO_GROUND,
+                freq, range_m, elev, txPower, txGain, rxGain, bandwidth, noiseFigure);
+        }
         passCsv << std::fixed << std::setprecision(2)
-                << t << "," << elev << "," << range_m/1000.0 << ","
-                << r.fspl_dB << "," << r.molecularAbsorption_dB << ","
-                << r.weatherLoss_dB << "," << r.scintillationLoss_dB << ","
-                << r.pointingLoss_dB << "," << r.totalPathLoss_dB << ","
-                << r.snr_dB << "," << r.shannonCapacity_Gbps << "\n";
+                << t << "," << elev << "," << range_m/1000.0 << ",";
+        if (served)
+        {
+            passCsv << r.fspl_dB << "," << r.molecularAbsorption_dB << ","
+                    << r.weatherLoss_dB << "," << r.scintillationLoss_dB << ","
+                    << r.pointingLoss_dB << "," << r.totalPathLoss_dB << ","
+                    << r.snr_dB << "," << r.shannonCapacity_Gbps << "\n";
+        }
+        else
+        {
+            passCsv << ",,,,,,,\n";
+        }
 
         // WF-06: APPLY the physics to the data plane.
         //
@@ -408,7 +425,7 @@ main(int argc, char* argv[])
         // The delay is the real slant range over c, replacing the constant. The
         // error rate comes from the SNR this budget just produced.
         const Time owd = Seconds(range_m / 299792458.0);
-        const double per = PerFromSnrDb(r.snr_dB);
+        const double per = served ? PerFromSnrDb(r.snr_dB) : 1.0;
         // Every UE shares this satellite link, so every UE gets the update.
         // Updating only index 0 left the other seven on the hardcoded 15 ms
         // and PER 0, which is why rx/tx stayed at 1.

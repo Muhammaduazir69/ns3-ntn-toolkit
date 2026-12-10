@@ -79,6 +79,14 @@ main(int argc, char* argv[])
     std::string csvPath = "ntn-three-slice.csv";
     uint32_t totalPrb = 0; // 0: derive from the measured cell's carrier (see below)
     std::string outputDir = "ntn-three-slice-output";
+    // Orchestrator inputs. "measured" (default): each slice's demand is the
+    // offered load its own traffic put on the cell in the last second
+    // (delivered bytes scaled by delivered+lost over delivered, from the
+    // in-band sequence numbers), and the PRB capacity is the cell's measured
+    // MAC bits per DL PRB-slot. "ts22261" restores the earlier run: Gaussian
+    // TS 22.261 reference demands (400/80/20 Mbps) and a fixed per-PRB rate.
+    std::string demandModel = "measured";
+    double mbpsPerPrb = 0.0; // 0: measured from the cell; > 0 fixes the per-PRB rate
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("simTime", "Simulation duration (s)", simTimeSec);
@@ -92,6 +100,14 @@ main(int argc, char* argv[])
     cmd.AddValue("radio", "Radio backend: nr (FR1) or mmwave", radio);
     cmd.AddValue("csv", "Per-slice KPI CSV path", csvPath);
     cmd.AddValue("outputDir", "Output directory", outputDir);
+    cmd.AddValue("demand",
+                 "Orchestrator demand: measured (offered load of each slice's own traffic) | "
+                 "ts22261 (Gaussian reference demands of the earlier run)",
+                 demandModel);
+    cmd.AddValue("mbpsPerPrb",
+                 "Orchestrator per-PRB capacity (Mbps): 0 = measured MAC bits per DL PRB-slot "
+                 "of the cell; 0.6 reproduces the earlier run",
+                 mbpsPerPrb);
     cmd.AddValue("backhaulMs",
                  "LEO feeder+core one-way delay (ms), used only when gwDistanceKm <= 0",
                  backhaulMs);
@@ -176,9 +192,9 @@ main(int argc, char* argv[])
     // are retained (MixedBouquet eMBB UE delivers thousands of 1400 B TBs).
     stack.monitor->SetWindow(1000000);
 
-    // 3GPP load distribution ONLY (operator offered demand, TS 22.261 reference
-    // KPIs). This drives the orchestrator's PRB control loop; it is NOT a
-    // headline KPI — delivery/reliability/latency below are all MEASURED.
+    // TS 22.261 reference demand draws, used only with --demand=ts22261 (the
+    // earlier run). Created in both modes so every other RNG stream keeps its
+    // number.
     Ptr<NormalRandomVariable> demandJitter = CreateObject<NormalRandomVariable>();
     demandJitter->SetAttribute("Mean", DoubleValue(0.0));
     demandJitter->SetAttribute("Variance", DoubleValue(1.0));
@@ -221,16 +237,101 @@ main(int argc, char* argv[])
     // Writes per-slice control outputs (demand/served/prb/satisfaction) to the
     // CSV each tick. The isolation monitor is NOT touched here — it is fed from
     // the MEASURED PacketSink after the run (see below).
+    const bool legacyDemand = (demandModel == "ts22261");
+    NS_ABORT_MSG_UNLESS(legacyDemand || demandModel == "measured",
+                        "--demand must be measured or ts22261");
+    if (legacyDemand && mbpsPerPrb <= 0.0)
+    {
+        mbpsPerPrb = 0.6; // the earlier run's fixed per-PRB rate
+    }
+    if (mbpsPerPrb > 0.0)
+    {
+        stack.orchestrator->SetPrbCapacityMbps(mbpsPerPrb);
+    }
+    // Per-UE cumulative counters at the previous tick (measured demand).
+    std::vector<uint64_t> prevRxBytes(numUes, 0);
+    std::vector<uint64_t> prevRxPkts(numUes, 0);
+    std::vector<uint64_t> prevLost(numUes, 0);
+    double prevOkBits = 0.0;
+    double prevPrbSlots = 0.0;
+    bool haveCapacity = mbpsPerPrb > 0.0;
+
     rs.RegisterPeriodicCallback(Seconds(1.0), [&](Time now) {
         const double t = now.GetSeconds();
-        // Offered load per TS 22.261 reference KPIs (operator demand input,
-        // a standard 3GPP load distribution — the only RNG in this example).
-        double embbDemand = std::max(50.0, 400.0 + 200.0 * demandJitter->GetValue());
-        double urllcDemand = std::max(15.0, 80.0 + 25.0 * demandJitter->GetValue());
-        double mmtcDemand = std::max(2.0, 20.0 + 5.0 * demandJitter->GetValue());
-        stack.orchestrator->SetDemand(stack.embb.snssai, embbDemand);
-        stack.orchestrator->SetDemand(stack.urllc.snssai, urllcDemand);
-        stack.orchestrator->SetDemand(stack.mmtc.snssai, mmtcDemand);
+        if (legacyDemand)
+        {
+            // Offered load per TS 22.261 reference KPIs (the earlier run).
+            double embbDemand = std::max(50.0, 400.0 + 200.0 * demandJitter->GetValue());
+            double urllcDemand = std::max(15.0, 80.0 + 25.0 * demandJitter->GetValue());
+            double mmtcDemand = std::max(2.0, 20.0 + 5.0 * demandJitter->GetValue());
+            stack.orchestrator->SetDemand(stack.embb.snssai, embbDemand);
+            stack.orchestrator->SetDemand(stack.urllc.snssai, urllcDemand);
+            stack.orchestrator->SetDemand(stack.mmtc.snssai, mmtcDemand);
+        }
+        else
+        {
+            // Offered load of each slice in the last second, from the UEs'
+            // own in-band counters: delivered bytes, scaled up by the packets
+            // the sequence numbers show were sent but lost.
+            std::map<Snssai, double> offeredBits;
+            offeredBits[stack.embb.snssai] = 0.0;
+            offeredBits[stack.urllc.snssai] = 0.0;
+            offeredBits[stack.mmtc.snssai] = 0.0;
+            for (uint32_t ue = 0; ue < numUes; ++ue)
+            {
+                const uint64_t b = rs.GetUeRxBytes(ue);
+                const uint64_t n = rs.GetUeRxPackets(ue);
+                const uint64_t l = rs.GetUeLostPackets(ue);
+                const double db = static_cast<double>(b - prevRxBytes[ue]);
+                const double dn = static_cast<double>(n - prevRxPkts[ue]);
+                const double dl = static_cast<double>(l - prevLost[ue]);
+                // mean delivered packet size: this second's, else the run's so far
+                const double pktBytes = dn > 0.0 ? db / dn
+                                        : n > 0  ? static_cast<double>(b) / n
+                                                 : 0.0;
+                offeredBits[ueSnssai[ue]] += 8.0 * (db + dl * pktBytes);
+                prevRxBytes[ue] = b;
+                prevRxPkts[ue] = n;
+                prevLost[ue] = l;
+            }
+            for (const auto& [sn, bits] : offeredBits)
+            {
+                stack.orchestrator->SetDemand(sn, bits / 1e6);
+            }
+        }
+        if (mbpsPerPrb <= 0.0)
+        {
+            // Measured capacity of one PRB: MAC bits decoded without error per
+            // DL PRB-slot actually scheduled in the last second, over the slot
+            // duration. Held from the last second that carried traffic.
+            double okBits = 0.0;
+            for (uint32_t ue = 0; ue < numUes; ++ue)
+            {
+                okBits += rs.GetUeRanCounters(ue).okBits;
+            }
+            const double prbSlots = rs.GetCellDlPrbSlotsUsed(rs.GetServingCellId());
+            const double dBits = okBits - prevOkBits;
+            const double dPrb = prbSlots - prevPrbSlots;
+            prevOkBits = okBits;
+            prevPrbSlots = prbSlots;
+            if (dPrb > 0.0 && dBits > 0.0)
+            {
+                stack.orchestrator->SetPrbCapacityMbps(
+                    dBits / dPrb / rs.GetSlotDuration().GetSeconds() / 1e6);
+                haveCapacity = true;
+            }
+        }
+        if (!haveCapacity)
+        {
+            // Nothing scheduled yet, so no measured PRB capacity: the
+            // allocation is not run and its columns stay empty.
+            for (const Snssai& sn : {stack.embb.snssai, stack.urllc.snssai, stack.mmtc.snssai})
+            {
+                out << std::fixed << std::setprecision(3) << t << "," << SstName(sn.sst) << ","
+                    << stack.orchestrator->GetDemand(sn) << ",,,,,,\n";
+            }
+            return;
+        }
 
         std::vector<SliceTick> ticks;
         if (useRlShares)
@@ -304,7 +405,6 @@ main(int argc, char* argv[])
         // a lower bound (TR 38.821 nadir minimum ~238 ms one-way).
         const double geoServiceMs = ntngeo::SlantRangeM(uePos, geoEcef) / 299792458.0 * 1e3;
         const double geoLatMs = 2.0 * geoServiceMs + backhaulMs;
-        const double latencyMs = servedByGeo ? geoLatMs : leoLatMs;
 
         // WF-04: replay the MEASURED one-way-delay distribution.
         //
@@ -374,12 +474,14 @@ main(int argc, char* argv[])
         }
         else
         {
-            // No measured samples for this 5QI. Fall back to the closed form
-            // and SAY SO, rather than presenting geometry as a measurement.
+            // No measured delay samples for this 5QI. The deliveries still
+            // count toward reliability, but they carry no latency sample (the
+            // monitor keeps only finite latencies), so the slice's p99 is
+            // withheld and written empty instead of a closed-form number.
             g_usedClosedFormLatency = true;
             for (uint64_t p = 0; p < deliveredPkts; ++p)
             {
-                stack.monitor->RecordPacket(s, latencyMs, true);
+                stack.monitor->RecordPacket(s, std::nan(""), true);
             }
         }
 
@@ -389,9 +491,9 @@ main(int argc, char* argv[])
         const uint64_t lostPkts = rs.GetUeLostPackets(ue);
         for (uint64_t p = 0; p < lostPkts; ++p)
         {
-            // Lost packets carry no delay sample; latencyMs keeps them out of
-            // the tail (the monitor's loss rate is what they feed).
-            stack.monitor->RecordPacket(s, latencyMs, false);
+            // Lost packets carry no delay sample (the monitor's loss rate is
+            // what they feed).
+            stack.monitor->RecordPacket(s, std::nan(""), false);
         }
     }
 
@@ -403,11 +505,19 @@ main(int argc, char* argv[])
             totalLatencyBreach += 1;
         if (br.reliabilityBreach)
             totalReliabilityBreach += 1;
-        if (br.snssai.sst == SliceSst::Urllc && br.observedLatencyP99Ms > maxUrllcP99)
+        if (br.snssai.sst == SliceSst::Urllc && br.windowSamples > 0 &&
+            br.observedLatencyP99Ms > maxUrllcP99)
             maxUrllcP99 = br.observedLatencyP99Ms;
+        // A withheld verdict (too few samples) and a p99 over no delay sample
+        // are written as empty fields, not as 0 / "no breach".
         out << std::fixed << std::setprecision(3) << simTimeSec << ","
-            << SstName(br.snssai.sst) << ",,,,," << br.observedLatencyP99Ms << ","
-            << (br.latencyBreach ? 1 : 0) << "," << (br.reliabilityBreach ? 1 : 0) << "\n";
+            << SstName(br.snssai.sst) << ",,,,,";
+        if (br.windowSamples > 0)
+        {
+            out << br.observedLatencyP99Ms;
+        }
+        out << "," << (br.latencyVerdictWithheld ? "" : (br.latencyBreach ? "1" : "0")) << ","
+            << (br.reliabilityVerdictWithheld ? "" : (br.reliabilityBreach ? "1" : "0")) << "\n";
     }
     out.close();
 
@@ -430,8 +540,8 @@ main(int argc, char* argv[])
               << "  csv: " << csvPath << "\n";
     if (g_usedClosedFormLatency)
     {
-        std::cout << "  NOTE: at least one slice had no measured OWD samples and fell back to "
-                     "the closed form; its latency KPI is geometry, not a measurement\n";
+        std::cout << "  NOTE: at least one slice had no measured OWD samples; its p99 latency "
+                     "is withheld (empty in the CSV)\n";
     }
     Simulator::Destroy();
     return 0;

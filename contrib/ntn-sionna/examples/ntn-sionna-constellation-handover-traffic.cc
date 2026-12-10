@@ -210,40 +210,55 @@ main(int argc, char* argv[])
 
             // Project the one real measurement onto every tracked satellite
             // through the real ephemeris Friis ratio.
-            std::vector<double> pred(numSats);
+            // A satellite below the 5 deg service mask has no prediction (NaN, printed "-"),
+            // not a -1e9 dB sentinel.
+            std::vector<double> pred(numSats, std::nan(""));
             for (uint32_t i = 0; i < numSats; ++i)
             {
                 const double slant = DistM(g, satMob[i]->GetPosition());
                 const double elev = ElevDegEnu(g, satMob[i]->GetPosition());
-                pred[i] = (elev > 5.0)
-                              ? measured + 20.0 * std::log10(anchorSlant / slant)
-                              : -1e9; // below the service mask
+                if (elev > 5.0)
+                {
+                    pred[i] = measured + 20.0 * std::log10(anchorSlant / slant);
+                }
             }
 
+            auto cell = [](double v, const char* fmt) {
+                char b[24] = "       -";
+                if (!std::isnan(v))
+                {
+                    std::snprintf(b, sizeof(b), fmt, v);
+                }
+                return std::string(b);
+            };
             uint32_t best = serving;
             for (uint32_t i = 0; i < numSats; ++i)
             {
-                if (pred[i] > pred[best])
+                if (!std::isnan(pred[i]) && (std::isnan(pred[best]) || pred[i] > pred[best]))
                 {
                     best = i;
                 }
             }
-            if (best != serving && pred[best] > pred[serving] + hysteresisDb)
+            // Reselect when the current one has set below the mask, or by the hysteresis.
+            if (best != serving && !std::isnan(pred[best]) &&
+                (std::isnan(pred[serving]) || pred[best] > pred[serving] + hysteresisDb))
             {
                 ++handovers;
                 std::printf("  %5.1f  HANDOVER sat%u(WALKER-0-%u) -> sat%u(WALKER-0-%u) "
-                            " (predicted %.2f -> %.2f dB, selection only)\n",
+                            " (predicted %s -> %s dB, selection only)\n",
                             now.GetSeconds(), serving, satIdx[serving], best,
-                            satIdx[best], pred[serving], pred[best]);
+                            satIdx[best], cell(pred[serving], "%.2f").c_str(),
+                            cell(pred[best], "%.2f").c_str());
                 serving = best;
             }
 
             const uint64_t rx = rs.GetUeRxBytes(0);
             const double mbps = (rx - lastRx) * 8.0 / 1e6;
             lastRx = rx;
-            std::printf("  %5.1f  sat%-4u  %8.2f  %8.2f  %8.3f  %9.3f\n",
-                        now.GetSeconds(), serving, pred[serving], pred[best],
-                        rs.GetUeRecentTbler(0), mbps);
+            std::printf("  %5.1f  sat%-4u  %s  %s  %s  %9.3f\n",
+                        now.GetSeconds(), serving, cell(pred[serving], "%8.2f").c_str(),
+                        cell(pred[best], "%8.2f").c_str(),
+                        cell(rs.GetUeRecentTbler(0), "%8.3f").c_str(), mbps);
         });
 
     Simulator::Stop(Seconds(simSeconds));

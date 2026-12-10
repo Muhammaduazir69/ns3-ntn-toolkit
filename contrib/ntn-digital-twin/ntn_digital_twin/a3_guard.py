@@ -144,6 +144,47 @@ def snr_db(params: A3Params, elev_deg: float, alt_km: float) -> float:
     return cn0_dbhz - 10.0 * math.log10(max(params.link_bandwidth_hz, 1.0))
 
 
+# TR 38.811 LOS shadow-fading sigma (dB) at elevations 10, 20, ..., 90 deg for
+# the Suburban/Rural scenario: Table 6.6.2-3, S band (f < 6 GHz) and Ka band.
+# The same columns the C++ Ntn38811ExcessLossModel applies on the radio.
+_SF_SIGMA_SBAND_DB = (1.79, 1.14, 1.14, 0.92, 1.42, 1.56, 0.85, 0.72, 0.72)
+_SF_SIGMA_KA_DB = (1.9, 1.6, 1.9, 2.3, 2.7, 3.1, 3.0, 3.6, 0.4)
+
+
+def shadow_sigma_db(elev_deg: float, freq_hz: float) -> float:
+    """TR 38.811 Table 6.6.2-3 LOS shadow-fading sigma, linear in elevation."""
+    table = _SF_SIGMA_KA_DB if freq_hz >= 6.0e9 else _SF_SIGMA_SBAND_DB
+    e = max(10.0, min(90.0, elev_deg))
+    x = (e - 10.0) / 10.0
+    i0 = int(math.floor(x))
+    i1 = min(i0 + 1, 8)
+    frac = x - i0
+    return table[i0] * (1.0 - frac) + table[i1] * frac
+
+
+def a3_confidence(params: A3Params, event: "A3Event") -> float:
+    """Probability that the A3 entering condition the guard fired on also holds
+    once each link carries its TR 38.811 log-normal shadow fading.
+
+    The guard compares mean link-budget SNRs. With independent zero-mean shadow
+    fading X_in, X_out (sigma from Table 6.6.2-3 at each satellite's elevation)
+    the measured margin is event.margin + X_in - X_out, so
+
+        P = Phi((margin - effective_margin) / sqrt(sigma_in^2 + sigma_out^2)).
+
+    This replaces a confidence built from the elevation gap to the runner-up
+    divided by a fixed 30 degree spread, a scale with no model behind it.
+    Only meaningful for margin_quantity == "db"; returns NaN otherwise.
+    """
+    if params.margin_quantity != "db" or event.elev_out_deg is None:
+        return float("nan")
+    s_in = shadow_sigma_db(event.elev_in_deg, params.link_frequency_hz)
+    s_out = shadow_sigma_db(event.elev_out_deg, params.link_frequency_hz)
+    sigma = math.sqrt(s_in * s_in + s_out * s_out)
+    z = (event.margin - params.effective_margin) / max(sigma, 1e-9)
+    return 0.5 * math.erfc(-z / math.sqrt(2.0))
+
+
 def _quantity(params: A3Params, c: Candidate) -> float:
     """The value the guard ranks and compares, in the configured units."""
     if params.margin_quantity == "db":

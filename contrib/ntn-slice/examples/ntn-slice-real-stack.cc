@@ -35,6 +35,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <string>
 
 #include "ns3/ntn-scene-helper.h"
 
@@ -191,10 +192,10 @@ main(int argc, char* argv[])
         const auto st = rs.GetSliceMeasuredStats(sliceFiveQi[s]);
         sliceRxMbps[s] = st.thrMbps;
         sliceRxPkts[s] = st.rxPackets;
-        // Per-slice SINR: prefer the per-BWP measurement (real isolation); fall
-        // back to NaN-safe 0 if the backend has no BWP breakdown (mmwave).
-        const double bwpSinr = rs.GetBwpMeanSinrDb(sliceBwp[s]);
-        sliceSinrDb[s] = std::isnan(bwpSinr) ? 0.0 : bwpSinr;
+        // Per-slice SINR from the per-BWP measurement (real isolation). NaN when
+        // the backend has no BWP breakdown (mmwave) or the BWP decoded no TB:
+        // it stays NaN (printed as n/a), never a 0 dB stand-in.
+        sliceSinrDb[s] = rs.GetBwpMeanSinrDb(sliceBwp[s]);
 
         // SLICE-1 FIX (2026-08-24): replay the MEASURED delay DISTRIBUTION, not
         // the mean. Every delivered packet used to be stamped with st.meanOwdMs,
@@ -234,15 +235,21 @@ main(int argc, char* argv[])
     {
         std::cout << "  " << names[s] << " | rxPkts=" << sliceRxPkts[s]
                   << " | meas throughput=" << std::fixed << std::setprecision(2)
-                  << sliceRxMbps[s] << " Mbps | BWP SINR=" << sliceSinrDb[s]
+                  << sliceRxMbps[s] << " Mbps | BWP SINR="
+                  << (std::isnan(sliceSinrDb[s]) ? std::string("n/a")
+                                                 : std::to_string(sliceSinrDb[s]))
                   << " dB | budget=" << profiles[s].latencyBudgetMs << "ms\n";
     }
     std::cout << "\n--- SLA breach evaluation (real SliceIsolationMonitor) ---\n";
     for (const auto& b : breaches)
     {
         std::cout << "  slice " << b.snssai << " p99 latency=" << b.observedLatencyP99Ms
-                  << "ms  latencyBreach=" << (b.latencyBreach ? "YES" : "no")
-                  << "  reliabilityBreach=" << (b.reliabilityBreach ? "YES" : "no") << "\n";
+                  << "ms  latencyBreach="
+                  << (b.latencyVerdictWithheld ? "withheld" : (b.latencyBreach ? "YES" : "no"))
+                  << "  reliabilityBreach="
+                  << (b.reliabilityVerdictWithheld ? "withheld"
+                                                   : (b.reliabilityBreach ? "YES" : "no"))
+                  << "\n";
     }
     // Attribution: a budget below the one-way floor (altitude/c + backhaul)
     // breaches whatever the scheduler does, so it is not evidence about

@@ -40,6 +40,7 @@
 #include <map>
 #include <numeric>
 #include <sstream>
+#include <string>
 
 using namespace ns3;
 using namespace ns3::ntnslice;
@@ -163,7 +164,9 @@ Step()
         q[kEmbb] += left;
         g.sched->SetQuotas(q);
     }
-    g.samples.emplace_back(now, q.size() > kCrit ? q[kCrit] : -1, bpr.size() > kCrit ? bpr[kCrit] : -1);
+    // NaN marks a quantity the step did not have (no quota set, no RBG granted).
+    g.samples.emplace_back(now, q.size() > kCrit ? q[kCrit] : std::nan(""),
+                           bpr.size() > kCrit && bpr[kCrit] > 0 ? bpr[kCrit] : std::nan(""));
     Simulator::Schedule(Seconds(g.ctrlS), &Step);
 }
 
@@ -188,11 +191,23 @@ Quantile(std::vector<double> v, double p)
 {
     if (v.empty())
     {
-        return -1;
+        return std::nan(""); // no sample: written as JSON null
     }
     std::sort(v.begin(), v.end());
     const size_t i = std::min(v.size() - 1, static_cast<size_t>(std::ceil(p * v.size())) - (p > 0 ? 1 : 0));
     return v[i];
+}
+/// A JSON number, or null for a quantity that was not measured.
+std::string
+JsonNum(double v)
+{
+    if (!std::isfinite(v))
+    {
+        return "null";
+    }
+    std::ostringstream o;
+    o << v;
+    return o.str();
 }
 } // namespace
 
@@ -440,7 +455,7 @@ main(int argc, char* argv[])
     for (uint32_t s = 0; s < 3; ++s)
     {
         const auto v = owds(g.rx[s], a0, a1);
-        const double miss = v.empty() ? -1
+        const double miss = v.empty() ? std::nan("")
                                       : double(std::count_if(v.begin(), v.end(), [D](double x) { return x > D; })) /
                                             v.size();
         uint64_t tx = 0;
@@ -449,20 +464,23 @@ main(int argc, char* argv[])
             tx += clients[u]->GetTxPackets();
         }
         js << (s ? "," : "") << "{\"rx\":" << g.rx[s].size() << ",\"tx\":" << tx
-           << ",\"thr_mbps\":" << bytesIn(g.rx[s], a0, a1) * 8 / (a1 - a0) / 1e6 << ",\"owd_p50\":" << Quantile(v, 0.5)
-           << ",\"owd_p99\":" << Quantile(v, 0.99) << ",\"owd_p999\":" << Quantile(v, 0.999)
-           << ",\"miss\":" << miss << ",\"rbg\":" << (quotaPolicy ? g.rbg[s] : 0)
-           << ",\"bytes_per_rbg\":" << (quotaPolicy && g.rbg[s] ? g.tbBytes[s] / g.rbg[s] : -1) << "}";
+           << ",\"thr_mbps\":" << bytesIn(g.rx[s], a0, a1) * 8 / (a1 - a0) / 1e6
+           << ",\"owd_p50\":" << JsonNum(Quantile(v, 0.5))
+           << ",\"owd_p99\":" << JsonNum(Quantile(v, 0.99))
+           << ",\"owd_p999\":" << JsonNum(Quantile(v, 0.999)) << ",\"miss\":" << JsonNum(miss)
+           << ",\"rbg\":" << (quotaPolicy ? std::to_string(g.rbg[s]) : std::string("null"))
+           << ",\"bytes_per_rbg\":"
+           << JsonNum(quotaPolicy && g.rbg[s] ? g.tbBytes[s] / g.rbg[s] : std::nan("")) << "}";
     }
     js << "],\"slots\":" << g.slots << ",\"rbg_per_slot\":" << g.rbgPerSlot << ",\"windows\":[";
     bool first = true;
     for (double w = a0; w + windowS <= a1 + 1e-9; w += windowS)
     {
         const auto v = owds(g.rx[kCrit], w, w + windowS);
-        const double miss = v.empty() ? -1
+        const double miss = v.empty() ? std::nan("")
                                       : double(std::count_if(v.begin(), v.end(), [D](double x) { return x > D; })) /
                                             v.size();
-        double el = -1;
+        double el = std::nan("");
         for (const auto& e : elevs)
         {
             if (std::abs(e.first - (w + windowS / 2)) <= windowS / 2 + 1e-9)
@@ -477,8 +495,11 @@ main(int argc, char* argv[])
         {
             if (t >= w && t < w + windowS)
             {
-                qs += q;
-                ++nq;
+                if (!std::isnan(q))
+                {
+                    qs += q;
+                    ++nq;
+                }
                 if (b > 0)
                 {
                     bs += b;
@@ -486,11 +507,12 @@ main(int argc, char* argv[])
                 }
             }
         }
-        js << (first ? "" : ",") << "{\"t\":" << w << ",\"elev\":" << el << ",\"crit_p99\":" << Quantile(v, 0.99)
-           << ",\"crit_miss\":" << miss
+        js << (first ? "" : ",") << "{\"t\":" << w << ",\"elev\":" << JsonNum(el)
+           << ",\"crit_p99\":" << JsonNum(Quantile(v, 0.99)) << ",\"crit_miss\":" << JsonNum(miss)
            << ",\"crit_mbps\":" << bytesIn(g.rx[kCrit], w, w + windowS) * 8 / windowS / 1e6
            << ",\"embb_mbps\":" << bytesIn(g.rx[kEmbb], w, w + windowS) * 8 / windowS / 1e6
-           << ",\"q_crit\":" << (nq ? qs / nq : -1) << ",\"bpr_crit\":" << (nb ? bs / nb : -1) << "}";
+           << ",\"q_crit\":" << JsonNum(nq ? qs / nq : std::nan(""))
+           << ",\"bpr_crit\":" << JsonNum(nb ? bs / nb : std::nan("")) << "}";
         first = false;
     }
     js << "]}";

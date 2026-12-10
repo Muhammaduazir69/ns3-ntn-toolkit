@@ -330,7 +330,7 @@ OranNtnXappBeamHop::DecisionCycle()
 
     double latencyMs = _elapsed_ms();
     (void)startTime; // sim-time delta is always zero in synchronous decision cycles
-    RecordDecision(accepted, 1.0, latencyMs);
+    RecordDecision(accepted, std::nan(""), latencyMs); // no calibrated confidence (was a constant 1.0)
 
     // Fire trace
     m_scheduleUpdated(m_bhMetrics.schedulingRounds, m_currentSchedule);

@@ -264,7 +264,8 @@ Sample()
               << residual.GetMicroSeconds() << "," << std::scientific << std::setprecision(3)
               << (drift * 1e6) << "," << std::fixed << std::setprecision(2)
               << opt(sinr, 2) << "," << opt(taEstUs, 3) << "," << opt(taErrNs, 3) << ","
-              << opt(sibAgeMs, 3) << "," << ulSynced << "," << std::setprecision(3)
+              << opt(sibAgeMs, 3) << "," << (ulSynced < 0 ? std::string() : std::to_string(ulSynced))
+              << "," << std::setprecision(3)
               << g_sib->GetLatest().taCommon.GetNanoSeconds() / 1e3 << ","
               << g_sib->GetLatest().kMac << "\n";
     }

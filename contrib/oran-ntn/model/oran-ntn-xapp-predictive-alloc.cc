@@ -361,7 +361,7 @@ OranNtnXappPredictiveAlloc::DecisionCycle()
         m_predMetrics.avgConfidence = totalConfidence / numPredictions;
     }
 
-    RecordDecision(true, m_predMetrics.avgConfidence, 0.0);
+    RecordDecision(true, m_predMetrics.avgConfidence, 0.0); // latency measured by the base
 }
 
 // --------------------------------------------------------------------------

@@ -56,6 +56,8 @@
 #include <cstdio>
 #include <iostream>
 #include <fstream>
+#include <sstream>
+#include <string>
 #include <filesystem>
 #include <system_error>
 
@@ -356,6 +358,17 @@ main(int argc, char* argv[])
         std::error_code ec;
         std::filesystem::create_directories(outputDir, ec);
         std::ofstream f(outputDir + "/fapi_sap.csv");
+        // A KPI with no sample (no SFN/slot-matched TB, no known UE position,
+        // no TA set) is an empty value, never "nan" text or a 0 placeholder.
+        auto opt = [](double v, bool valid = true) {
+            if (!valid || !std::isfinite(v))
+            {
+                return std::string();
+            }
+            std::ostringstream o;
+            o << v;
+            return o.str();
+        };
         f << "metric,value,unit,provenance\n";
         f << "slot_indication_count," << g_bridge->GetSlotIndicationCount()
           << ",count,fapi-sap\n";
@@ -365,7 +378,11 @@ main(int argc, char* argv[])
         f << "rx_data_indication_count," << g_bridge->GetRxDataIndicationCount()
           << ",count,fapi-sap (" << (g_fapiUe0Only ? "ue0" : "all-rnti") << ")\n";
         f << "rx_data_goodput_mbps," << fapiCellMbps << ",Mbps,fapi RX_DATA TB bytes\n";
-        f << "rach_ta_residual_ns," << g_bridge->GetResidualTimingAdvance().GetNanoSeconds()
+        // Signed: an over-compensating UE shows a negative residual here (the
+        // RACH.indication field itself cannot carry one and clamps at 0).
+        f << "rach_ta_residual_ns,"
+          << opt(static_cast<double>(g_bridge->GetSignedResidualTimingAdvance().GetNanoSeconds()),
+                 g_bridge->HasNtnTimingAdvance())
           << ",ns,ntn-timing-advance minus ue sib19 precompensation\n";
         f << "matched_latency_count," << g_bridge->GetMatchedLatencyCount() << ",count,fapi-sap\n";
         // FAPI-2: the latency rows carry WHICH latency they are. On a channel
@@ -373,17 +390,20 @@ main(int argc, char* argv[])
         // row labelled plain "measured" invited them to be read as an NR-NTN
         // turnaround. The label is probed from the live channel, not asserted.
         const char* latProv = g_bridge->GetSapLatencyProvenance();
-        f << "sap_latency_mean_us," << g_bridge->GetMeanSapLatencySec() * 1e6 << ",us," << latProv
-          << "\n";
-        f << "sap_latency_min_us," << g_bridge->GetMinSapLatencySec() * 1e6 << ",us," << latProv
-          << "\n";
-        f << "sap_latency_max_us," << g_bridge->GetMaxSapLatencySec() * 1e6 << ",us," << latProv
-          << "\n";
-        f << "sched_pipeline_mean_us," << g_bridge->GetMeanSchedPipelineSec() * 1e6 << ",us,"
+        f << "sap_latency_mean_us," << opt(g_bridge->GetMeanSapLatencySec() * 1e6) << ",us,"
+          << latProv << "\n";
+        f << "sap_latency_min_us," << opt(g_bridge->GetMinSapLatencySec() * 1e6) << ",us,"
+          << latProv << "\n";
+        f << "sap_latency_max_us," << opt(g_bridge->GetMaxSapLatencySec() * 1e6) << ",us,"
+          << latProv << "\n";
+        f << "sched_pipeline_mean_us," << opt(g_bridge->GetMeanSchedPipelineSec() * 1e6) << ",us,"
           << latProv << "\n";
         f << "air_propagation_present," << (g_bridge->HasAirPropagationDelay() ? 1 : 0)
           << ",bool,probed-from-spectrum-channel\n";
-        f << "one_way_propagation_floor_us," << g_bridge->GetOneWayPropagationFloorSec() * 1e6
+        // 0 means no UE position was known when the channel was probed.
+        f << "one_way_propagation_floor_us,"
+          << opt(g_bridge->GetOneWayPropagationFloorSec() * 1e6,
+                 g_bridge->GetOneWayPropagationFloorSec() > 0.0)
           << ",us,derived-from-geometry\n";
         f.close();
         std::cout << "  wrote " << outputDir << "/fapi_sap.csv (SAP latency KPI)\n";

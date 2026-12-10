@@ -185,6 +185,28 @@ class Sgp4MobilityModel : public GeocentricConstantPositionMobilityModel
     /// instant has passed. This returns it on demand.
     void GetEcefStateAt(Time offset, Vector& posEcef, Vector& velEcef) const;
 
+    /**
+     * \brief Time to exit (s): how long the satellite stays above \p minElevDeg
+     * as seen from the ground point \p groundEcef, from the propagated orbit.
+     *
+     * The orbit is stepped forward from Simulator::Now() in \p step increments
+     * (the same propagator GetPosition() uses) and the crossing is refined by
+     * bisection to 10 ms; the elevation is taken against the WGS-84 normal at the
+     * ground point. Returns 0 when the satellite is already below the mask and
+     * \p horizon (a floor, not a measurement: set \p saturated) when it is still
+     * above it at the end of the look-ahead. This replaces linear extrapolation of
+     * the elevation rate, which is undefined at culmination and was capped at a
+     * constant in the O-RAN KPM feed.
+     */
+    double TimeToElevationExitS(const Vector& groundEcef,
+                                double minElevDeg,
+                                Time horizon = Seconds(900),
+                                Time step = Seconds(5),
+                                bool* saturated = nullptr) const;
+
+    /// Elevation (deg) of the satellite at Now() + \p offset seen from \p groundEcef (WGS-84 normal).
+    double ElevationAtDeg(const Vector& groundEcef, Time offset) const;
+
     /// Geodetic latitude / longitude / altitude (deg, deg, m above WGS-84
     /// reference ellipsoid).
     void GetGeodetic(double& lat_deg, double& lon_deg, double& alt_m) const;

@@ -46,8 +46,14 @@ LinkProbe()
     }
     const Vector u = g_train->GetPosition();
     const double sinr = g_rs->GetUeRecentSinrDb(0);
-    std::printf("  %6.1f  train=(%9.0f,%6.0f)  measSINR=%7.2f dB\n",
-                Simulator::Now().GetSeconds(), u.x, u.z, std::isnan(sinr) ? 0.0 : sinr);
+    // No PHY sample yet prints "n/a", not a 0 dB reading.
+    char sinrTxt[24] = "n/a";
+    if (!std::isnan(sinr))
+    {
+        std::snprintf(sinrTxt, sizeof(sinrTxt), "%7.2f dB", sinr);
+    }
+    std::printf("  %6.1f  train=(%9.0f,%6.0f)  measSINR=%s\n",
+                Simulator::Now().GetSeconds(), u.x, u.z, sinrTxt);
     Simulator::Schedule(Seconds(2.0), &LinkProbe);
 }
 } // namespace

@@ -75,6 +75,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 using namespace ns3;
 
@@ -209,11 +210,23 @@ Tick()
                 (d0 && !d0->relayPeerId.empty()) ? d0->relayPeerId.c_str() : "-", bsmRx);
     if (g_csv.is_open())
     {
+        // No decision, no peer, or a link below the horizon (-inf SNR): the
+        // field is empty, not 0.0, "-inf" or a "-" placeholder.
+        auto snrField = [](bool ok, double x) {
+            std::string f;
+            if (ok && std::isfinite(x))
+            {
+                f = std::to_string(x);
+            }
+            return f;
+        };
+        const bool havePeer = d0 && !d0->relayPeerId.empty();
         g_csv << Simulator::Now().GetSeconds() << "," << dV2v << "," << elevUp << ","
               << (d0 ? (d0->directToLeo ? "direct" : "relay") : "none") << ","
-              << ((d0 && !d0->relayPeerId.empty()) ? d0->relayPeerId : "-") << ","
-              << (d0 ? d0->directSnrDb : 0.0) << "," << servingSnr << "," << uplinkUp << ","
-              << bsmRx << "\n";
+              << (havePeer ? d0->relayPeerId : std::string()) << ","
+              << snrField(d0 != nullptr, d0 ? d0->directSnrDb : 0.0) << ","
+              << snrField(d0 != nullptr && (d0->directToLeo || havePeer), servingSnr) << ","
+              << uplinkUp << "," << bsmRx << "\n";
     }
     Simulator::Schedule(Seconds(1.0), &Tick);
 }
@@ -518,16 +531,21 @@ RunPc5Nr(double simSeconds,
         std::error_code ec;
         std::filesystem::create_directories(outputDir, ec);
         std::ofstream f(outputDir + "/leo_relay_pc5_nr_summary.csv");
+        // A ratio or mean with nothing behind it (0/0) is written empty.
+        auto opt = [](bool ok, double x) { return ok ? std::to_string(x) : std::string(); };
         f << "metric,value,unit\n"
           << "bsm_generated," << g_pn.generated << ",count\n"
           << "pc5_sent," << g_pn.pc5Sent << ",count\n"
           << "relay_decoded," << g_pn.relayDecoded << ",count\n"
           << "server_rx," << g_pn.serverRx << ",count\n"
-          << "e2e_pdr," << (g_pn.generated ? double(g_pn.serverRx) / g_pn.generated : 0.0) << ",ratio\n"
-          << "pc5_delay_mean," << pc5 << ",ms\n"
-          << "uu_ul_owd_mean," << ul << ",ms\n"
-          << "e2e_delay_mean," << e2e << ",ms\n"
-          << "e2e_delay_p95," << p95 << ",ms\n";
+          << "e2e_pdr,"
+          << opt(g_pn.generated > 0,
+                 g_pn.generated ? double(g_pn.serverRx) / g_pn.generated : 0.0)
+          << ",ratio\n"
+          << "pc5_delay_mean," << opt(g_pn.relayDecoded > 0, pc5) << ",ms\n"
+          << "uu_ul_owd_mean," << opt(g_pn.serverRx > 0, ul) << ",ms\n"
+          << "e2e_delay_mean," << opt(g_pn.serverRx > 0, e2e) << ",ms\n"
+          << "e2e_delay_p95," << opt(!g_pn.e2e.empty(), p95) << ",ms\n";
     }
     g_pn.relaySock = nullptr;
     g_pn.pendingBsm = nullptr;

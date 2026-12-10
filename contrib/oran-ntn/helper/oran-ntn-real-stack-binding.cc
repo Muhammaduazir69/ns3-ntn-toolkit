@@ -423,9 +423,14 @@ OranNtnRealStackBinding::KpmTick()
         r.sinrMeasured = std::isfinite(r.sinr_dB);
         // RSRP / RSRQ: RRC MeasurementReport of the serving cell; NaN when the
         // stack has not reported (no periodic or event report configured).
-        r.rsrp_dBm = m_rs->GetUeServingRsrpDbm(u);
+        // Only a report received within this granularity period is a measurement
+        // of it: the latest report used to be re-sent every period, so a single
+        // event-triggered report stood in for minutes of KPM.
+        const Time repAge = m_rs->GetUeMeasReportAge(u, m_rs->GetUeServingCellId(u));
+        const bool repFresh = repAge >= Seconds(0) && repAge.GetSeconds() <= T + 1e-3;
+        r.rsrp_dBm = repFresh ? m_rs->GetUeServingRsrpDbm(u) : kNaN;
         r.rsrpMeasured = std::isfinite(r.rsrp_dBm);
-        r.rsrq_dB = m_rs->GetUeServingRsrqDb(u);
+        r.rsrq_dB = repFresh ? m_rs->GetUeServingRsrqDb(u) : kNaN;
         r.rsrqMeasured = std::isfinite(r.rsrq_dB);
         r.cqi = 0; // no CQI is exported by the stack to this binding: not present
         r.cqiMeasured = false;
@@ -548,9 +553,10 @@ OranNtnRealStackBinding::KpmTick()
                 continue;
             }
             const int32_t ng = GnbIndexOfCell(ncell);
-            if (ng < 0 || !std::isfinite(meas.rsrpDbm))
+            if (ng < 0 || !std::isfinite(meas.rsrpDbm) ||
+                (now - meas.time.GetSeconds()) > T + 1e-3)
             {
-                continue;
+                continue; // no report of this neighbour in this period
             }
             E2KpmReport n{};
             n.timestamp = now;

@@ -24,6 +24,7 @@
 #include <ns3/satellite-utils.h>
 #include <ns3/geo-coordinate.h>
 
+#include <algorithm>
 #include <cmath>
 
 NS_LOG_COMPONENT_DEFINE("ThzNtnFreeSpaceLoss");
@@ -67,8 +68,11 @@ ThzNtnFreeSpaceLoss::GetTypeId()
                           MakeDoubleAccessor(&ThzNtnFreeSpaceLoss::m_beamwidth3dB_deg),
                           MakeDoubleChecker<double>(0.001, 10.0))
             .AddAttribute("SatVelocity",
-                          "Satellite ground-track velocity in km/s",
-                          DoubleValue(7.5),
+                          "Satellite orbital speed in km/s for the pointing model. "
+                          "0 (default) derives it per call from the satellite "
+                          "endpoint's altitude, circular orbit v = sqrt(GM / r); a "
+                          "positive value overrides it",
+                          DoubleValue(0.0),
                           MakeDoubleAccessor(&ThzNtnFreeSpaceLoss::m_satVelocity_km_s),
                           MakeDoubleChecker<double>(0.0, 30.0))
             .AddTraceSource("ThzLossBreakdown",
@@ -90,7 +94,7 @@ ThzNtnFreeSpaceLoss::ThzNtnFreeSpaceLoss()
       m_enableScintillation(false),
       m_enablePointing(false),
       m_beamwidth3dB_deg(0.1),
-      m_satVelocity_km_s(7.5),
+      m_satVelocity_km_s(0.0),
       m_lastBaseFspl_dB(0.0),
       m_lastAbsorption_dB(0.0),
       m_lastWeather_dB(0.0),
@@ -142,7 +146,7 @@ ThzNtnFreeSpaceLoss::GetFsldB(Ptr<MobilityModel> a,
         {
             // For ISL, use a nominal elevation of 90 deg (no atmospheric refraction)
             pointing_dB = m_pointingErrorModel->ComputeTotalPointingLoss_dB(
-                90.0, m_satVelocity_km_s, m_beamwidth3dB_deg);
+                90.0, SatSpeedKmS(std::max(altA_km, altB_km)), m_beamwidth3dB_deg);
         }
 
         m_lastAbsorption_dB = 0.0;
@@ -260,7 +264,7 @@ ThzNtnFreeSpaceLoss::GetFsldB(Ptr<MobilityModel> a,
     if (m_enablePointing && m_pointingErrorModel)
     {
         pointing_dB = m_pointingErrorModel->ComputeTotalPointingLoss_dB(
-            elevForAtmospheric, m_satVelocity_km_s, m_beamwidth3dB_deg);
+            elevForAtmospheric, SatSpeedKmS(spaceAlt_km), m_beamwidth3dB_deg);
     }
 
     // --- 10. Total loss ---
@@ -487,6 +491,21 @@ ThzNtnFreeSpaceLoss::ComputeElevationAngle(Ptr<MobilityModel> ground,
     double elevRad = std::atan2(dv, dh);
     double elevDeg = elevRad * 180.0 / M_PI;
     return std::max(0.0, std::min(90.0, elevDeg));
+}
+
+double
+ThzNtnFreeSpaceLoss::SatSpeedKmS(double satAltKm) const
+{
+    if (m_satVelocity_km_s > 0.0)
+    {
+        return m_satVelocity_km_s; // explicit configuration
+    }
+    // Circular-orbit speed at the satellite's own altitude (WGS-84 GM). The
+    // former fixed 7.5 km/s implied a 715 km orbit inside the pointing model
+    // (it inverts v = sqrt(GM / r)), whatever the real altitude was.
+    static constexpr double kGm = 3.986004418e14;
+    const double rM = 6371000.0 + 1000.0 * std::max(satAltKm, 100.0);
+    return std::sqrt(kGm / rM) / 1000.0;
 }
 
 double

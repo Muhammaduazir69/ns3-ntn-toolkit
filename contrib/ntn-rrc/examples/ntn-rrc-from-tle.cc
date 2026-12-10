@@ -88,8 +88,13 @@ SampleStep(Ptr<NtnTimingAdvance> ta,
     *csv << std::fixed << std::setprecision(3) << Simulator::Now().GetSeconds() << ","
          << std::setprecision(2) << p.x << "," << p.y << "," << p.z << "," << std::setprecision(3)
          << slant << "," << static_cast<long long>(taTotalUs) << "," << std::scientific
-         << std::setprecision(3) << (drift * 1e6) << "," << std::fixed << std::setprecision(2)
-         << (std::isnan(sinr) ? 0.0 : sinr) << "\n";
+         << std::setprecision(3) << (drift * 1e6) << "," << std::fixed << std::setprecision(2);
+    // No DL TB decoded yet: leave the field empty instead of writing 0 dB.
+    if (!std::isnan(sinr))
+    {
+        *csv << sinr;
+    }
+    *csv << "\n";
     Simulator::Schedule(step, &SampleStep, ta, sat, csv, step, stopAt);
 }
 } // namespace

@@ -45,6 +45,8 @@
 #include <fstream>
 #include <cstdio>
 #include <map>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace ns3;
@@ -102,6 +104,19 @@ struct UuStats
         last[src] = {h.GetSeq(), d};
     }
 };
+/// CSV value: empty when \p ok is false or the value is not finite, so a
+/// quantity with nothing measured behind it (0/0, no samples) is not written
+/// as 0 or as the text "nan".
+std::string
+CsvOpt(bool ok, double v)
+{
+    std::ostringstream o;
+    if (ok && std::isfinite(v))
+    {
+        o << v;
+    }
+    return o.str();
+}
 } // namespace
 
 int
@@ -501,20 +516,26 @@ main(int argc, char* argv[])
         uuCsv << "metric,value,unit,provenance\n"
               << "ul_bsm_sent," << ulSent << ",count,socket\n"
               << "ul_bsm_decoded," << ulStats.bsmDecoded << ",count,j2735-header\n"
-              << "ul_loss_ratio," << ulLoss << ",ratio,in-band\n"
-              << "ul_owd_mean_ms," << (ulStats.rx ? ulStats.sumDelayMs / ulStats.rx : 0.0)
+              << "ul_loss_ratio," << CsvOpt(ulSent > 0, ulLoss) << ",ratio,in-band\n"
+              << "ul_owd_mean_ms,"
+              << CsvOpt(ulStats.rx > 0, ulStats.rx ? ulStats.sumDelayMs / ulStats.rx : 0.0)
               << ",ms,in-band SeqTsSizeHeader\n"
-              << "ul_ipdv_mean_ms," << (ulStats.ipdvN ? ulStats.ipdvSumMs / ulStats.ipdvN : 0.0)
+              << "ul_ipdv_mean_ms,"
+              << CsvOpt(ulStats.ipdvN > 0, ulStats.ipdvN ? ulStats.ipdvSumMs / ulStats.ipdvN : 0.0)
               << ",ms,in-band RFC 3393\n"
               << "dl_sent," << dlSent << ",count,CbrApplication\n"
               << "dl_rx," << dlStats.rx << ",count,PacketSink\n"
-              << "dl_loss_ratio," << dlLoss << ",ratio,in-band\n"
-              << "dl_owd_mean_ms," << (dlStats.rx ? dlStats.sumDelayMs / dlStats.rx : 0.0)
+              << "dl_loss_ratio," << CsvOpt(dlSent > 0, dlLoss) << ",ratio,in-band\n"
+              << "dl_owd_mean_ms,"
+              << CsvOpt(dlStats.rx > 0, dlStats.rx ? dlStats.sumDelayMs / dlStats.rx : 0.0)
               << ",ms,in-band SeqTsSizeHeader\n"
-              << "dl_ipdv_mean_ms," << (dlStats.ipdvN ? dlStats.ipdvSumMs / dlStats.ipdvN : 0.0)
+              << "dl_ipdv_mean_ms,"
+              << CsvOpt(dlStats.ipdvN > 0, dlStats.ipdvN ? dlStats.ipdvSumMs / dlStats.ipdvN : 0.0)
               << ",ms,in-band RFC 3393\n"
-              << "dl_sinr_db," << rs.GetMeanDlSinrDb() << ",dB,RxPacketTraceUe\n"
-              << "dl_tbler," << rs.GetMeanDlTbler() << ",ratio,RxPacketTraceUe\n";
+              << "dl_sinr_db," << CsvOpt(rs.GetPhyRxTb() > 0, rs.GetMeanDlSinrDb())
+              << ",dB,RxPacketTraceUe\n"
+              << "dl_tbler," << CsvOpt(rs.GetPhyRxTb() > 0, rs.GetMeanDlTbler())
+              << ",ratio,RxPacketTraceUe\n";
     }
 
     // WF-15: persist the result.
@@ -547,13 +568,17 @@ main(int argc, char* argv[])
             csv << "bsms_decoded," << bsmDecoded << ",count,j2735-header\n";
             csv << "msgcnt_discontinuities," << bsmSeqBreaks << ",count,j2735-header\n";
             csv << "max_position_error_m," << maxPosErrM << ",m,decode-vs-truth\n";
-            csv << "pc5_owd_mean_ms," << ch->GetMeanDelayMs() << ",ms,sidelink-mac\n";
-            csv << "pc5_owd_max_ms," << ch->GetMaxDelayMs() << ",ms,sidelink-mac\n";
+            const bool haveDelay = ch->GetDelaySampleCount() > 0;
+            csv << "pc5_owd_mean_ms," << CsvOpt(haveDelay, ch->GetMeanDelayMs())
+                << ",ms,sidelink-mac\n";
+            csv << "pc5_owd_max_ms," << CsvOpt(haveDelay, ch->GetMaxDelayMs())
+                << ",ms,sidelink-mac\n";
             csv << "pc5_delay_samples," << ch->GetDelaySampleCount() << ",count,sidelink-mac\n";
             for (double r : {50.0, 100.0, 200.0, 300.0, 500.0})
             {
                 csv << "prr_within_" << static_cast<int>(r) << "m,"
-                    << ch->GetPrrWithinRange(r) << ",ratio,ts38885\n";
+                    << CsvOpt(ch->GetRxAttemptsWithinRange(r) > 0, ch->GetPrrWithinRange(r))
+                    << ",ratio,tr37885\n";
             }
             std::printf("#   wrote %s\n", path.c_str());
             // TR 37.885 6.1.6 PRR type 1 in 20 m distance bins.
@@ -562,7 +587,7 @@ main(int argc, char* argv[])
             for (const auto& b : ch->GetPrrType1Curve(20.0))
             {
                 curve << b.loM << "," << b.hiM << "," << b.attempts << "," << b.success << ","
-                      << b.halfDuplex << "," << b.prr << "\n";
+                      << b.halfDuplex << "," << CsvOpt(b.attempts > 0, b.prr) << "\n";
             }
         }
     }

@@ -118,6 +118,12 @@ class OranNtnXappTnNtnSteering : public OranNtnXappBase
     double m_ntnLatencyPenalty;
     double m_minSinrTn;
     double m_minSinrNtn;
+    double m_expectedRateBwMhz{20.0}; //!< bandwidth for the SINR-derived expected rate
+
+    /// Measured rate when the report carries one, else the expected rate of the
+    /// cell from its SINR: B log2(1 + SINR), capped at the TS 38.214 Table
+    /// 5.1.3.1-2 maximum spectral efficiency (7.4063 b/s/Hz, 256QAM 948/1024).
+    double RateOf(const E2KpmReport& r) const;
 
     SteeringMetrics m_steeringMetrics;
 };

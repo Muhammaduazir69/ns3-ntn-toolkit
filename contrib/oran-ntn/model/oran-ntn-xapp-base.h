@@ -101,6 +101,7 @@ struct XappMetrics
     uint32_t conflictsWon;
     double avgDecisionLatency_ms;
     double avgConfidence;
+    uint32_t confidenceSamples{0}; //!< decisions that carried a confidence (finite)
     Time uptime;
     std::vector<double> decisionLatencies_ms;
 };
@@ -341,6 +342,8 @@ class OranNtnXappBase : public Object
     uint8_t m_priority;
     XappState m_state;
     XappMetrics m_metrics;
+    /// Wall-clock start of the running DecisionCycle() (steady clock, ns); 0 outside one.
+    int64_t m_cycleStartNs{0};
 
     Time m_decisionInterval;
     EventId m_decisionEvent;

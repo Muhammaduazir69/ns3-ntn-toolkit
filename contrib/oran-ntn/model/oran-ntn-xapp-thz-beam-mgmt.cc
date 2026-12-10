@@ -228,7 +228,7 @@ OranNtnXappThzBeamMgmt::DecisionCycle()
         SubmitAction(action);
     }
 
-    RecordDecision(true, 0.85, 0.0);
+    RecordDecision(true, std::nan(""), 0.0); // no calibrated confidence (was a constant 0.85); latency measured by the base
 }
 
 // --------------------------------------------------------------------------

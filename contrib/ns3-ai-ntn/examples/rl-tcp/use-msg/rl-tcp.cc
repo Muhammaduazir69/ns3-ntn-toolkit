@@ -402,7 +402,7 @@ main(int argc, char* argv[])
     std::vector<ns3::ntnobs::DatasetMetric> metrics = {
         {"throughput_mbps", std::to_string(thrMbps), "measured"},
         {"rx_bytes", std::to_string(rxBytes), "measured"},
-        {"mean_rtt_ms", std::to_string(meanRttMs), "measured"},
+        {"mean_rtt_ms", ns3::ntnobs::MeasuredOrEmpty(meanRttMs, g_rttSamples > 0), "measured"},
         {"rtt_samples", std::to_string(g_rttSamples), "measured"},
         {"retransmissions", std::to_string(g_retransmissions), "measured"}};
     if (leo)
@@ -412,11 +412,11 @@ main(int argc, char* argv[])
                       << " to " << leoPath.GetMaxDelayMs() << " ms, " << leoPath.GetHandovers()
                       << " satellite changes");
         metrics.push_back(
-            {"leo_mean_one_way_delay_ms", std::to_string(leoPath.GetMeanDelayMs()), "geometry"});
+            {"leo_mean_one_way_delay_ms", ns3::ntnobs::MeasuredOrEmpty(leoPath.GetMeanDelayMs()), "geometry"});
         metrics.push_back(
-            {"leo_min_one_way_delay_ms", std::to_string(leoPath.GetMinDelayMs()), "geometry"});
+            {"leo_min_one_way_delay_ms", ns3::ntnobs::MeasuredOrEmpty(leoPath.GetMinDelayMs()), "geometry"});
         metrics.push_back(
-            {"leo_max_one_way_delay_ms", std::to_string(leoPath.GetMaxDelayMs()), "geometry"});
+            {"leo_max_one_way_delay_ms", ns3::ntnobs::MeasuredOrEmpty(leoPath.GetMaxDelayMs()), "geometry"});
         metrics.push_back(
             {"leo_satellite_changes", std::to_string(leoPath.GetHandovers()), "geometry"});
         metrics.push_back(

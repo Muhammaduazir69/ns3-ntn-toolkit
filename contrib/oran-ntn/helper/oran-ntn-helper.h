@@ -186,7 +186,14 @@ class OranNtnHelper : public Object
                           /// measurement; a closed-form candidate-cell SINR
                           /// injected here is then labelled derived in the KPM
                           /// output rather than inheriting a measured label.
-                          bool sinrMeasured = false);
+                          bool sinrMeasured = false,
+                          /// Measured one-way user-plane delay (ms) of this UE, e.g. the
+                          /// RLC SDU or application delay; negative = not measured, and
+                          /// the latency columns are then empty (no "propagation + 1 ms").
+                          double measLatencyMs = -1.0,
+                          /// Slant range (km) to a terrestrial cell, for its propagation
+                          /// delay; negative = unknown. NTN nodes derive it from elevation.
+                          double tnDistanceKm = -1.0);
 
     /// AI-07 test seam: the last report InjectKpmReport() built.
     ///

@@ -318,16 +318,34 @@ NtnChoHelper::WriteKpiSummary(std::string filename) const
     f << "Successful HOs:      " << res.successfulHandovers << std::endl;
     f << "Failed HOs:          " << res.failedHandovers << std::endl;
     f << "Ping-Pong Events:    " << res.pingPongEvents << std::endl;
-    f << "HO Success Rate:     " << std::fixed << std::setprecision(2) << res.hoSuccessRate << " %" << std::endl;
-    f << "HO Failure Rate:     " << res.hoFailureRate << " %" << std::endl;
-    f << "Ping-Pong Rate:      " << res.pingPongRate << " %" << std::endl;
+    // A rate over zero handovers, a dwell statistic over no dwell and a mean
+    // error over no TTE computation are undefined: "n/a", not 0.
+    const bool haveHo = res.totalHandovers > 0;
+    const bool haveTos = !m_tosValues.empty();
+    const bool haveTte = !m_tteErrors.empty();
+    f << std::fixed << std::setprecision(2);
+    auto line = [&f](const char* label, bool have, double v, const char* unit) {
+        f << label;
+        if (have)
+        {
+            f << v << unit;
+        }
+        else
+        {
+            f << "n/a";
+        }
+        f << std::endl;
+    };
+    line("HO Success Rate:     ", haveHo, res.hoSuccessRate, " %");
+    line("HO Failure Rate:     ", haveHo, res.hoFailureRate, " %");
+    line("Ping-Pong Rate:      ", haveHo, res.pingPongRate, " %");
     f << std::endl;
-    f << "Avg Time-of-Stay:    " << res.avgTimeOfStay_s << " s" << std::endl;
-    f << "Min Time-of-Stay:    " << res.minTimeOfStay_s << " s" << std::endl;
-    f << "Max Time-of-Stay:    " << res.maxTimeOfStay_s << " s" << std::endl;
+    line("Avg Time-of-Stay:    ", haveTos, res.avgTimeOfStay_s, " s");
+    line("Min Time-of-Stay:    ", haveTos, res.minTimeOfStay_s, " s");
+    line("Max Time-of-Stay:    ", haveTos, res.maxTimeOfStay_s, " s");
     f << std::endl;
     f << "TTE Computations:    " << res.totalTteComputations << std::endl;
-    f << "Avg TTE Error:       " << res.avgTteError_s << " s" << std::endl;
+    line("Avg TTE Error:       ", haveTte, res.avgTteError_s, " s");
     f.close();
 
     NS_LOG_INFO("KPI summary written to " << filename);

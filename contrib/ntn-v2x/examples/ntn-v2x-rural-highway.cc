@@ -9,8 +9,9 @@
  * (NtnRealStackHelper) with every vehicle a UE of the cell; each vehicle's
  * direct link quality is its OWN measured PHY SINR (TR 38.811 Rural excess
  * loss and shadowing on the measured channel, no per-vehicle blockage
- * constant), and a vehicle that cannot clear the threshold relays through the
- * nearest in-range peer that can. On an open rural highway with a LEO near
+ * constant), and a vehicle that cannot clear the threshold relays through an
+ * in-range peer that can, provided the PC5 hop decodes on the TR 37.885
+ * Highway sidelink model. On an open rural highway with a LEO near
  * zenith every vehicle normally clears the threshold, so n_relay = n_orphan = 0
  * is the expected physical outcome, not a defect. The direct/relay/orphan split is therefore
  * driven by the MEASURED radio, not V2xLeoDirect's closed-form budget.
@@ -26,6 +27,7 @@
 #include "ns3/core-module.h"
 #include "ns3/mobility-module.h"
 #include "ns3/network-module.h"
+#include "ns3/ntn-nr-sidelink.h"
 #include "ns3/ntn-real-stack-helper.h"
 #include "ns3/ntn-v2x-helper.h"
 #include "ns3/sumo-traci-bridge.h"
@@ -35,6 +37,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
+#include <string>
 #include <vector>
 
 using namespace ns3;
@@ -48,6 +52,15 @@ std::vector<Ptr<MobilityModel>> g_vMobs;
 std::ofstream g_out;
 double g_minDirectSnrDb = 4.0;
 double g_maxV2vRangeM = 1500.0;
+// Relay hop feasibility. "tr37885" (default): the peer's own measured Uu SINR
+// must clear the direct threshold AND the PC5 hop peer -> vehicle must decode
+// on the TR 37.885 Highway sidelink model (NtnSlChannel: 5.9 GHz, 23 dBm,
+// log-normal shadowing, kTB + 9 dB NF per subchannel, -2 dB decode SINR).
+// "penalty" keeps the legacy rule (peer SINR minus a fixed --v2vHopPenaltyDb),
+// which ignores the hop length entirely, for regression comparison only.
+std::string g_v2vModel = "tr37885";
+double g_v2vHopPenaltyDb = 3.0;
+Ptr<NtnSlChannel> g_sl;
 double g_simTime = 30.0;
 double g_dt = 1.0;
 
@@ -90,25 +103,42 @@ Step()
         Simulator::Schedule(Seconds(g_dt), &Step);
         return; // no PHY samples yet this early in the run
     }
+    // Only vehicles with a PHY sample are classified: one without a
+    // measurement is neither direct nor orphaned, it is unmeasured (it used to
+    // be counted as an orphan and in the direct_pct denominator).
     uint32_t nDirect = 0, nRelay = 0, nOrphan = 0;
     for (uint32_t v = 0; v < n; ++v)
     {
+        if (std::isnan(directSinr[v]))
+        {
+            continue;
+        }
         if (directSinr[v] >= g_minDirectSnrDb)
         {
             ++nDirect;
             continue;
         }
         const Vector pv = g_vMobs[v]->GetPosition();
-        double bestPeer = -1e9;
-        for (uint32_t p = 0; p < n; ++p)
+        bool relayed = false;
+        for (uint32_t p = 0; p < n && !relayed; ++p)
         {
-            if (p == v || Dist(pv, g_vMobs[p]->GetPosition()) > g_maxV2vRangeM)
+            if (p == v || std::isnan(directSinr[p]) ||
+                Dist(pv, g_vMobs[p]->GetPosition()) > g_maxV2vRangeM)
             {
                 continue;
             }
-            bestPeer = std::max(bestPeer, directSinr[p] - 3.0); // V2V hop penalty
+            if (g_v2vModel == "penalty")
+            {
+                relayed = directSinr[p] - g_v2vHopPenaltyDb >= g_minDirectSnrDb;
+            }
+            else
+            {
+                const double pc5SnrDb =
+                    g_sl->SlRsrpDbm(g_vMobs[p], g_vMobs[v]) - g_sl->NoiseFloorDbm();
+                relayed = directSinr[p] >= g_minDirectSnrDb && pc5SnrDb >= g_sl->GetDecodeSinrDb();
+            }
         }
-        if (bestPeer >= g_minDirectSnrDb)
+        if (relayed)
         {
             ++nRelay;
         }
@@ -117,7 +147,7 @@ Step()
             ++nOrphan;
         }
     }
-    const double directPct = n ? 100.0 * nDirect / n : 0.0;
+    const double directPct = 100.0 * nDirect / nMeas; // nMeas > 0 here
     // Mean over the vehicles that actually have a PHY sample this tick. This is
     // now a REPORTED statistic over per-vehicle measurements, not the input the
     // decisions are derived from, which is the change V2X-1 is about.
@@ -143,11 +173,6 @@ Step()
             minSinr = std::min(minSinr, directSinr[v]);
             maxSinr = std::max(maxSinr, directSinr[v]);
         }
-    }
-    if (!std::isfinite(minSinr))
-    {
-        minSinr = 0.0;
-        maxSinr = 0.0;
     }
     if (g_out.is_open())
     {
@@ -189,10 +214,18 @@ main(int argc, char* argv[])
                  tracePath);
     cmd.AddValue("minDirectSnr", "Minimum dB for direct uplink", g_minDirectSnrDb);
     cmd.AddValue("maxV2vRange", "Maximum V2V range (m) for relay", g_maxV2vRangeM);
+    cmd.AddValue("v2vModel",
+                 "relay hop rule: tr37885 (measured peer Uu SINR + TR 37.885 Highway PC5 decode, "
+                 "default) | penalty (legacy fixed --v2vHopPenaltyDb)",
+                 g_v2vModel);
+    cmd.AddValue("v2vHopPenaltyDb", "legacy --v2vModel=penalty hop penalty (dB)", g_v2vHopPenaltyDb);
     cmd.AddValue("outputDir", "Output directory", outputDir);
     cmd.Parse(argc, argv);
     g_simTime = simTimeSec;
     g_dt = dtSec;
+    NS_ABORT_MSG_UNLESS(g_v2vModel == "tr37885" || g_v2vModel == "penalty",
+                        "--v2vModel=tr37885|penalty");
+    g_sl = CreateObject<NtnSlChannel>(); // TR 37.885 Highway PC5 propagation
 
     // EIRP default: TR 38.821 Table 6.1.1.1-1 Set-1 S-band density (34 dBW/MHz)
     // for nr, as ntn-v2x-edge-urllc does. It used to put 70 dBm (10 kW) of

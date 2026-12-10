@@ -14,7 +14,7 @@
  * no measured radio. The distance-sweep table is parametric by design; the
  * per-second time series is driven by two REAL SGP4 cross-plane neighbours
  * of a Starlink-class Walker shell (72 x 22, 53 deg, 550 km), whose
- * separation breathes with latitude — not the old sinusoidal drift.
+ * separation breathes with latitude, not the old sinusoidal drift.
  */
 
 #include <ns3/command-line.h>
@@ -27,6 +27,8 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <vector>
 
 #include "ns3/ntn-dataset-writer.h"
 #include "ns3/satellite-link-results.h"
@@ -49,6 +51,7 @@ class ThzNtnAntennaArray;
 #include "ns3/thz-ntn-isl-channel.h"
 #include "ns3/thz-ntn-link-budget.h"
 #include "ns3/thz-ntn-antenna-array.h"
+#include "ns3/thz-ntn-hardware-impairments.h"
 
 #include <cstdio>
 
@@ -195,6 +198,8 @@ main(int argc, char* argv[])
     Ptr<ThzNtnHelper> helper = CreateObject<ThzNtnHelper>();
     Ptr<ThzNtnIslChannel> islChannel = helper->CreateIslChannel("ISL-300GHz");
     Ptr<ThzNtnLinkBudget> linkBudget = helper->CreateLinkBudget();
+    // Orbit radius for the pointing term of the parametric ISL budget.
+    linkBudget->SetAttribute("SatelliteAltitude", DoubleValue(altitude));
 
     // ---- Evaluate at various ISL distances ----
     std::vector<double> distances_km = {100.0, 500.0, 1000.0, 2000.0, 5000.0};
@@ -208,6 +213,7 @@ main(int argc, char* argv[])
               << std::setw(14) << "HW-Ltd Cap"
               << std::setw(10) << "Doppler"
               << std::setw(10) << "Feasible"
+              << std::setw(12) << "SGP4 pair"
               << "\n";
     std::cout << std::setw(10) << "(km)"
               << std::setw(10) << "(dB)"
@@ -216,8 +222,23 @@ main(int argc, char* argv[])
               << std::setw(14) << "(Gbps)"
               << std::setw(10) << "(MHz)"
               << std::setw(10) << ""
+              << std::setw(12) << "(km)"
               << "\n";
     std::cout << "  " << std::string(78, '-') << "\n";
+
+    // Epoch ECEF state of every satellite of the shell, used by the table's
+    // Doppler column (range rate of the real pair nearest each row distance).
+    std::vector<Vector> shellPos;
+    std::vector<Vector> shellVel;
+    shellPos.reserve(elements.size());
+    shellVel.reserve(elements.size());
+    for (std::size_t j = 0; j < elements.size(); ++j)
+    {
+        Ptr<ns3::ntncon::Sgp4MobilityModel> m = CreateObject<ns3::ntncon::Sgp4MobilityModel>();
+        m->SetElements(elements[j]);
+        shellPos.push_back(m->GetEcefPosition());
+        shellVel.push_back(m->GetEcefVelocity());
+    }
 
     for (double dist_km : distances_km)
     {
@@ -239,10 +260,34 @@ main(int argc, char* argv[])
         double shannonCap = result.shannonCapacity_Gbps;
         double hwCap = result.hardwareLimitedCapacity_Gbps;
 
-        // ASSUMED relative radial speed (no geometry at a bare distance): 100 m/s
-        // for intra/adjacent-plane, 1 km/s beyond 2000 km. The SGP4 time series
-        // below reports the live range rate.
-        double relVel = (dist_km > 2000.0) ? 1000.0 : 100.0;
+        // Range rate from the shell geometry, not an assumed speed. A bare
+        // distance does not fix the relative velocity, so the table takes the
+        // satellite of the same Walker shell whose SGP4 range from sat 1 at
+        // the epoch is closest to this row's distance, and uses the projection
+        // of their relative ECEF velocity on the line of sight (range is
+        // invariant under the Earth rotation, so the ECEF range rate equals
+        // the inertial one). The pair's actual range is printed beside it.
+        double relVel = 0.0;
+        double pairRange_km = 0.0;
+        {
+            double bestErr = std::numeric_limits<double>::infinity();
+            for (std::size_t j = 1; j < shellPos.size(); ++j)
+            {
+                const Vector dp(shellPos[j].x - shellPos[0].x,
+                                shellPos[j].y - shellPos[0].y,
+                                shellPos[j].z - shellPos[0].z);
+                const double dj = std::sqrt(dp.x * dp.x + dp.y * dp.y + dp.z * dp.z);
+                const double err = std::fabs(dj - dist_m);
+                if (err < bestErr && dj > 0.0)
+                {
+                    bestErr = err;
+                    pairRange_km = dj / 1000.0;
+                    relVel = ((shellVel[j].x - shellVel[0].x) * dp.x +
+                              (shellVel[j].y - shellVel[0].y) * dp.y +
+                              (shellVel[j].z - shellVel[0].z) * dp.z) / dj;
+                }
+            }
+        }
         double doppler = relVel / 299792458.0 * freq;
 
         bool feasible = (snr >= 3.0);
@@ -257,6 +302,7 @@ main(int argc, char* argv[])
                   << std::setprecision(1)
                   << std::setw(10) << doppler / 1e6
                   << std::setw(10) << (feasible ? "Yes" : "No")
+                  << std::setw(12) << pairRange_km
                   << "\n";
     }
 
@@ -275,6 +321,7 @@ main(int argc, char* argv[])
               << "\n";
     std::cout << "  " << std::string(60, '-') << "\n";
 
+    Ptr<ThzNtnHardwareImpairments> hwModel = helper->CreateHardwareImpairments();
     for (double snr_dB = 0.0; snr_dB <= 40.0; snr_dB += 5.0)
     {
         // Both columns use the CLI bandwidth and the ideal Shannon form, so the
@@ -283,10 +330,10 @@ main(int argc, char* argv[])
         // "efficiency" exceed 100 percent (125 percent at 0 dB SNR).
         double shannonCap = bandwidth * std::log2(1.0 + std::pow(10.0, snr_dB / 10.0)) / 1e9;
 
-        // Hardware-limited: capacity saturates due to EVM floor
-        [[maybe_unused]] double snrLinear = std::pow(10.0, snr_dB / 10.0);
-        double hwSnrCeiling = 25.0; // dB, typical EVM-limited ceiling
-        double effectiveSnr = std::min(snr_dB, hwSnrCeiling);
+        // Hardware-limited: the same aggregate-EVM impairment model the
+        // section-1 HW column uses (PA, phase noise, ADC, IQ), not an assumed
+        // flat 25 dB clip.
+        double effectiveSnr = hwModel->ComputeEffectiveSnr_dB(snr_dB);
         double effectiveSnrLin = std::pow(10.0, effectiveSnr / 10.0);
         double hwCap = bandwidth * std::log2(1.0 + effectiveSnrLin) / 1e9;
 

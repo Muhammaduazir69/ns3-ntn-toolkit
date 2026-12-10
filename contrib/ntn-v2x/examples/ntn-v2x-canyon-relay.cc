@@ -199,7 +199,8 @@ WritePrrType1(const std::string& out, Ptr<NtnSlChannel> ch)
     {
         const uint64_t eff = b.attempts - b.halfDuplex;
         f << b.loM << "," << b.hiM << "," << b.attempts << "," << b.success << "," << b.halfDuplex
-          << "," << b.prr << "," << (eff ? static_cast<double>(b.success) / eff : 0.0) << "\n";
+          << "," << CsvNumV2x(b.attempts ? b.prr : std::nan("")) << ","
+          << CsvNumV2x(eff ? static_cast<double>(b.success) / eff : std::nan("")) << "\n";
     }
 }
 std::ofstream g_trace; // optional per-tick link states of the first vehicles (--traceOut)
@@ -370,7 +371,8 @@ Tick(double dt)
         if (g_trace.is_open() && &v - g_v.data() < 8)
         {
             g_trace << Simulator::Now().GetSeconds() << "," << (&v - g_v.data()) << "," << x << "," << v.y << ","
-                    << (best >= 0 ? vis[best].e : -1) << "," << (best >= 0 ? vis[best].a : 0) << "," << up << "\n";
+                    << CsvNumV2x(best >= 0 ? vis[best].e : std::nan("")) << ","
+                    << CsvNumV2x(best >= 0 ? vis[best].a : std::nan("")) << "," << up << "\n";
         }
         if (up)
         {
@@ -1170,11 +1172,12 @@ RunNrCheck(double T, const std::string& dir, uint32_t periodMs)
         << "sinr_blocked_mean_db," << CsvNumV2x(nBlk ? sinrBlk / nBlk : std::nan("")) << "\n"
         << "dl_sent," << dlSent << "\n"
         << "dl_rx," << dl.rx << "\n"
-        << "dl_owd_mean_ms," << (dl.rx ? dl.sumDelayMs / dl.rx : 0.0) << "\n"
-        << "dl_ipdv_mean_ms," << (dl.ipdvN ? dl.ipdvSumMs / dl.ipdvN : 0.0) << "\n"
+        << "dl_owd_mean_ms," << CsvNumV2x(dl.rx ? dl.sumDelayMs / dl.rx : std::nan("")) << "\n"
+        << "dl_ipdv_mean_ms," << CsvNumV2x(dl.ipdvN ? dl.ipdvSumMs / dl.ipdvN : std::nan(""))
+        << "\n"
         << "ul_sent," << ulSent << "\n"
         << "ul_rx," << ul.rx << "\n"
-        << "ul_owd_mean_ms," << (ul.rx ? ul.sumDelayMs / ul.rx : 0.0) << "\n";
+        << "ul_owd_mean_ms," << CsvNumV2x(ul.rx ? ul.sumDelayMs / ul.rx : std::nan("")) << "\n";
     std::cout << "nr_check: sat=" << best->id << " elev_t0=" << best->e * 180.0 / M_PI
               << " los_s=" << losSeconds << " blocked_s=" << blockedSeconds
               << " sinr_los_db=" << (nLos ? sinrLos / nLos : std::nan(""))
@@ -1456,11 +1459,14 @@ main(int argc, char* argv[])
             {"ul_sent", std::to_string(g_ulSent), "measured"},
             {"ul_drop_queue", std::to_string(g_ulDropQ), "measured"},
             {"ul_drop_los", std::to_string(g_ulDropLos), "measured"},
-            {"ul_wait_ms", num(g_ulSent ? 1e3 * g_ulWaitSum / g_ulSent : 0.0), "measured"}};
+            // Empty value = not measured (no uplink bundle sent, no PC5 pair in
+            // range): a 0/0 is not a 0 ms wait or a 0 % PRR.
+            {"ul_wait_ms", g_ulSent ? num(1e3 * g_ulWaitSum / g_ulSent) : std::string(), "measured"}};
         for (double r : {20.0, 50.0, 100.0, 150.0, 200.0, 300.0})
         {
             metrics.push_back({"prr_" + std::to_string(static_cast<int>(r)) + "m",
-                               num(ch->GetPrrWithinRange(r)),
+                               ch->GetRxAttemptsWithinRange(r) ? num(ch->GetPrrWithinRange(r))
+                                                               : std::string(),
                                "measured"});
         }
         const std::string outDir = std::filesystem::path(out).parent_path().string();

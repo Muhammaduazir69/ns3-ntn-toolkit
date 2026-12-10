@@ -73,7 +73,8 @@ def check_f4(d):
     run(o, "--policy=d2", "--d2ServElevDeg=35", "--d2CandElevDeg=45", "--measFallback=1",
         "--channel=suburban", "--numUes=100", "--simTime=120", "--rngRun=2")
     ho = [e for e in rows(os.path.join(o, "events.csv")) if e["kind"] == "ho"]
-    low = [e for e in ho if float(e["target_l3_db"]) < -3.0 - 1e-9]
+    # an empty target_l3_db is "no L3 sample" (it used to be the -1e9 marker)
+    low = [e for e in ho if e["target_l3_db"] == "" or float(e["target_l3_db"]) < -3.0 - 1e-9]
     return len(ho) > 0 and not low, f"handovers {len(ho)}, targets below Q: {len(low)}"
 
 

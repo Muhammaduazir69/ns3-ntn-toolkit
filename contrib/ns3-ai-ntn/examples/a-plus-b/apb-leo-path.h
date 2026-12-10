@@ -243,9 +243,10 @@ class PassStats
         return {
             {"exchanges", std::to_string(m_exchanges), "measured"},
             {"agent_wrong_answers", std::to_string(m_wrong), "measured"},
-            {"e2e_one_way_delay_mean_ms", f(m_valid ? m_sumMs / m_valid : 0.0), "geometry"},
-            {"e2e_one_way_delay_min_ms", f(m_valid ? m_minMs : 0.0), "geometry"},
-            {"e2e_one_way_delay_max_ms", f(m_valid ? m_maxMs : 0.0), "geometry"},
+            // No valid sample (the whole pass in outage): empty cells, not 0 ms.
+            {"e2e_one_way_delay_mean_ms", m_valid ? f(m_sumMs / m_valid) : std::string(), "geometry"},
+            {"e2e_one_way_delay_min_ms", m_valid ? f(m_minMs) : std::string(), "geometry"},
+            {"e2e_one_way_delay_max_ms", m_valid ? f(m_maxMs) : std::string(), "geometry"},
             {"satellite_handovers", std::to_string(path.GetHandovers()), "geometry"},
             {"outage_s", f(m_outage * dtS), "geometry"},
         };

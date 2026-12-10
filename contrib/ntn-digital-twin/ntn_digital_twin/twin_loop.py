@@ -272,7 +272,8 @@ def emit_predictions_file(
     epoch = dt.datetime.fromtimestamp(epoch_unix, tz=dt.timezone.utc)
 
     predictions: list[tuple[float, int, int, float]] = []
-    ev = a3_guard.A3Evaluator(_a3_params(cfg))
+    params_a3 = _a3_params(cfg)
+    ev = a3_guard.A3Evaluator(params_a3)
 
     # Propagate each satellite across the WHOLE horizon in one call rather than
     # per tick. This is the path the C++ OranNtnTwinPredictionConsumer reads, so
@@ -314,11 +315,11 @@ def emit_predictions_file(
         ]
         hit = ev.step(t, cands)
         if hit is not None:
-            # Confidence from how far the incoming satellite clears the best of
-            # the rest, in elevation, capped at a 30 degree spread.
-            others = [e for i, e in enumerate(elevs) if i != hit.key_in]
-            runner = max(others) if others else -90.0
-            confidence = max(0.0, min(1.0, (hit.elev_in_deg - runner) / 30.0))
+            # Confidence = probability the dB A3 condition still holds once both
+            # links carry TR 38.811 Table 6.6.2-3 shadow fading (a3_guard).
+            # It was the elevation gap to the runner-up over a fixed 30 degree
+            # spread, a scale factor with no model behind it.
+            confidence = a3_guard.a3_confidence(params_a3, hit)
             # E2 node ids are 1-indexed.
             predictions.append((t, ue_id, hit.key_in + 1, round(confidence, 3)))
 

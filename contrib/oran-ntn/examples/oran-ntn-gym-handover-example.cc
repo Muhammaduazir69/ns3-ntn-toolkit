@@ -281,7 +281,20 @@ main(int argc, char* argv[])
     // ---- KPM feed: MEASURED PHY SINR + live-ephemeris enrichment ----
     // (sat, ue) -> last elevation. Keyed by satellite only, UE k's rate was
     // taken against UE k-1's elevation at the same instant.
-    std::map<std::pair<uint32_t, uint32_t>, double> lastElev;
+    // (sat, ue) -> (computed at, exit instant) from the propagated orbit.
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<double, double>> tteExit;
+    auto tteOf = [&](uint32_t sat, uint32_t ue, const Vector& uePos) {
+        const double now = Simulator::Now().GetSeconds();
+        auto it = tteExit.find({sat, ue});
+        if (it == tteExit.end() || now - it->second.first >= 5.0)
+        {
+            const double t = satMobs[sat]->TimeToElevationExitS(uePos, minElevDeg,
+                                                                Seconds(900), Seconds(10));
+            tteExit[{sat, ue}] = {now, now + t};
+            return t;
+        }
+        return std::max(0.0, it->second.second - now);
+    };
     std::map<uint32_t, uint64_t> lastRx;
     const double kpmIntervalS = 0.1;
     uint32_t g_steps = 0;
@@ -355,14 +368,9 @@ main(int argc, char* argv[])
             const Vector sv = satMobs[serv]->GetVelocity();
             const double elev = ntngeo::ElevationDeg(uePos, sp);
             const double doppler = ntngeo::DopplerHz(uePos, ueVel, sp, sv, freqGhz * 1e9);
-            double elevRate = 0.0;
-            if (auto it = lastElev.find({serv, ue}); it != lastElev.end())
-            {
-                elevRate = (elev - it->second) / kpmIntervalS;
-            }
-            lastElev[{serv, ue}] = elev;
-            const double tte =
-                (elevRate < -1e-3) ? std::max(1.0, (elev - minElevDeg) / -elevRate) : 600.0;
+            // TTE from the propagated orbit (was an elevation-rate
+            // extrapolation with a constant 600 s near culmination).
+            const double tte = tteOf(serv, ue, uePos);
             const uint64_t rxBytes = rs.GetUeRxBytes(ue);
             double tbler = rs.GetUeRecentTbler(ue);
             if (std::isnan(tbler))
@@ -384,7 +392,10 @@ main(int argc, char* argv[])
             // left unflagged because theirs is a slant-range extrapolation; the
             // one report that had a right to the measured label was the one not
             // claiming it.
-            helper->InjectKpmReport(serv + 1, ue, sinr, sinr - 95.0, tte, elev, doppler, thp,
+            // SS-RSRP from the UE's measurement report, else per RE from the
+            // measured SINR (was SINR - 95 dB).
+            const double rsrp = rs.GetUeRsrpDbmOrDerived(ue);
+            helper->InjectKpmReport(serv + 1, ue, sinr, rsrp, tte, elev, doppler, thp,
                                     rxBytes, tbler, /*measPrbUtil=*/-1.0,
                                     /*sinrMeasured=*/true);
             // Publish the UE's TRUE serving cell (E2 node 1 in this scenario) so
@@ -434,7 +445,16 @@ main(int argc, char* argv[])
                 const double servSlant = ntngeo::SlantRangeM(uePos, sp);
                 const double candSlant = ntngeo::SlantRangeM(uePos, cp);
                 const double cSinr = sinr + 20.0 * std::log10(servSlant / std::max(1.0, candSlant));
-                helper->InjectKpmReport(c + 1, ue, cSinr, cSinr - 95.0, 600.0, cElev, cDop);
+                // Candidate RSRP: the UE's own report of that cell when it has
+                // one (TS 38.331 measResultNeighCells), else the slant-range
+                // ratio applied to the serving RSRP. TTE from the orbit; it
+                // was a constant 600 s for every candidate.
+                double cRsrp = rs.GetUeNeighbourRsrpDbm(ue, rs.GetGnbCellId(c));
+                if (!std::isfinite(cRsrp))
+                {
+                    cRsrp = rsrp + 20.0 * std::log10(servSlant / std::max(1.0, candSlant));
+                }
+                helper->InjectKpmReport(c + 1, ue, cSinr, cRsrp, tteOf(c, ue, uePos), cElev, cDop);
             }
         }
     });

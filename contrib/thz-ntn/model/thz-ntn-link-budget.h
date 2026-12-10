@@ -353,6 +353,7 @@ class ThzNtnLinkBudget : public Object
 
     double m_minRequiredSnr_dB; ///< minimum required SNR for link margin
     double m_defaultFreqHz;     ///< default frequency for FSL model
+    double m_satAltitudeKm;     ///< ISL altitude for the parametric pointing term
 };
 
 } // namespace ns3

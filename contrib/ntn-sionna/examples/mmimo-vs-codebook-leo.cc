@@ -266,12 +266,31 @@ main(int argc, char* argv[])
     double sumRain = 0.0;
     double sumGas = 0.0;
     std::vector<double> deltaRecord;
+    // A fallback that could not model the patterned array returns array-less free space: the
+    // MIMO column would equal SISO and the delta read a measured 0 dB. Such runs leave both
+    // MIMO columns empty (the console names the reason).
+    const bool mimoUnmodeled = baseMmimo->GetFallbacksArrayUnmodeled() > 0;
+    if (mimoUnmodeled)
+    {
+        std::printf("# MIMO array not evaluated: %llu fallback evaluations could not represent "
+                    "the patterned array in closed form; pl_mimo_db and delta_db are left "
+                    "empty. Start the Sionna server for the array result.\n",
+                    static_cast<unsigned long long>(baseMmimo->GetFallbacksArrayUnmodeled()));
+    }
     for (size_t i = 0; i < samples.size(); ++i)
     {
         const auto& s = samples[i];
         const double d = s.pl_siso - s.pl_mmimo;
-        sampleCsv << (i + 1) << "," << s.t_s << "," << s.elev_deg << "," << s.pl_siso << ","
-                  << s.pl_mmimo << "," << d << "," << s.rain_db << "," << s.gas_db << "\n";
+        sampleCsv << (i + 1) << "," << s.t_s << "," << s.elev_deg << "," << s.pl_siso << ",";
+        if (!mimoUnmodeled)
+        {
+            sampleCsv << s.pl_mmimo << "," << d;
+        }
+        else
+        {
+            sampleCsv << ",";
+        }
+        sampleCsv << "," << s.rain_db << "," << s.gas_db << "\n";
         sumElev += s.elev_deg;
         sumSiso += s.pl_siso;
         sumMimo += s.pl_mmimo;
@@ -280,13 +299,17 @@ main(int argc, char* argv[])
         deltaRecord.push_back(d);
     }
     sampleCsv.close();
-    const double n = samples.empty() ? 1.0 : static_cast<double>(samples.size());
+    // No sample means nothing was computed: every statistic is an empty cell, not 0.
+    const bool have = !samples.empty();
+    const double n = have ? static_cast<double>(samples.size()) : 1.0;
+    const double nan = std::nan("");
     const double deltaMin =
-        deltaRecord.empty() ? 0.0 : *std::min_element(deltaRecord.begin(), deltaRecord.end());
+        have ? *std::min_element(deltaRecord.begin(), deltaRecord.end()) : nan;
     const double deltaMax =
-        deltaRecord.empty() ? 0.0 : *std::max_element(deltaRecord.begin(), deltaRecord.end());
+        have ? *std::max_element(deltaRecord.begin(), deltaRecord.end()) : nan;
     const double deltaMean =
-        std::accumulate(deltaRecord.begin(), deltaRecord.end(), 0.0) / n;
+        have ? std::accumulate(deltaRecord.begin(), deltaRecord.end(), 0.0) / n : nan;
+    using ns3::ntnobs::MeasuredOrEmpty;
     ns3::ntnobs::WriteDatasetRecord(
         ".",
         "mmimo-vs-codebook-leo",
@@ -294,15 +317,18 @@ main(int argc, char* argv[])
         argc,
         argv,
         {{"samples", std::to_string(samples.size()), "analytic"},
-         {"mean_elevation_deg", std::to_string(sumElev / n), "analytic"},
-         {"mean_pl_siso_db", std::to_string(sumSiso / n), "analytic"},
-         {"mean_pl_mimo_db", std::to_string(sumMimo / n), "analytic"},
-         {"mean_delta_db", std::to_string(deltaMean), "analytic"},
-         {"min_delta_db", std::to_string(deltaMin), "analytic"},
-         {"max_delta_db", std::to_string(deltaMax), "analytic"},
-         {"mean_rain_db", std::to_string(sumRain / n), "analytic"},
-         {"mean_gas_db", std::to_string(sumGas / n), "analytic"},
-         {"raytrace_live", baseSiso->GetFallbacks() > 0 ? "0" : "1", "analytic"}});
+         {"mean_elevation_deg", MeasuredOrEmpty(sumElev / n, have), "analytic"},
+         {"mean_pl_siso_db", MeasuredOrEmpty(sumSiso / n, have), "analytic"},
+         {"mean_pl_mimo_db", MeasuredOrEmpty(sumMimo / n, have && !mimoUnmodeled), "analytic"},
+         {"mean_delta_db", MeasuredOrEmpty(deltaMean, have && !mimoUnmodeled), "analytic"},
+         {"min_delta_db", MeasuredOrEmpty(deltaMin, have && !mimoUnmodeled), "analytic"},
+         {"max_delta_db", MeasuredOrEmpty(deltaMax, have && !mimoUnmodeled), "analytic"},
+         {"mean_rain_db", MeasuredOrEmpty(sumRain / n, have), "analytic"},
+         {"mean_gas_db", MeasuredOrEmpty(sumGas / n, have), "analytic"},
+         // Ray-traced only if a query was made and none fell back to free space.
+         {"raytrace_live",
+          have ? (baseSiso->GetFallbacks() > 0 ? "0" : "1") : "",
+          "analytic"}});
     Simulator::Destroy();
 
     std::printf("# mmimo-vs-codebook-leo: freq=%.3f GHz alt=%.0f km rain=%.1f mm/h "

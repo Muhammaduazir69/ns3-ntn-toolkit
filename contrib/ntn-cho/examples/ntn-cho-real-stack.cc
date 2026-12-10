@@ -227,10 +227,15 @@ ChoTick()
     uint16_t chosen = g_cho->SelectBestCandidate();
     if (g_trace)
     {
+        // Unreported RSRP, a candidate with no fresh report and a missing
+        // report age are empty fields, not "nan" or -1.
         std::fprintf(g_trace,
-                     "%.1f,%u,%u,%.3f,%.2f,%.2f,%.3f,%s,%.3f,%.3f,%.2f,%.2f,%.1f,%.1f,%u,%u\n",
-                     Simulator::Now().GetSeconds(), attCell, othCell, servSinr, servRsrp,
-                     candRsrp, candSinr, candSrc.c_str(), age.GetSeconds(), candFriis, attElev,
+                     "%.1f,%u,%u,%.3f,%s,%s,%s,%s,%s,%.3f,%.2f,%.2f,%.1f,%.1f,%u,%u\n",
+                     Simulator::Now().GetSeconds(), attCell, othCell, servSinr,
+                     ntnchoex::CsvField(servRsrp, 2).c_str(),
+                     ntnchoex::CsvField(candRsrp, 2).c_str(),
+                     ntnchoex::CsvField(candSinr, 3).c_str(), candSrc.c_str(),
+                     ntnchoex::CsvField(age.GetSeconds(), 3, true).c_str(), candFriis, attElev,
                      othElev, attSlant / 1e3, othSlant / 1e3, chosen,
                      static_cast<unsigned>(g_cho->GetState()));
     }
@@ -749,8 +754,9 @@ main(int argc, char* argv[])
               << "  last pre-computed TA:         " << st.lastPreCompTaUs << " us (ephemeris)\n"
               << "  final serving cell:           " << rs.GetUeServingCellId(0)
               << " (radio; last CHO target " << g_serving << ")\n";
-    const double ueReportShare =
-        g_ticksAfter2s ? 100.0 * g_ticksWithReport / g_ticksAfter2s : 0.0;
+    // 0/0 ticks is no share at all, not 0 %.
+    const std::string ueReportShare =
+        g_ticksAfter2s ? std::to_string(100.0 * g_ticksWithReport / g_ticksAfter2s) : "n/a";
     std::cout << "\n--- Measured inputs and handover KPIs (UE RRC traces + packet arrivals) ---\n"
               << "  UE 0 measurement reports:     " << rs.GetUeMeasurementReportCount(0)
               << " (TS 38.331 5.5.4.1 periodical, 480 ms)\n"

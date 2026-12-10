@@ -51,6 +51,23 @@ uint16_t g_servingPci = 1;
 uint32_t g_sib19Refresh = 0;
 bool g_belowThresh = false;
 
+/// A CSV field that is empty when the quantity was not measured (NaN), so a
+/// missing sample never reads as 0 dB.
+struct CsvOpt
+{
+    double v;
+};
+
+std::ostream&
+operator<<(std::ostream& os, CsvOpt o)
+{
+    if (!std::isnan(o.v))
+    {
+        os << o.v;
+    }
+    return os;
+}
+
 void
 Sample()
 {
@@ -151,10 +168,19 @@ Sample()
               << total.GetMicroSeconds() << "," << common.GetMicroSeconds() << ","
               << residual.GetMicroSeconds() << "," << std::scientific << std::setprecision(3)
               << (drift * 1e6) << "," << std::fixed << std::setprecision(2)
-              << (std::isnan(sinr) ? 0.0 : sinr) << "," << std::setprecision(3)
-              << (ueTa.valid ? ueTa.estUs : -1.0) << "," << (ueTa.valid ? ueTa.errNs : 0.0) << ","
-              << (ueTa.valid ? ueTa.ageMs : -1.0) << "," << (ueTa.valid ? int(ueTa.synced) : -1)
-              << "\n";
+              << CsvOpt{sinr} << "," << std::setprecision(3);
+        // Before the UE decoded its first SIB19 there is no UE estimate: the
+        // fields stay empty rather than carrying a -1 / 0 sentinel.
+        if (ueTa.valid)
+        {
+            g_csv << ueTa.estUs << "," << ueTa.errNs << "," << ueTa.ageMs << ","
+                  << int(ueTa.synced);
+        }
+        else
+        {
+            g_csv << ",,,";
+        }
+        g_csv << "\n";
     }
     Simulator::Schedule(MilliSeconds(500), &Sample);
 }

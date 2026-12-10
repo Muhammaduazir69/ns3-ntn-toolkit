@@ -229,6 +229,30 @@ NtnSionnaChannel::DoCalcRxPower(double txPowerDbm,
                              (pa.y - pb.y) * (pa.y - pb.y) +
                              (pa.z - pb.z) * (pa.z - pb.z));
         pl = FreeSpacePathLossDb(d, m_freqHz);
+        // Configured arrays: on the single line-of-sight path the closed form of what the
+        // server returns (minus 10 log10 of sum |a|^2 over element pairs) is the matched
+        // array gain 10 log10(Ntx Nrx), co-polarized pairs only. Dropping it made every
+        // "mMIMO vs SISO" fallback read a 0 dB delta. Only exact for isotropic elements, so
+        // a patterned array keeps plain free space.
+        auto elems = [](const std::optional<MimoArrayConfig>& a) -> double {
+            return a ? static_cast<double>(a->rows) * a->cols : 1.0;
+        };
+        auto iso = [](const std::optional<MimoArrayConfig>& a) {
+            return !a || a->pattern == "iso";
+        };
+        auto dual = [](const std::optional<MimoArrayConfig>& a) {
+            return a && a->polarization == "VH";
+        };
+        if ((m_defaultTxArray || m_defaultRxArray) && iso(m_defaultTxArray) &&
+            iso(m_defaultRxArray))
+        {
+            const double copol = (dual(m_defaultTxArray) && dual(m_defaultRxArray)) ? 2.0 : 1.0;
+            pl -= 10.0 * std::log10(elems(m_defaultTxArray) * elems(m_defaultRxArray) * copol);
+        }
+        else if (m_defaultTxArray || m_defaultRxArray)
+        {
+            ++m_fallbackArrayUnmodeled;
+        }
     }
     return txPowerDbm - pl;
 }

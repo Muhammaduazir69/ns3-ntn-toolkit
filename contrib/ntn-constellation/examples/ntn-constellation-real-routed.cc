@@ -463,16 +463,19 @@ main(int argc, char* argv[])
     // the error models attached to the served satellite's GSL hops. LastEsNoDb/
     // LastBler are the telemetry of the very last DoCorrupt() on the GS2-side
     // hop of the active route (exactly as the test suite reads them).
-    const double meanEsNoDb = (g_blerSamples > 0) ? g_sumEsNoDb / g_blerSamples : 0.0;
-    const double meanBler = (g_blerSamples > 0) ? g_sumBler / g_blerSamples : 0.0;
-    const double minEsNoDb =
-        std::isinf(g_minEsNoDb) ? 0.0 : g_minEsNoDb;
+    // Not sampled (no tick with a served satellite, or no packet through the hop) is NaN, which
+    // the dataset writes as an empty cell; it used to read as 0 dB Es/No and a BLER of 0.
+    const double kNotMeasured = std::numeric_limits<double>::quiet_NaN();
+    const double meanEsNoDb = (g_blerSamples > 0) ? g_sumEsNoDb / g_blerSamples : kNotMeasured;
+    const double meanBler = (g_blerSamples > 0) ? g_sumBler / g_blerSamples : kNotMeasured;
+    const double minEsNoDb = std::isinf(g_minEsNoDb) ? kNotMeasured : g_minEsNoDb;
     Ptr<ntncon::NtnSatLinkErrorModel> servedRxEm =
         (g_currentSat == SATA) ? g_emA2 : g_emB2;
-    const double lastEsNoDb =
-        (g_blerLinks && servedRxEm) ? servedRxEm->LastEsNoDb() : 0.0;
-    const double lastBler =
-        (g_blerLinks && servedRxEm) ? servedRxEm->LastBler() : 0.0;
+    // LastEsNoDb()/LastBler() hold 0 until the hop has corrupted-or-passed one packet in contact.
+    const bool lastSeen = g_blerLinks && servedRxEm &&
+                          servedRxEm->GetPacketsSeen() > servedRxEm->GetGateDrops();
+    const double lastEsNoDb = lastSeen ? servedRxEm->LastEsNoDb() : kNotMeasured;
+    const double lastBler = lastSeen ? servedRxEm->LastBler() : kNotMeasured;
 
     // ---- TR 38.821 corpus + calibration harness (Roadmap §4.4.11) ----
     // Read the bundled link-budget corpus and compare the toolkit's analytic
@@ -549,38 +552,43 @@ main(int argc, char* argv[])
         }
     }
 
-    std::filesystem::create_directories(outputDir);
-    std::ofstream out(outputDir + "/sim_health.csv");
-    out << "metric,value,floor,pass,provenance\n";
-    out << "sim_time_s," << duration << "," << duration << ",1,config\n";
-    out << "air_interface,sat-ip-routing,-,1,config\n";
+    using ns3::ntnobs::MeasuredOrEmpty;
+    // ntn-dataset@1 manifest and the standard sim_health.csv header rows first; the measured
+    // rows below are appended. (This call used to come last and truncated the file, so the run
+    // kept only sim_time_s, provenance_class and rng_run.) Rows without a gate say "-" in floor
+    // and pass rather than a pass that nothing checked; an unmeasured value is an empty cell.
+    ns3::ntnobs::WriteDatasetRecord(outputDir, "ntn-constellation-real-routed", "measured", argc, argv);
+    std::ofstream out(outputDir + "/sim_health.csv", std::ios::app);
+    out << "air_interface,sat-ip-routing,-,-,config\n";
     out << "sat_speed_ecef_mps," << satSpeedMps << ",-,-,sgp4-propagated\n";
     out << "packets_through_sats," << rxP << ",1," << (rxP > 0 ? 1 : 0) << ",packetsink\n";
     out << "rx_throughput_mbps," << thrMbps << ",0.05," << (thrMbps >= 0.05 ? 1 : 0)
         << ",packetsink\n";
-    out << "mean_e2e_delay_ms," << meanDelayMs << ",-,1,inband-timestamp\n";
-    out << "app_jitter_ms," << g_sink->GetMeanJitterMs() << ",-,1,inband-timestamp\n";
-    out << "app_loss_ratio," << g_sink->GetLossRatio() << ",-,1,inband-seq\n";
-    out << "app_delivery_ratio," << delivery << ",-,1,app-trace\n";
+    out << "mean_e2e_delay_ms," << MeasuredOrEmpty(meanDelayMs, rxP > 0) << ",-,-,inband-timestamp\n";
+    out << "app_jitter_ms," << MeasuredOrEmpty(g_sink->GetMeanJitterMs(), rxP > 1)
+        << ",-,-,inband-timestamp\n";
+    out << "app_loss_ratio," << MeasuredOrEmpty(g_sink->GetLossRatio(), rxP > 0)
+        << ",-,-,inband-seq\n";
+    out << "app_delivery_ratio," << MeasuredOrEmpty(delivery, txP > 0) << ",-,-,app-trace\n";
     out << "route_installs," << (g_currentSat != 0 ? 1 : 0) + g_reroutes << ",1,"
         << ((g_currentSat != 0) ? 1 : 0) << ",contactgraphrouter\n";
-    out << "reroutes," << g_reroutes << ",-,1,contactgraphrouter\n";
+    out << "reroutes," << g_reroutes << ",-,-,contactgraphrouter\n";
     out << "router_queries," << g_routerQueriesAtEnd << ",1,"
         << (g_routerQueriesAtEnd > 0 ? 1 : 0) << ",contactgraphrouter\n";
-    out << "router_path_hits," << g_routerPathHits << ",-,1,contactgraphrouter\n";
+    out << "router_path_hits," << g_routerPathHits << ",-,-,contactgraphrouter\n";
     // Per-hop C/N0 -> BLER telemetry surfaced from NtnSatLinkErrorModel.
     if (g_blerLinks)
     {
-        out << "current_esno_db," << meanEsNoDb << ",-,1,bler-errormodel\n";
-        out << "min_esno_db," << minEsNoDb << ",-,1,bler-errormodel\n";
-        out << "current_bler," << meanBler << ",-,1,bler-errormodel\n";
-        out << "last_esno_db," << lastEsNoDb << ",-,1,bler-errormodel\n";
-        out << "last_bler," << lastBler << ",-,1,bler-errormodel\n";
-        out << "link_quality_mode,measured-bler,-,1,config\n";
+        out << "current_esno_db," << MeasuredOrEmpty(meanEsNoDb) << ",-,-,bler-errormodel\n";
+        out << "min_esno_db," << MeasuredOrEmpty(minEsNoDb) << ",-,-,bler-errormodel\n";
+        out << "current_bler," << MeasuredOrEmpty(meanBler) << ",-,-,bler-errormodel\n";
+        out << "last_esno_db," << MeasuredOrEmpty(lastEsNoDb) << ",-,-,bler-errormodel\n";
+        out << "last_bler," << MeasuredOrEmpty(lastBler) << ",-,-,bler-errormodel\n";
+        out << "link_quality_mode,measured-bler,-,-,config\n";
     }
     else
     {
-        out << "link_quality_mode,binary-gate,-,1,config\n";
+        out << "link_quality_mode,binary-gate,-,-,config\n";
     }
     // TR 38.821 calibration residuals (Roadmap §4.4.11).
     if (calibLoaded)
@@ -589,7 +597,7 @@ main(int argc, char* argv[])
         out << "calibration_within_gate," << (calibWithinGate ? 1 : 0) << ",1,"
             << (calibWithinGate ? 1 : 0) << ",calibration-harness\n";
         out << "calibration_pathloss_checks," << harness.CountsByMetric()["pathloss"]
-            << ",-,1,calibration-harness\n";
+            << ",-,-,calibration-harness\n";
         out << "calibration_pathloss_failures," << harness.FailuresByMetric()["pathloss"]
             << ",0,"
             << (harness.FailuresByMetric()["pathloss"] == 0 ? 1 : 0)
@@ -615,9 +623,6 @@ main(int argc, char* argv[])
         std::cout << "  TR 38.821 calib:   within_gate=" << (calibWithinGate ? "YES" : "NO")
                   << " over " << calibRows << " link-budget rows (zenith FSPL gated)\n";
     }
-    // ntn-dataset@1: standard manifest + sim_health for this measured example
-    // (plan/MASTER_PLAN_GLOBE_DATASET_E2E_2026-11.md).
-    ns3::ntnobs::WriteDatasetRecord(outputDir, "ntn-constellation-real-routed", "measured", argc, argv);
 
     Simulator::Destroy();
     return 0;

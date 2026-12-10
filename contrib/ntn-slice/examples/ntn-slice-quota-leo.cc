@@ -27,9 +27,11 @@
 #include "ns3/walker-constellation.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <numeric>
 #include <sstream>
+#include <string>
 
 using namespace ns3;
 using namespace ns3::ntnslice;
@@ -318,13 +320,12 @@ main(int argc, char* argv[])
     }
 
     // elevation of the satellite seen from UE 0 (positions in ECEF), at the start of the traffic and at the end
+    // The UE stands on the WGS-84 ellipsoid, so the elevation is taken about the
+    // geodetic normal (the geocentric radius is off by up to ~0.19 deg).
     auto elevDeg = [satNodes, ueNodes]() {
         const Vector s = satNodes.Get(0)->GetObject<MobilityModel>()->GetPosition();
         const Vector u = ueNodes.Get(0)->GetObject<MobilityModel>()->GetPosition();
-        const Vector d(s.x - u.x, s.y - u.y, s.z - u.z);
-        const double nu = std::sqrt(u.x * u.x + u.y * u.y + u.z * u.z);
-        const double nd = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        return std::asin((d.x * u.x + d.y * u.y + d.z * u.z) / (nu * nd)) * 180.0 / M_PI;
+        return ntngeo::GeodeticElevationDeg(u, s);
     };
     static double elevStart = 0, elevEnd = 0;
     Simulator::Schedule(Seconds(1.0), [&elevDeg]() { elevStart = elevDeg(); });
@@ -336,6 +337,17 @@ main(int argc, char* argv[])
     // other helper-built example (this example used to skip them).
     rs.WriteHealthReport();
 
+    // A quantity that was not measured (no RBG granted, no control step, no
+    // packet) is JSON null, never a -1 or NaN placeholder.
+    auto jnum = [](double v, bool valid = true) {
+        if (!valid || !std::isfinite(v))
+        {
+            return std::string("null");
+        }
+        std::ostringstream o;
+        o << v;
+        return o.str();
+    };
     std::ostringstream js;
     js << "{\"policy\":\"" << policy << "\",\"ues\":" << numUes << ",\"duration\":" << duration
        << ",\"startOffset\":" << startOffset << ",\"slices\":[";
@@ -344,13 +356,17 @@ main(int argc, char* argv[])
     {
         const auto st = rs.GetSliceMeasuredStats(kFiveQi[s]);
         js << (s ? "," : "") << "{\"fiveQi\":" << +kFiveQi[s] << ",\"rx\":" << st.rxPackets
-           << ",\"lost\":" << st.lostPackets << ",\"loss\":" << st.lossRatio << ",\"owd_p50\":" << st.p50OwdMs
-           << ",\"owd_p95\":" << st.p95OwdMs << ",\"owd_p99\":" << st.p99OwdMs << ",\"thr_mbps\":" << st.thrMbps
-           << ",\"rbg_share\":" << (totRbg > 0 ? g.rbg[s] / totRbg : -1)
-           << ",\"mean_quota\":" << (g.steps ? g.quotaSum[s] / g.steps : -1)
-           << ",\"bytes_per_rbg\":" << (g.rbg[s] > 0 ? g.bprW[s] / g.rbg[s] : -1) << "}";
+           << ",\"lost\":" << st.lostPackets
+           << ",\"loss\":" << jnum(st.lossRatio, st.rxPackets + st.lostPackets > 0)
+           << ",\"owd_p50\":" << jnum(st.p50OwdMs, st.rxPackets > 0)
+           << ",\"owd_p95\":" << jnum(st.p95OwdMs, st.rxPackets > 0)
+           << ",\"owd_p99\":" << jnum(st.p99OwdMs, st.rxPackets > 0) << ",\"thr_mbps\":" << st.thrMbps
+           << ",\"rbg_share\":" << jnum(totRbg > 0 ? g.rbg[s] / totRbg : 0.0, totRbg > 0)
+           << ",\"mean_quota\":" << jnum(g.steps ? g.quotaSum[s] / g.steps : 0.0, g.steps > 0)
+           << ",\"bytes_per_rbg\":" << jnum(g.rbg[s] > 0 ? g.bprW[s] / g.rbg[s] : 0.0, g.rbg[s] > 0)
+           << "}";
     }
-    js << "],\"elev_start\":" << elevStart << ",\"elev_end\":" << elevEnd << ",\"slots\":" << g.slots << ",\"rbg_per_slot\":" << (g.slots ? totRbg / g.slots : -1) << "}";
+    js << "],\"elev_start\":" << elevStart << ",\"elev_end\":" << elevEnd << ",\"slots\":" << g.slots << ",\"rbg_per_slot\":" << jnum(g.slots ? totRbg / g.slots : 0.0, g.slots > 0) << "}";
     std::cout << js.str() << std::endl;
     Simulator::Destroy();
     return 0;

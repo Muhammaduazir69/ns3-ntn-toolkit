@@ -603,9 +603,15 @@ class NtnRealStackHelper
     uint32_t GetGnbN2Delay(uint32_t gnbIdx = 0, uint8_t bwp = 0) const;
 
     RadioBackend GetRadioBackend() const { return m_backend; }
-    /// FR1 numerology for the Nr backend only: 0 = 15 kHz, 1 = 30 kHz (default).
-    /// Ignored by the Mmwave backend. Call before Build().
-    void SetNumerology(uint16_t n) { m_numerology = n; }
+    /// Numerology for the Nr backend: 0 = 15 kHz, 1 = 30 kHz (default in FR1),
+    /// 2 = 60 kHz, 3 = 120 kHz. Ignored by the Mmwave backend. Call before Build().
+    /// When a scenario never calls this, Build() picks a numerology the carrier
+    /// allows (TS 38.101-1/-2/-5): mu 1 in FR1, mu 3 in Ka-NTN and FR2.
+    void SetNumerology(uint16_t n)
+    {
+        m_numerology = n;
+        m_numerologyExplicit = true;
+    }
 
     /**
      * \brief Subcarrier spacing in kHz implied by the configured numerology.
@@ -1049,7 +1055,17 @@ class NtnRealStackHelper
         m_ueTxDbm = p;
         m_ueTxExplicit = true;
     }
-    void SetBackhaulDelay(Time t) { m_backhaulDelay = t; } ///< feeder+core one-way delay
+    /// Feeder+core one-way delay as a fixed value. Without this call or a feeder gateway, the
+    /// helper wires a gateway on the ground below UE 0 at t = 0 (TR 38.821 bent pipe: the
+    /// gateway is inside the serving satellite's footprint), so the backhaul follows the live
+    /// feeder slant instead of an assumed constant.
+    void SetBackhaulDelay(Time t)
+    {
+        m_backhaulDelay = t;
+        m_backhaulExplicit = true;
+    }
+    /// True when the feeder gateway was placed automatically (no SetFeederGateway / delay).
+    bool GetFeederGatewayAuto() const { return m_feederGwAuto; }
     Time GetBackhaulDelay() const { return m_backhaulDelay; }
     void SetPayloadOption(PayloadOption p) { m_payload = p; }
     PayloadOption GetPayloadOption() const { return m_payload; }
@@ -1322,6 +1338,17 @@ class NtnRealStackHelper
     double GetUeServingRsrpDbm(uint32_t ueIndex) const;
     /// Latest reported serving-cell RSRQ of UE \p ueIndex.
     double GetUeServingRsrqDb(uint32_t ueIndex) const;
+    /**
+     * Serving SS-RSRP (dBm) of UE \p ueIndex: the UE's measurement report when one
+     * arrived in the last second, else derived per resource element from the UE's measured
+     * SINR, RSRP = SINR + N0 B - 10 log10(N_RE) (TS 38.215 5.1.1: RSRP is the
+     * power of ONE resource element). Exact when interference is negligible
+     * against noise; the per-RE term is what the old "SINR - 95 dB" convention
+     * in the O-RAN examples stood in for, with no bandwidth behind it.
+     * \p fromReport (optional) says which of the two produced the value.
+     * NaN when neither a report nor a SINR sample exists.
+     */
+    double GetUeRsrpDbmOrDerived(uint32_t ueIndex, bool* fromReport = nullptr) const;
     /// Age of the latest report of \p cellId by UE \p ueIndex; -1 s if none.
     Time GetUeMeasReportAge(uint32_t ueIndex, uint16_t cellId) const;
     /// Measurement reports received from UE \p ueIndex.
@@ -1955,6 +1982,9 @@ class NtnRealStackHelper
     double m_beamwidthDeg{4.4127};
     Ptr<MobilityModel> m_beamCenter;
     Time m_backhaulDelay{MilliSeconds(5)};
+    bool m_backhaulExplicit{false};
+    bool m_feederGwAuto{false};
+    void AutoFeederGateway();
     PayloadOption m_payload{PayloadOption::FullGnb};
     Ptr<MobilityModel> m_feederSat;
     Ptr<MobilityModel> m_feederGw;
@@ -1967,6 +1997,8 @@ class NtnRealStackHelper
     std::vector<std::tuple<std::string, std::string, std::string>> m_extraHealthRows;
     RadioBackend m_backend{RadioBackend::Mmwave}; // default: zero-regression mmwave
     uint16_t m_numerology{1};                     // nr backend FR1 numerology (30 kHz)
+    bool m_numerologyExplicit{false};             // SetNumerology() called by the scenario
+    bool m_numerologyAuto{false};                 // Build() chose it from the carrier
 
     // NR deep-integration config (all default-off / historical)
     bool m_nrNativeTraces{false};                 // D: EnableTraces() native stat files
@@ -2111,6 +2143,18 @@ class NtnRealStackHelper
     std::map<uint32_t, uint32_t> m_ueMeasReports;
     std::string m_measTracePath;
     std::shared_ptr<std::ofstream> m_measTrace;
+    /// Latest L1 serving-cell SS-RSRP/RSRQ of each UE (NrUePhy ReportUeMeasurements, every
+    /// L1 measurement period), with its time; the ue_kpi dataset's RSRP source.
+    struct L1Meas
+    {
+        Time at;
+        uint16_t cell{0};
+        double rsrpDbm{0.0};
+        double rsrqDb{0.0};
+    };
+    std::map<uint32_t, L1Meas> m_ueL1Serving;
+    bool m_l1MeasConnected{false};
+    void ConnectL1Meas();
     struct HoRecord
     {
         Time t;

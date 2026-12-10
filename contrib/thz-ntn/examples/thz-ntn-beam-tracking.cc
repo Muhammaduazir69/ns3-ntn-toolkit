@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Muhammad Uzair
  * SPDX-License-Identifier: GPL-2.0-only
  *
- * thz-ntn-beam-tracking — EKF beam tracking of a REAL SGP4 LEO pass, closed
+ * thz-ntn-beam-tracking, EKF beam tracking of a REAL SGP4 LEO pass, closed
  * over a REAL mmwave NR NTN cell.
  *
  * Audit fix (2026-06 protocol-fidelity audit): the old version drove
@@ -17,7 +17,7 @@
  *   - the tracker's prediction error maps through the ThzNtnAntennaArray
  *     3-dB beamwidth to a pointing loss that is applied as a LIVE channel
  *     reconfiguration (NtnStaticExtraLossModel), so mispointing degrades the
- *     MEASURED SINR / TBLER / goodput of the real packets — the tracking
+ *     MEASURED SINR / TBLER / goodput of the real packets, the tracking
  *     loop and the data plane are finally the same loop.
  *
  * --trackingMode=EKF steers the beam with the filter prediction;
@@ -196,13 +196,20 @@ main(int argc, char* argv[])
         double lastMeasAzim = 0.0;
     };
     static TrackState st;
-    static uint32_t step = 0;
+
+    // Zero-mean Gaussian angle-measurement noise with the configured RMS,
+    // drawn from the ns-3 RNG (reproducible per RngSeed/RngRun). It replaces
+    // a deterministic step%7 / step%11 sawtooth, whose RMS was about 0.6 of
+    // the configured value and whose pattern repeated every 77 ticks.
+    Ptr<NormalRandomVariable> angleNoise = CreateObject<NormalRandomVariable>();
+    angleNoise->SetAttribute("Mean", DoubleValue(0.0));
+    angleNoise->SetAttribute("Variance", DoubleValue(measNoiseDeg * measNoiseDeg));
 
     // Tracking tick: real geometry -> noisy measurement -> filter -> steer ->
     // pointing loss applied to the LIVE channel.
     rs.RegisterPeriodicCallback(
         Seconds(dt),
-        [&rs, gtMob, satEnu, tracker, pointing, useEkf, beamwidth, measNoiseDeg,
+        [&rs, gtMob, satEnu, tracker, pointing, useEkf, beamwidth, angleNoise,
          dt](Time now) {
             double trueElev, trueAzim;
             TrueBeamDirection(gtMob->GetPosition(), satEnu->GetPosition(), trueElev,
@@ -212,20 +219,17 @@ main(int argc, char* argv[])
                 pointing->SetLossDb(200.0); // below the service mask
                 return;
             }
-            // Deterministic pseudo-noise (reproducible runs).
-            const double nE = measNoiseDeg * (2.0 * ((step % 7) / 6.0) - 1.0);
-            const double nA = measNoiseDeg * (2.0 * ((step % 11) / 10.0) - 1.0);
-            ++step;
+            const double nE = angleNoise->GetValue();
+            const double nA = angleNoise->GetValue();
             const double measElev = trueElev + nE;
             const double measAzim = trueAzim + nA;
 
             // Feed the filter the MEASURED link SINR (beam-failure detection
             // sees the real radio, not a formula).
-            double sinr = rs.GetUeRecentSinrDb(0);
-            if (std::isnan(sinr))
-            {
-                sinr = 0.0;
-            }
+            // NaN until the first measured SINR: passed through as "not
+            // measured" (a NaN never counts as a low-SINR sample) instead of
+            // substituting an invented 0 dB.
+            const double sinr = rs.GetUeRecentSinrDb(0);
             tracker->UpdateMeasurement(measElev, measAzim, sinr, now.GetSeconds());
 
             double steerElev, steerAzim;

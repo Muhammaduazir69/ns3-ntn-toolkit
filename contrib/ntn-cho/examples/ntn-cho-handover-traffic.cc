@@ -70,7 +70,7 @@ uint32_t g_triggerHandovers = 0; // handovers the trigger decided
 uint32_t g_fallbackHandovers = 0; // handovers the fallback rule decided
 uint32_t g_evals = 0;
 double g_simTime = 60.0;
-double g_sinrAtHo = 0.0;
+double g_sinrAtHo = std::numeric_limits<double>::quiet_NaN(); // no handover yet
 bool g_fallback = false;          // P0-4: example baseline rule, opt-in
 std::string g_candSource = "rrc"; // rrc | friis (comparison only)
 std::string g_trigger;
@@ -193,12 +193,16 @@ ChoTick()
     }
     if (g_choTrace)
     {
+        // Unmeasured candidate SINR, unreported RSRP and a missing report age
+        // are empty fields, not "nan" or -1.
         std::fprintf(g_choTrace,
-                     "%.1f,%u,%u,%.3f,%.3f,%.2f,%.2f,%.1f,%.1f,%u,%s,%.2f,%.2f,%.3f,%.3f,%s\n",
+                     "%.1f,%u,%u,%.3f,%s,%.2f,%.2f,%.1f,%.1f,%u,%s,%s,%s,%s,%.3f,%s\n",
                      Simulator::Now().GetSeconds(), attCell, othCell, servSinr,
-                     candSinr, attElev, othElev, attSlant / 1e3, othSlant / 1e3,
-                     fromTrigger ? chosen : 0u, candSrc.c_str(), rep.servRsrpDbm,
-                     rep.candRsrpDbm, rep.ageS, candFriis,
+                     ntnchoex::CsvField(candSinr, 3).c_str(), attElev, othElev,
+                     attSlant / 1e3, othSlant / 1e3, fromTrigger ? chosen : 0u,
+                     candSrc.c_str(), ntnchoex::CsvField(rep.servRsrpDbm, 2).c_str(),
+                     ntnchoex::CsvField(rep.candRsrpDbm, 2).c_str(),
+                     ntnchoex::CsvField(rep.ageS, 3, true).c_str(), candFriis,
                      fromTrigger ? "cho" : (fromFallback ? "baseline-rule" : "none"));
     }
     // CHO-22: remember WHO decided, so the fallback is never reported as the

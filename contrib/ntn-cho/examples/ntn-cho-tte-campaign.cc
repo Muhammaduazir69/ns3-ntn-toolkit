@@ -187,6 +187,23 @@ constexpr double kC = 299792458.0;
 // the text); the predictor's elevation/scan mapping is set to the same value.
 constexpr double kRe = 6378137.0;
 constexpr double kNegInf = -1.0e9;
+
+/// A CSV field: \p v as the stream formats it, or an empty field when the
+/// quantity was not measured (NaN, or the kNegInf "no L3 sample" marker).
+struct CsvOpt
+{
+    double v;
+};
+
+std::ostream&
+operator<<(std::ostream& os, CsvOpt o)
+{
+    if (std::isfinite(o.v) && o.v > kNegInf + 1.0)
+    {
+        os << o.v;
+    }
+    return os;
+}
 // What a terminal measures on a cell that no longer illuminates it.
 constexpr double kNoSignalDb = -30.0;
 
@@ -1180,10 +1197,12 @@ CompleteHandover(size_t idx, uint32_t target, double tStart, double predServTte,
     const bool pp5 = (static_cast<int32_t>(target) == u.prevServing && tStart - u.lastHoTime <= 5.0);
     g_events << std::fixed << std::setprecision(3) << tStart << "," << idx << "," << from << ","
              << target << ",ho," << (ok ? 1 : 0) << "," << (pp1 ? 1 : 0) << "," << (pp5 ? 1 : 0)
-             << "," << std::setprecision(2) << predServTte << "," << margin << ","
+             << "," << std::setprecision(2) << predServTte << "," << CsvOpt{margin} << ","
              << trueServExit << "," << tgtTte << ","
-             << (it != u.links.end() ? it->second.elevDeg : -90.0) << ","
-             << (now - tStart) * 1000.0 << "," << tgtL3 << "," << tgtRank << ","
+             // target link gone by completion: elevation unknown (it was -90)
+             << CsvOpt{it != u.links.end() ? it->second.elevDeg
+                                           : std::numeric_limits<double>::quiet_NaN()}
+             << "," << (now - tStart) * 1000.0 << "," << CsvOpt{tgtL3} << "," << tgtRank << ","
              << kTrigName[trig] << "\n";
     u.cho->NotifyHandoverComplete(CellOf(target), ok);
     if (!ok)
@@ -1511,9 +1530,11 @@ Decide(size_t idx)
     const double predServ =
         u.tte->ComputeTte(geo, u.tickVel, static_cast<uint32_t>(u.serving), 0, g_tteGainTh)
             .tte.GetSeconds();
+    // The execution margin exists only for the exit-triggered policies; for
+    // the others it is not applicable (empty in events.csv, not 0).
     const double margin = (g_p.policy == "tte-cho" || g_p.policy == "mst" || g_p.policy == "t1")
                               ? ExecMarginFor(u)
-                              : 0.0;
+                              : std::numeric_limits<double>::quiet_NaN();
     const double trueServ = TrueExitS(static_cast<uint32_t>(u.serving), pos, g_p.horizonS);
     const double tgtTte = u.cho->GetCandidateTte(target).GetSeconds();
     const auto tl = u.links.find(SatOf(target));
@@ -1664,7 +1685,7 @@ Tick()
                 if (ls.covered)
                 {
                     g_trace << std::fixed << std::setprecision(1) << now << "," << sat << ","
-                            << std::setprecision(2) << ls.elevDeg << "," << ls.l3 << ","
+                            << std::setprecision(2) << ls.elevDeg << "," << CsvOpt{ls.l3} << ","
                             << (static_cast<int32_t>(sat) == u.serving ? 1 : 0) << ","
                             << (ls.los ? 1 : 0) << "\n";
                 }
@@ -2121,14 +2142,17 @@ RunNrReplay(const Params& p, const Vector& ue0Start)
         maxGap = std::max(maxGap, g);
         gapCsv << "handover_gap_ms," << t << "," << g << "\n";
     }
-    const double loss = sent > 0 ? 1.0 - static_cast<double>(flow.rx) / sent : 0.0;
+    // A ratio or mean over no packet / no TB is an empty value, not 0 or "nan".
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double loss = sent > 0 ? 1.0 - static_cast<double>(flow.rx) / sent : nan;
     gapCsv << "dl_sent_packets,," << sent << "\n"
            << "dl_rx_packets,," << flow.rx << "\n"
-           << "dl_loss_ratio,," << loss << "\n"
-           << "dl_owd_mean_ms,," << (flow.rx ? flow.sumDelayMs / flow.rx : 0.0) << "\n"
-           << "dl_ipdv_mean_ms,," << (flow.ipdvN ? flow.ipdvSumMs / flow.ipdvN : 0.0) << "\n"
-           << "dl_sinr_db,," << rs.GetMeanDlSinrDb() << "\n"
-           << "dl_tbler,," << rs.GetMeanDlTbler() << "\n"
+           << "dl_loss_ratio,," << CsvOpt{loss} << "\n"
+           << "dl_owd_mean_ms,," << CsvOpt{flow.rx ? flow.sumDelayMs / flow.rx : nan} << "\n"
+           << "dl_ipdv_mean_ms,," << CsvOpt{flow.ipdvN ? flow.ipdvSumMs / flow.ipdvN : nan}
+           << "\n"
+           << "dl_sinr_db,," << CsvOpt{rs.GetMeanDlSinrDb()} << "\n"
+           << "dl_tbler,," << CsvOpt{rs.GetMeanDlTbler()} << "\n"
            << "policy_handovers,," << plan.size() << "\n"
            << "x2_handovers_requested,," << requested << "\n"
            << "x2_handovers_refused,," << refused << "\n"
@@ -2884,12 +2908,14 @@ main(int argc, char* argv[])
             mt += x;
             allTos.push_back(x);
         }
-        mt = u.tos.empty() ? 0.0 : mt / u.tos.size();
+        // No sample (no SINR tick, no completed dwell): empty, not 0.
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        mt = u.tos.empty() ? nan : mt / u.tos.size();
         us << i << "," << u.ueClass << "," << u.hoAttempts << "," << u.hoSuccess << "," << u.hof
            << "," << u.rlf << "," << u.pp1 << "," << u.pp5 << "," << std::fixed
            << std::setprecision(3) << u.outageS << ","
-           << (u.samples ? u.sinrSum / u.samples : 0.0) << ","
-           << (u.samples ? u.seSum / u.samples : 0.0) << "," << mt << ","
+           << CsvOpt{u.samples ? u.sinrSum / u.samples : nan} << ","
+           << CsvOpt{u.samples ? u.seSum / u.samples : nan} << "," << CsvOpt{mt} << ","
            << (p.ueProfile == "static" ? std::to_string(u.lbHandovers) : std::string("")) << ","
            << u.env << "," << u.rrc << "," << u.rrcCand << "," << u.rrcWin << "," << u.hoPlanned << ","
            << u.hoEscape << "\n";
@@ -2914,13 +2940,15 @@ main(int argc, char* argv[])
     }
     us.close();
     std::sort(allTos.begin(), allTos.end());
-    const double medTos = allTos.empty() ? 0.0 : allTos[allTos.size() / 2];
+    // A statistic over no sample is empty in summary.csv, not 0 or -1.
+    const double kNan = std::numeric_limits<double>::quiet_NaN();
+    const double medTos = allTos.empty() ? kNan : allTos[allTos.size() / 2];
     double meanTos = 0.0;
     for (double x : allTos)
     {
         meanTos += x;
     }
-    meanTos = allTos.empty() ? 0.0 : meanTos / allTos.size();
+    meanTos = allTos.empty() ? kNan : meanTos / allTos.size();
     const double ueMin = p.numUes * p.simTime / 60.0;
     const double wall =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();
@@ -2936,19 +2964,21 @@ main(int argc, char* argv[])
     sm << p.policy << "," << p.rngRun << "," << p.numUes << "," << p.simTime << "," << sumAtt
        << "," << sumOk << "," << sumHof << "," << sumRlf << "," << sumPp1 << "," << sumPp5 << ","
        << std::fixed << std::setprecision(4) << sumOk / ueMin << ","
-       << (sumOk > 0 ? sumPp5 / sumOk : 0.0) << "," << sumRlf / ueMin << ","
-       << sumOut / (p.numUes * p.simTime) << "," << (nSamp ? sumSinr / nSamp : 0.0) << ","
-       << (nSamp ? sumSe / nSamp : 0.0) << "," << meanTos << "," << medTos << ","
-       << (nLb ? sumLb / nLb : -1.0) << "," << p.ephSigmaRadialM << "," << p.ephSigmaAlongM
+       << CsvOpt{sumOk > 0 ? sumPp5 / sumOk : kNan} << "," << sumRlf / ueMin << ","
+       << sumOut / (p.numUes * p.simTime) << "," << CsvOpt{nSamp ? sumSinr / nSamp : kNan}
+       << "," << CsvOpt{nSamp ? sumSe / nSamp : kNan} << "," << CsvOpt{meanTos} << ","
+       << CsvOpt{medTos} << "," << CsvOpt{nLb ? sumLb / nLb : kNan} << "," << p.ephSigmaRadialM << "," << p.ephSigmaAlongM
        << "," << p.ephSigmaCrossM << "," << p.assumedSigmaAlongM << "," << p.a3OffsetDb << ","
        << p.a3TttMs << "," << p.qualityThDb << "," << p.minElevDeg << "," << p.channel << ","
        << p.tteFloorDb << "," << p.tteFloorTttMs << "," << p.tteExitElevDeg
        << "," << p.d2ServElevDeg << "," << p.d2CandElevDeg << "," << p.elevFloorDeg << ","
        << (p.rankByUsable ? 1 : 0) << "," << (p.prepareByTte ? 1 : 0) << "," << p.escapeHoldoffS
        << "," << (p.measFallback ? 1 : 0) << "," << (p.tteRank ? 1 : 0) << "," << p.decisionPeriodS
-       << "," << (sumDecisions > 0 ? sumEvals / sumDecisions : 0.0) << "," << sumT1Rearms << ","
+       << "," << CsvOpt{sumDecisions > 0 ? sumEvals / sumDecisions : kNan} << "," << sumT1Rearms
+       << ","
        << wall << "," << sumRrc / ueMin << "," << sumRrcCand / ueMin << "," << sumRrcWin / ueMin
-       << "," << (sumPlanned + sumEscape > 0 ? sumEscape / (sumPlanned + sumEscape) : 0.0) << ","
+       << "," << CsvOpt{sumPlanned + sumEscape > 0 ? sumEscape / (sumPlanned + sumEscape) : kNan}
+       << ","
        << (p.classEnv ? 1 : 0) << "," << p.losModel << "," << p.losCorrM << "," << p.losCorrDeg
        << "," << (tleMode ? std::string("tle") : p.ephModel) << "," << (p.escapeByQuality ? 1 : 0)
        << "," << (p.prepAboveContour ? 1 : 0) << "," << p.reestBaseMs << "," << g_sats.size()
@@ -2963,7 +2993,12 @@ main(int argc, char* argv[])
     // ntn-dataset@1 record at the top of the run directory (the packet-level replay of
     // terminal 0 writes its own measured record under nr_check/). The campaign KPIs come
     // from the link-budget and measurement model on SGP4 geometry, not from packets.
+    // Not measured (no sample) is an empty cell, per ntn-dataset@1.
     auto num = [](double v) {
+        if (!std::isfinite(v))
+        {
+            return std::string();
+        }
         std::ostringstream o;
         o << std::setprecision(6) << v;
         return o.str();
@@ -2985,8 +3020,8 @@ main(int argc, char* argv[])
          {"ho_per_ue_min", num(sumOk / ueMin), "analytic"},
          {"rlf_per_ue_min", num(sumRlf / ueMin), "analytic"},
          {"outage_frac", num(sumOut / (p.numUes * p.simTime)), "analytic"},
-         {"mean_sinr_db", num(nSamp ? sumSinr / nSamp : 0.0), "analytic"},
-         {"mean_se", num(nSamp ? sumSe / nSamp : 0.0), "analytic"},
+         {"mean_sinr_db", num(nSamp ? sumSinr / nSamp : kNan), "analytic"},
+         {"mean_se", num(nSamp ? sumSe / nSamp : kNan), "analytic"},
          {"mean_tos_s", num(meanTos), "analytic"},
          {"median_tos_s", num(medTos), "analytic"}},
         {{"mode", p.mode},

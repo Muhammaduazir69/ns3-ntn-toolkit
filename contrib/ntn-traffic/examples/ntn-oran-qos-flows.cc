@@ -218,11 +218,16 @@ main(int argc, char* argv[])
     rs.RegisterPeriodicCallback(Seconds(5.0), [&](Time now) {
         NtnCncTelemetry t;
         const bool haveTel = smo->GetLatestTelemetry(1, t);
-        std::printf("  %5.1f  %10.2f  %10.2f  %10.2f  %10.2f  %7.1f%%\n",
+        // No C&C telemetry yet: print "-" rather than a full battery that was never reported.
+        char bat[16] = "       -";
+        if (haveTel)
+        {
+            std::snprintf(bat, sizeof(bat), "%7.1f%%", t.batteryFraction * 100.0);
+        }
+        std::printf("  %5.1f  %10.2f  %10.2f  %10.2f  %10.2f  %s\n",
                     now.GetSeconds(), sinks[0]->GetMeanDelayMs(),
                     sinks[1]->GetMeanDelayMs(), sinks[2]->GetMeanDelayMs(),
-                    sinks[3]->GetMeanDelayMs(),
-                    haveTel ? t.batteryFraction * 100.0 : 100.0);
+                    sinks[3]->GetMeanDelayMs(), bat);
     });
 
     Simulator::Stop(Seconds(simSeconds));

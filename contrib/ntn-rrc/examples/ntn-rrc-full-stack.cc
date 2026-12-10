@@ -121,7 +121,7 @@ SampleTa(Ptr<NtnTimingAdvance> ta, Sinks* s)
     // Before the first decoded SIB19 the UE has no estimate: empty fields.
     s->taOut << "," << (r.valid ? CsvValue(r.estUs) : "") << ","
              << (r.valid ? CsvValue(r.errNs) : "") << "," << (r.valid ? CsvValue(r.ageMs) : "")
-             << "," << (r.valid ? int(r.synced) : -1) << "\n";
+             << "," << (r.valid ? std::to_string(int(r.synced)) : std::string()) << "\n";
     Simulator::Schedule(Seconds(1.0), &SampleTa, ta, s);
 }
 

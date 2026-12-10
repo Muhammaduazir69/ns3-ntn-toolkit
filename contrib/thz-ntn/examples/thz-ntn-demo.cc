@@ -9,7 +9,7 @@
  *
  * Analysis-only example: parametric geometry, no packet transmission.
  * All node positions are GEOCENTRIC (ECEF-style) Cartesian: ground stations
- * on the Re sphere and satellites at |position| = Re + altitude (verified —
+ * on the Re sphere and satellites at |position| = Re + altitude (verified:
  * the latitude-convention spherical conversion below preserves the radius
  * exactly; e.g. a 550 km satellite has |position| ~= 6 921 000 m). The
  * thz-ntn loss/elevation models auto-detect geocentric vs local frames.
@@ -84,7 +84,7 @@ CreateGroundNode(double lat_deg = 0.0, double lon_deg = 0.0)
 
 // Geocentric satellite position; theta/phi are geocentric latitude/longitude
 // (NOT the physics polar angle). Sanity: |position| = Re + alt_km*1000 exactly
-// (~6 921 000 m for a 550 km orbit) — never z = altitude in this frame.
+// (~6 921 000 m for a 550 km orbit), never z = altitude in this frame.
 static Ptr<MobilityModel>
 CreateSatellite(double alt_km, double theta_deg, double phi_deg = 0.0)
 {
@@ -219,21 +219,26 @@ Example2_ISL()
     {
         // Geocentric orbital ring of radius Re + 550 km (|position| = Re + alt
         // for both endpoints); the second satellite is `distKm` along the arc.
+        // Instantaneous state of a circular orbit: speed from vis-viva,
+        // v = sqrt(GM / r) (7.59 km/s at 550 km), not a rounded 7.5 km/s.
+        const double vOrb = std::sqrt(3.986004418e14 / (R_E + 550e3));
         Ptr<ConstantVelocityMobilityModel> sat1 =
             CreateObject<ConstantVelocityMobilityModel>();
         sat1->SetPosition(Vector(R_E + 550e3, 0, 0));
-        sat1->SetVelocity(Vector(0, 7500, 0));
+        sat1->SetVelocity(Vector(0, vOrb, 0));
 
         Ptr<ConstantVelocityMobilityModel> sat2 =
             CreateObject<ConstantVelocityMobilityModel>();
         double angle = (distKm * 1000.0) / (R_E + 550e3);
         sat2->SetPosition(Vector((R_E + 550e3) * std::cos(angle),
                                   (R_E + 550e3) * std::sin(angle), 0));
-        sat2->SetVelocity(Vector(-7500 * std::sin(angle), 7500 * std::cos(angle), 0));
+        sat2->SetVelocity(Vector(-vOrb * std::sin(angle), vOrb * std::cos(angle), 0));
 
         double actualDist = sat1->GetDistanceFrom(sat2);
         double snr = isl->ComputeIslSnr_dB(sat1, sat2);
-        double cap = (snr > -20.0) ? isl->ComputeIslCapacity_Gbps(snr) : 0.0;
+        // Capacity follows the SNR at every distance; the former "0 below
+        // -20 dB" cutoff wrote an invented zero.
+        double cap = isl->ComputeIslCapacity_Gbps(snr);
         double doppler = isl->ComputeRelativeDoppler_Hz(sat1, sat2);
 
         std::cout << std::setw(7) << actualDist / 1000.0 << "   "
@@ -542,13 +547,18 @@ Example8_BeamTracking()
     std::cout << " Time  SatAngle  Dist_km  Elev_deg  SNR_dB  Cap_Gbps\n";
     std::cout << "-------------------------------------------------------\n";
 
-    // Realistic 600-s LEO pass: satellite traverses -10 deg to +10 deg
-    // off-zenith at 550 km altitude, sampled every 10 s (61 samples).
+    // 600-s overhead LEO pass at 550 km, sampled every 10 s (61 samples).
+    // The geocentric angle advances at the circular-orbit mean motion
+    // n = sqrt(GM / r^3) (about 0.0636 deg/s at 550 km), centered on zenith
+    // at t = 300 s; Earth rotation is neglected. The former linear -10 to +10
+    // deg sweep moved the satellite at about half its orbital rate.
     const double T_PASS = 600.0;
     const double T_STEP = 10.0;
+    const double rOrb = R_E + 550e3;
+    const double meanMotionDegS = std::sqrt(3.986004418e14 / (rOrb * rOrb * rOrb)) * 180.0 / M_PI;
     for (double t = 0.0; t <= T_PASS + 1e-9; t += T_STEP)
     {
-        double satAngle = -10.0 + (20.0 * t / T_PASS);
+        double satAngle = (t - T_PASS / 2.0) * meanMotionDegS;
         Ptr<MobilityModel> sat = CreateSatellite(550.0, satAngle);
         auto r = lb->ComputeTeraLinkBudget(sat, ground);
 

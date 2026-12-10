@@ -90,6 +90,16 @@ NtnEarthBlockageLossModel::EcefOf(Ptr<MobilityModel> m)
 double
 NtnEarthBlockageLossModel::GeodeticElevationDeg(const Vector& groundEcef, const Vector& otherEcef)
 {
+    // A point far inside the Earth is not geocentric: the scene runs in a local ENU frame
+    // (NtnEnuProjectionMobilityModel, trace-driven ships, trains, vehicles), where up is +z.
+    // The ellipsoid normal of such a point is meaningless (it pointed east for a UE near the
+    // origin, so a satellite overhead read as about 0 deg).
+    if (groundEcef.GetLength() < 0.5 * kWgsA)
+    {
+        const Vector dl = otherEcef - groundEcef;
+        const double len = dl.GetLength();
+        return len > 0.0 ? std::asin(std::clamp(dl.z / len, -1.0, 1.0)) * 180.0 / M_PI : 90.0;
+    }
     // Outward ellipsoid normal: gradient of x^2/a^2 + y^2/a^2 + z^2/b^2.
     Vector n(groundEcef.x / (kWgsA * kWgsA),
              groundEcef.y / (kWgsA * kWgsA),

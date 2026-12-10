@@ -63,6 +63,7 @@
 #include <algorithm>
 #include <fstream>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -157,6 +158,7 @@ struct State
     uint64_t dijkstra{0};
     uint64_t predictions{0};
     double brokenS{0.0};
+    double probedS{0.0}; //!< total time the path was probed (denominator of broken_share)
     double stretchSum{0.0};
     uint64_t stretchN{0};
     std::vector<double> stretch;
@@ -1015,6 +1017,7 @@ ProbePath(double dt)
         ok = !std::isnan(x);
         w += ok ? x : 0.0;
     }
+    g.probedS += dt;
     if (!ok)
     {
         g.brokenS += dt;
@@ -1643,7 +1646,7 @@ main(int argc, char* argv[])
        << ",\"predictions_per_h\":" << g.predictions / hours
        << ",\"sent\":" << (src ? static_cast<uint64_t>(src->GetTxPackets()) : nPk)
        << ",\"received\":" << g.rx << ",\"loss\":" << 1.0 - static_cast<double>(g.rx) / (src ? std::max<uint64_t>(1, src->GetTxPackets()) : nPk)
-       << ",\"broken_share\":" << g.brokenS / (duration - t0)
+       << ",\"broken_share\":" << (g.probedS > 0 ? g.brokenS / g.probedS : NAN)
        << ",\"stretch_mean\":"
        << (g.stretch.empty() ? NAN
                              : std::accumulate(g.stretch.begin(), g.stretch.end(), 0.0) /
@@ -1730,6 +1733,8 @@ main(int argc, char* argv[])
         mon->WriteCsv(outputDir + "/kpm.csv");
     }
     js << "}";
+    // Not-measured fields stay NaN: the Paper 7 analysis parses this line with Python json
+    // (NaN -> float nan); null would break its arithmetic.
     std::cout << js.str() << std::endl;
     // ntn-dataset@1: standard manifest + sim_health for this measured example
     // (plan/MASTER_PLAN_GLOBE_DATASET_E2E_2026-11.md).

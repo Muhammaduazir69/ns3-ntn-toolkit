@@ -78,6 +78,8 @@
 #include "ns3/ntn-sat-link-error-model.h"
 #include "ns3/orbital-elements.h"
 #include "ns3/sgp4-mobility-model.h"
+#include "ns3/haps-mobility-model.h"
+#include "ns3/uav-mobility-models.h"
 
 #include <algorithm>
 #include <cmath>
@@ -126,6 +128,45 @@ struct SpaceLink
 };
 
 bool g_satlink = true;
+// Live access geometry (local ENU frame at gs1) and the channels it drives.
+Ptr<PointToPointChannel> g_ueUavCh;
+Ptr<PointToPointChannel> g_uavHapsCh;
+Ptr<MobilityModel> g_ueLocal;
+Ptr<MobilityModel> g_uavLocal;
+Ptr<MobilityModel> g_hapsLocal;
+Ptr<ConstantPositionMobilityModel> g_hapsEcef; //!< HAPS for the space-link budgets
+Vector g_gs1Ecef;                              //!< ground anchor of the ENU frame
+double g_gs1LatRad = 0.0;
+double g_gs1LonRad = 0.0;
+
+/// Every second: access-link delays from the live UE/UAV/HAPS ranges, and the HAPS ECEF
+/// position (ground anchor + ENU offset rotated to ECEF) used by the space-link budgets.
+void
+UpdateAccessGeometry()
+{
+    constexpr double kCl = 299792458.0;
+    if (g_ueUavCh)
+    {
+        g_ueUavCh->SetAttribute("Delay",
+                                TimeValue(Seconds(g_ueLocal->GetDistanceFrom(g_uavLocal) / kCl)));
+    }
+    if (g_uavHapsCh)
+    {
+        g_uavHapsCh->SetAttribute(
+            "Delay", TimeValue(Seconds(g_uavLocal->GetDistanceFrom(g_hapsLocal) / kCl)));
+    }
+    if (g_hapsEcef)
+    {
+        const Vector e = g_hapsLocal->GetPosition(); // east, north, up (m)
+        const double sl = std::sin(g_gs1LatRad), cl = std::cos(g_gs1LatRad);
+        const double so = std::sin(g_gs1LonRad), co = std::cos(g_gs1LonRad);
+        const Vector d(-so * e.x - sl * co * e.y + cl * co * e.z,
+                       co * e.x - sl * so * e.y + cl * so * e.z,
+                       cl * e.y + sl * e.z);
+        g_hapsEcef->SetPosition(Vector(g_gs1Ecef.x + d.x, g_gs1Ecef.y + d.y, g_gs1Ecef.z + d.z));
+    }
+    Simulator::Schedule(Seconds(1.0), &UpdateAccessGeometry);
+}
 uint64_t g_routeRecomputes = 0;
 
 /// Counts and forwards to the graded model (per-hop measured BLER).
@@ -404,6 +445,8 @@ int
 main(int argc, char* argv[])
 {
     double simSeconds = 360.0;
+    double coreFiberKm = 200.0;
+    constexpr double kFiberMps = 299792458.0 / 1.468;
     double altKm = 550.0;
     double inclDeg = 53.0;
     double leadSeconds = 180.0; // satA->gs2 / satB->gs1 phasing
@@ -417,6 +460,10 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("simSeconds", "Simulation duration (s)", simSeconds);
+    cmd.AddValue("coreFiberKm",
+                 "Gateway-to-server terrestrial fiber length (km); delay = length / (c/1.468). "
+                 "Default 200 km (the former fixed 1 ms)",
+                 coreFiberKm);
     cmd.AddValue("altKm", "LEO altitude (km)", altKm);
     cmd.AddValue("inclDeg", "Orbital inclination (deg)", inclDeg);
     cmd.AddValue("leadSeconds", "Ground-track lead between gs1 and gs2 (s)", leadSeconds);
@@ -517,18 +564,28 @@ main(int argc, char* argv[])
         ipv4.SetBase(Ipv4Address(subnet.c_str()), "255.255.255.0");
         return ipv4.Assign(d);
     };
-    // Access delays are propagation over the real hop length. They were 1 ms
-    // and 2 ms, i.e. 300 km and 600 km of path, for a UAV a kilometer from the
-    // UE and a HAPS 20 km overhead (ITU-R F.1500 nominal altitude), which added
-    // about 2.9 ms of fictitious delay to every measured one-way delay.
-    constexpr double kUeUavRangeM = 1000.0;    // UE to a UAV at ~120 m AGL, ~1 km away
-    constexpr double kUavHapsRangeM = 20000.0; // UAV to a HAPS at 20 km altitude
-    mkFixed(ue.Get(0), uav.Get(0), accessCapMbps, kUeUavRangeM / kC * 1e3,
-            "10.0.1.0"); // ground->UAV
-    mkFixed(uav.Get(0), haps.Get(0), accessCapMbps, kUavHapsRangeM / kC * 1e3,
-            "10.0.2.0"); // UAV->HAPS (A2G)
+    // Access delays are propagation over the LIVE hop length. A UE on the ground, a UAV
+    // patrolling 2 km legs at 120 m AGL above it (UavPatrolMobilityModel, 15 m/s) and the HAPS
+    // station-keeping at 20 km (HapsMobilityModel, ITU-R F.1500: 5 km radius, 15 m/s) share one
+    // local ENU frame anchored at gs1. These hops were fixed 1 km and 20 km ranges.
+    Ptr<ConstantPositionMobilityModel> ueLocal = CreateObject<ConstantPositionMobilityModel>();
+    ueLocal->SetPosition(Vector(0.0, 0.0, 1.5));
+    Ptr<UavPatrolMobilityModel> uavLocal = CreateObject<UavPatrolMobilityModel>();
+    uavLocal->SetEndpoints(Vector(-1000.0, 0.0, 120.0), Vector(1000.0, 0.0, 120.0));
+    Ptr<HapsMobilityModel> hapsLocal = CreateObject<HapsMobilityModel>();
+    hapsLocal->SetCenter(Vector(0.0, 0.0, 0.0));
+    mkFixed(ue.Get(0), uav.Get(0), accessCapMbps,
+            ueLocal->GetDistanceFrom(uavLocal) / kC * 1e3, "10.0.1.0"); // ground->UAV
+    mkFixed(uav.Get(0), haps.Get(0), accessCapMbps,
+            uavLocal->GetDistanceFrom(hapsLocal) / kC * 1e3, "10.0.2.0"); // UAV->HAPS (A2G)
+    g_ueUavCh = DynamicCast<PointToPointChannel>(ue.Get(0)->GetDevice(1)->GetChannel());
+    g_uavHapsCh = DynamicCast<PointToPointChannel>(uav.Get(0)->GetDevice(2)->GetChannel());
+    g_ueLocal = ueLocal;
+    g_uavLocal = uavLocal;
+    g_hapsLocal = hapsLocal;
     Ipv4InterfaceContainer srvIf =
-        mkFixed(gw.Get(0), srv.Get(0), accessCapMbps, 1.0, "10.0.9.0"); // GW->server
+        mkFixed(gw.Get(0), srv.Get(0), accessCapMbps, coreFiberKm * 1e3 / kFiberMps * 1e3,
+                "10.0.9.0"); // GW->server: terrestrial fiber at c/n (n = 1.468, ITU-T G.652)
 
     // Five gated SPACE links.
     MakeSpaceLink(kSatA, kGs1, nSatA.Get(0), haps.Get(0), spaceCapMbps, ipv4, "10.1.1.0", "satA-HAPS");
@@ -565,6 +622,11 @@ main(int argc, char* argv[])
         const double hapsAltM = 20000.0; // HAPS station altitude (stratosphere)
         hapsMob = CreateObject<ConstantPositionMobilityModel>();
         hapsMob->SetPosition(ecef(gs1Lat, gs1Lon, hapsAltM));
+        // Moved every second by UpdateAccessGeometry along the station-keeping pattern.
+        g_hapsEcef = hapsMob;
+        g_gs1Ecef = ecef(gs1Lat, gs1Lon, 0.0);
+        g_gs1LatRad = gs1Lat * M_PI / 180.0;
+        g_gs1LonRad = gs1Lon * M_PI / 180.0;
         gwMob = CreateObject<ConstantPositionMobilityModel>();
         gwMob->SetPosition(ecef(gs2Lat, gs2Lon, 0.0));
         // groundEnd: the lower endpoint is a ground station or the HAPS. Its
@@ -661,6 +723,7 @@ main(int argc, char* argv[])
                 gs1Lat, gs1Lon, gs2Lat, gs2Lon, n);
 
     sched->Start();
+    Simulator::ScheduleNow(&UpdateAccessGeometry);
     Simulator::Schedule(Seconds(2.0), &Report, simSeconds);
     Simulator::Stop(Seconds(simSeconds + 0.1));
     // Globe scene of this run's own geometry (ntn-dataset@1, plan L4). The link budgets use

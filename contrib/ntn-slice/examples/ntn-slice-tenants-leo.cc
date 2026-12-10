@@ -39,6 +39,7 @@
 #include <iostream>
 #include <numeric>
 #include <sstream>
+#include <string>
 
 using namespace ns3;
 using namespace ns3::ntnslice;
@@ -151,7 +152,10 @@ Step()
             g.sched->SetQuotas(q);
         }
     }
-    g.samples.emplace_back(now, q.empty() ? -1 : q[kA], bpr.size() > kA ? bpr[kA] : -1, bpr.size() > kB ? bpr[kB] : -1);
+    // NaN marks a quantity the step did not have (no quota, no RBG granted).
+    g.samples.emplace_back(now, q.empty() ? std::nan("") : q[kA],
+                           bpr.size() > kA && bpr[kA] > 0 ? bpr[kA] : std::nan(""),
+                           bpr.size() > kB && bpr[kB] > 0 ? bpr[kB] : std::nan(""));
     Simulator::Schedule(Seconds(g.ctrlS), &Step);
 }
 
@@ -191,10 +195,23 @@ Quantile(std::vector<double> v, double p)
 {
     if (v.empty())
     {
-        return -1;
+        return std::nan(""); // no sample: written as JSON null
     }
     std::sort(v.begin(), v.end());
     return v[std::min(v.size() - 1, static_cast<size_t>(std::ceil(p * v.size())) - 1)];
+}
+
+/// A JSON number, or null for a quantity that was not measured.
+std::string
+JsonNum(double v)
+{
+    if (!std::isfinite(v))
+    {
+        return "null";
+    }
+    std::ostringstream o;
+    o << v;
+    return o.str();
 }
 } // namespace
 
@@ -454,15 +471,17 @@ main(int argc, char* argv[])
             }
         }
         js << (s ? "," : "") << "{\"thr_mbps\":" << bytesIn(g.rx[s], a0, a1) * 8 / (a1 - a0) / 1e6
-           << ",\"owd_p50\":" << Quantile(v, 0.5) << ",\"owd_p99\":" << Quantile(v, 0.99)
-           << ",\"rbg\":" << (quotaPolicy ? g.rbg[s] : 0)
-           << ",\"bytes_per_rbg\":" << (quotaPolicy && g.rbg[s] ? g.tbBytes[s] / g.rbg[s] : -1) << "}";
+           << ",\"owd_p50\":" << JsonNum(Quantile(v, 0.5))
+           << ",\"owd_p99\":" << JsonNum(Quantile(v, 0.99))
+           << ",\"rbg\":" << (quotaPolicy ? std::to_string(g.rbg[s]) : std::string("null"))
+           << ",\"bytes_per_rbg\":"
+           << JsonNum(quotaPolicy && g.rbg[s] ? g.tbBytes[s] / g.rbg[s] : std::nan("")) << "}";
     }
     js << "],\"slots\":" << g.slots << ",\"rbg_per_slot\":" << g.rbgPerSlot << ",\"windows\":[";
     bool first = true;
     for (double w = a0; w + windowS <= a1 + 1e-9; w += windowS)
     {
-        double el = -1;
+        double el = std::nan("");
         for (const auto& e : elevs)
         {
             if (std::abs(e.first - (w + windowS / 2)) <= windowS / 4 + 1e-9)
@@ -477,8 +496,11 @@ main(int argc, char* argv[])
         {
             if (t >= w && t < w + windowS)
             {
-                qs += q;
-                ++nq;
+                if (!std::isnan(q))
+                {
+                    qs += q;
+                    ++nq;
+                }
                 if (b1 > 0)
                 {
                     ba += b1;
@@ -491,11 +513,12 @@ main(int argc, char* argv[])
                 }
             }
         }
-        js << (first ? "" : ",") << "{\"t\":" << w << ",\"elev\":" << el
+        js << (first ? "" : ",") << "{\"t\":" << w << ",\"elev\":" << JsonNum(el)
            << ",\"a_mbps\":" << bytesIn(g.rx[kA], w, w + windowS) * 8 / windowS / 1e6
            << ",\"b_mbps\":" << bytesIn(g.rx[kB], w, w + windowS) * 8 / windowS / 1e6
-           << ",\"q_a\":" << (nq ? qs / nq : -1) << ",\"bpr_a\":" << (na ? ba / na : -1)
-           << ",\"bpr_b\":" << (nb ? bb / nb : -1) << "}";
+           << ",\"q_a\":" << JsonNum(nq ? qs / nq : std::nan(""))
+           << ",\"bpr_a\":" << JsonNum(na ? ba / na : std::nan(""))
+           << ",\"bpr_b\":" << JsonNum(nb ? bb / nb : std::nan("")) << "}";
         first = false;
     }
     js << "],\"a_fine\":[";

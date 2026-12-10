@@ -38,6 +38,24 @@ NS_OBJECT_ENSURE_REGISTERED(ThzNtnLinkBudget);
 static constexpr double SPEED_OF_LIGHT = 299792458.0;
 static constexpr double BOLTZMANN_K = 1.380649e-23;
 static constexpr double EARTH_RADIUS_M = 6371000.0;
+static constexpr double MU_EARTH_M3_S2 = 3.986004418e14; // WGS-84 GM
+
+/// Circular-orbit speed (km/s) at geocentric radius rM (vis-viva, e = 0).
+static double
+CircularOrbitSpeedKmS(double rM)
+{
+    return std::sqrt(MU_EARTH_M3_S2 / std::max(rM, EARTH_RADIUS_M + 100e3)) / 1000.0;
+}
+
+/// Half-power beamwidth (deg) of a circular aperture of gain gDbi:
+/// G = eta (pi D / lambda)^2 with eta = 0.6 and theta_3dB = 70 lambda / D,
+/// so theta_3dB = 70 pi sqrt(eta / G) (frequency cancels). Same aperture
+/// relation as ThzNtnPacketLink::ApertureDiameterM.
+static double
+BeamwidthFromGainDeg(double gDbi)
+{
+    return 70.0 * M_PI * std::sqrt(0.6 / std::pow(10.0, gDbi / 10.0));
+}
 
 TypeId
 ThzNtnLinkBudget::GetTypeId()
@@ -56,13 +74,21 @@ ThzNtnLinkBudget::GetTypeId()
                           "Default carrier frequency in Hz",
                           DoubleValue(225e9),
                           MakeDoubleAccessor(&ThzNtnLinkBudget::m_defaultFreqHz),
-                          MakeDoubleChecker<double>(1e9, 10e12));
+                          MakeDoubleChecker<double>(1e9, 10e12))
+            .AddAttribute("SatelliteAltitude",
+                          "Satellite altitude (km) for the pointing model of the "
+                          "parametric inter-satellite budget, where the slant range "
+                          "and elevation do not fix the orbit radius",
+                          DoubleValue(550.0),
+                          MakeDoubleAccessor(&ThzNtnLinkBudget::m_satAltitudeKm),
+                          MakeDoubleChecker<double>(100.0, 40000.0));
     return tid;
 }
 
 ThzNtnLinkBudget::ThzNtnLinkBudget()
     : m_minRequiredSnr_dB(5.0),
-      m_defaultFreqHz(225e9)
+      m_defaultFreqHz(225e9),
+      m_satAltitudeKm(550.0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -224,9 +250,15 @@ ThzNtnLinkBudget::ComputeLinkBudget(Ptr<MobilityModel> tx,
                 : 0.0;
         }
 
+        // Pointing: orbital speed from the satellite's own geocentric radius
+        // (circular orbit) and the beamwidth of the narrower (higher-gain)
+        // aperture of this link, instead of a fixed 7.5 km/s and 0.5 deg.
         result.pointingLoss_dB = m_pointingModel
             ? m_pointingModel->ComputeTotalPointingLoss_dB(
-                  result.elevationDeg, 7.5, 0.5)
+                  result.elevationDeg,
+                  CircularOrbitSpeedKmS(EARTH_RADIUS_M +
+                                        1000.0 * std::max(altTx_km, altRx_km)),
+                  BeamwidthFromGainDeg(std::max(txGainDbi, rxGainDbi)))
             : 0.0;
 
         result.totalPathLoss_dB = result.fspl_dB
@@ -343,8 +375,22 @@ ThzNtnLinkBudget::ComputeLinkBudget(LinkType type,
 
     if (m_pointingModel)
     {
-        result.pointingLoss_dB =
-            m_pointingModel->ComputeTotalPointingLoss_dB(elevationDeg, 7.5, 0.5);
+        // Satellite geocentric radius: for an Earth-space link it follows
+        // from the slant range and elevation (law of cosines, triangle
+        // Earth center / station / satellite); an inter-satellite link has no
+        // station, so the configured SatelliteAltitude is used. The orbital
+        // speed (circular orbit) and the beamwidth of the narrower aperture
+        // replace the fixed 7.5 km/s and 0.5 deg used before.
+        const double rSatM =
+            isAtmospheric
+                ? std::sqrt(EARTH_RADIUS_M * EARTH_RADIUS_M + distanceM * distanceM +
+                            2.0 * EARTH_RADIUS_M * distanceM *
+                                std::sin(elevationDeg * M_PI / 180.0))
+                : EARTH_RADIUS_M + 1000.0 * m_satAltitudeKm;
+        result.pointingLoss_dB = m_pointingModel->ComputeTotalPointingLoss_dB(
+            elevationDeg,
+            CircularOrbitSpeedKmS(rSatM),
+            BeamwidthFromGainDeg(std::max(txGain_dBi, rxGain_dBi)));
     }
     else
     {

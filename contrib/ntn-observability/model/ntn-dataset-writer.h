@@ -26,8 +26,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <set>
+#include <chrono>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -65,6 +69,35 @@ CsvField(const std::string& v)
     return out;
 }
 
+/// A measured value as a CSV cell: empty when it was not measured (`measured` false, for example
+/// a mean over zero packets) or is not finite. ntn-dataset@1 writes "not measured" as an empty
+/// cell, never as 0, -1 or "nan".
+inline std::string
+MeasuredOrEmpty(double v, bool measured = true)
+{
+    if (!measured || !std::isfinite(v))
+    {
+        return std::string();
+    }
+    std::ostringstream f;
+    f << std::setprecision(10) << v;
+    return f.str();
+}
+
+namespace detail
+{
+/// File-clock time at process start (static initialization), to tell a
+/// sim_health.csv this process wrote from one an earlier run left behind.
+inline std::filesystem::file_time_type
+ProcessStartFileTime()
+{
+    static const std::filesystem::file_time_type t0 =
+        std::filesystem::file_time_type::clock::now() - std::chrono::seconds(1);
+    return t0;
+}
+inline const auto kProcessStartInit = ProcessStartFileTime(); // force early init
+} // namespace detail
+
 /// Writes `<outDir>/repro-manifest.json` and `<outDir>/sim_health.csv`.
 /// `provenanceClass` is "measured" or "analytic". Returns false if a file could not be written.
 inline bool
@@ -92,7 +125,44 @@ WriteDatasetRecord(const std::string& outDir,
         m.AddExtra(k, v);
     }
     bool ok = m.WriteJson(dir + "/repro-manifest.json");
-    std::ofstream h(dir + "/sim_health.csv");
+    // Merge, never truncate. An example that wrote its measured rows (OWD,
+    // jitter, loss, BLER, gates) to sim_health.csv BEFORE calling this used to
+    // lose them all: the file was reopened for writing and only the 3 config
+    // rows survived (ntn-constellation-isl-routed-traffic, -real-routed).
+    // Rows this process already wrote are kept unless this call writes the same
+    // metric; a file left by an EARLIER process (a rerun into the same
+    // directory) is older than this process and is replaced.
+    const std::string path = dir + "/sim_health.csv";
+    std::vector<std::string> kept;
+    {
+        std::error_code e2;
+        const auto mt = std::filesystem::last_write_time(path, e2);
+        if (!e2 && mt >= detail::ProcessStartFileTime())
+        {
+            std::set<std::string> ours = {"sim_time_s", "provenance_class", "rng_run"};
+            for (const auto& x : metrics)
+            {
+                ours.insert(x.metric);
+            }
+            std::ifstream in(path);
+            std::string line;
+            bool header = true;
+            while (std::getline(in, line))
+            {
+                if (header)
+                {
+                    header = false;
+                    continue;
+                }
+                const std::string key = line.substr(0, line.find(','));
+                if (!line.empty() && !ours.count(key))
+                {
+                    kept.push_back(line);
+                }
+            }
+        }
+    }
+    std::ofstream h(path);
     if (!h)
     {
         return false;
@@ -105,6 +175,10 @@ WriteDatasetRecord(const std::string& outDir,
     {
         h << CsvField(x.metric) << "," << CsvField(x.value) << ",-,-," << CsvField(x.provenance)
           << "\n";
+    }
+    for (const auto& line : kept)
+    {
+        h << line << "\n";
     }
     return ok && h.good();
 }

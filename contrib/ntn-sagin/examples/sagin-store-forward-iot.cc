@@ -1142,6 +1142,10 @@ main(int argc, char* argv[])
     cmd.AddValue("gateways", "gateway CSV (name,lat,lon)", gwFile);
     cmd.AddValue("nDev", "number of devices read from the CSV", nDev);
     cmd.AddValue("days", "simulated days", days);
+    double kpiPeriodS = 60.0;
+    cmd.AddValue("kpiPeriodS",
+                 "ue_kpi/cell_kpi sampling period (s); store-and-forward delivery is minutes to hours",
+                 kpiPeriodS);
     cmd.AddValue("periodMin", "status update period (min)", periodMin);
     cmd.AddValue("devMask", "device elevation mask (deg)", devMaskDeg);
     cmd.AddValue("gwMask", "gateway elevation mask (deg)", gwMaskDeg);
@@ -1691,7 +1695,8 @@ main(int argc, char* argv[])
     Simulator::Stop(Seconds(horizon));
     // Globe scene of this run's own geometry (ntn-dataset@1, plan L4).
     // ntn-dataset@1 per-terminal and per-satellite KPI series from this FlowMonitor.
-    ns3::ntnobs::StartFlowKpiSeries(std::filesystem::path(out).parent_path().string(), fmh);
+    ns3::ntnobs::StartFlowKpiSeries(std::filesystem::path(out).parent_path().string(), fmh,
+                                    Seconds(kpiPeriodS));
     ns3::ntnobs::StartSceneFromNodeList(std::filesystem::path(out).parent_path().string());
     Simulator::Run();
     if (sceneRec)
@@ -1840,6 +1845,16 @@ main(int argc, char* argv[])
     {
         std::ofstream f(stem + "_e2e_flows.csv");
         f << "device,tx_bundles,rx_bundles,delivery_ratio,mean_delay_s,mean_jitter_s\n";
+        // A ratio or mean with an empty denominator was not measured: write an
+        // empty field rather than 0 (a 0/0 delivery ratio is not 0 %).
+        auto opt = [](bool ok, double v) {
+            std::ostringstream o;
+            if (ok)
+            {
+                o << v;
+            }
+            return o.str();
+        };
         uint64_t tx = 0, rx = 0;
         double jitSum = 0.0;
         uint64_t jitN = 0;
@@ -1855,9 +1870,13 @@ main(int argc, char* argv[])
             jitSum += st.jitterSum.GetSeconds();
             jitN += st.rxPackets > 1 ? st.rxPackets - 1 : 0;
             f << key.srcId - 1 << "," << st.txPackets << "," << st.rxPackets << ","
-              << (st.txPackets ? double(st.rxPackets) / st.txPackets : 0.0) << ","
-              << (st.rxPackets ? st.delaySum.GetSeconds() / st.rxPackets : 0.0) << ","
-              << (st.rxPackets > 1 ? st.jitterSum.GetSeconds() / (st.rxPackets - 1) : 0.0) << "\n";
+              << opt(st.txPackets > 0, st.txPackets ? double(st.rxPackets) / st.txPackets : 0.0)
+              << ","
+              << opt(st.rxPackets > 0, st.rxPackets ? st.delaySum.GetSeconds() / st.rxPackets : 0.0)
+              << ","
+              << opt(st.rxPackets > 1,
+                     st.rxPackets > 1 ? st.jitterSum.GetSeconds() / (st.rxPackets - 1) : 0.0)
+              << "\n";
         }
         g_e2eMon->SerializeToXmlFile(stem + "_e2e_flowmon.xml", false, false);
         std::vector<double> dl = g_e2eDelays;
@@ -1945,8 +1964,19 @@ main(int argc, char* argv[])
             const double md = x.rx ? 1e3 * x.delay / x.rx : 0.0;
             const double mj = x.jn ? 1e3 * x.jitter / x.jn : 0.0;
             const uint64_t lost = x.tx > x.rx ? x.tx - x.rx : 0;
+            // Unmeasured fields (no packets, no jitter pairs, no model samples
+            // for this hop) are written empty, not as 0 or a -1 sentinel.
+            auto opt = [](bool ok, double v) {
+                std::ostringstream o;
+                if (ok)
+                {
+                    o << v;
+                }
+                return o.str();
+            };
             f << names[h] << "," << x.flows << "," << x.tx << "," << x.rx << "," << lost << ","
-              << (x.tx ? double(lost) / x.tx : 0.0) << "," << md << "," << mj << "," << model << "\n";
+              << opt(x.tx > 0, x.tx ? double(lost) / x.tx : 0.0) << "," << opt(x.rx > 0, md)
+              << "," << opt(x.jn > 0, mj) << "," << opt(model >= 0, model) << "\n";
             std::cout << "hop_flowmon " << names[h] << ": tx=" << x.tx << " rx=" << x.rx
                       << " loss=" << (x.tx ? double(lost) / x.tx : 0.0) << " delay_mean_ms=" << md
                       << " jitter_mean_ms=" << mj;

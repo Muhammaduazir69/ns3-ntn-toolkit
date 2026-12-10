@@ -174,6 +174,9 @@ class NtnOrbitPredictor : public Object
     /// the figure to add when an absolute value is wanted.
     double GetBeamPeakGainDbi() const { return m_beamPeakGainDbi; }
 
+    /// Configured full 3 dB beamwidth of the analytic beam, in degrees.
+    double GetBeam3dbWidthDeg() const { return m_beam3dbDeg; }
+
     /// True when \p satId has a kinematics source reporting non-zero velocity,
     /// i.e. forward propagation can actually move it.
     bool HasUsableKinematics(uint32_t satId) const;

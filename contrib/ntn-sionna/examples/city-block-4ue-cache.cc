@@ -46,6 +46,7 @@
 #include <array>
 #include <cstdio>
 #include <fstream>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -269,7 +270,9 @@ main(int argc, char* argv[])
     {
         const auto& s = samples[i];
         const uint64_t total = s.hits + s.misses;
-        const double hitRate = total ? static_cast<double>(s.hits) / total : 0.0;
+        // Before the first lookup the hit rate is undefined: an empty cell, not 0.
+        const std::string hitRate = ns3::ntnobs::MeasuredOrEmpty(
+            total ? static_cast<double>(s.hits) / total : 0.0, total > 0);
         sampleCsv << (i + 1) << "," << s.t_s << "," << s.rx_dbm[0] << "," << s.rx_dbm[1] << ","
                   << s.rx_dbm[2] << "," << s.rx_dbm[3] << "," << s.hits << "," << s.misses << ","
                   << hitRate << "\n";
@@ -286,12 +289,11 @@ main(int argc, char* argv[])
     {
         fbRecord += b->GetFallbacks();
     }
-    const double rxMean = samples.empty() ? 0.0 : rxSum / (4.0 * samples.size());
-    if (samples.empty())
-    {
-        rxMin = 0.0;
-        rxMax = 0.0;
-    }
+    // No sample means nothing was computed: the statistics are empty cells, not 0.
+    using ns3::ntnobs::MeasuredOrEmpty;
+    const bool have = !samples.empty();
+    const double rxMean = have ? rxSum / (4.0 * samples.size()) : std::nan("");
+    const uint64_t lookups = cache->GetHits() + cache->GetMisses();
     ns3::ntnobs::WriteDatasetRecord(
         ".",
         "city-block-4ue-cache",
@@ -299,14 +301,14 @@ main(int argc, char* argv[])
         argc,
         argv,
         {{"samples", std::to_string(samples.size()), "analytic"},
-         {"mean_rx_dbm", std::to_string(rxMean), "analytic"},
-         {"min_rx_dbm", std::to_string(rxMin), "analytic"},
-         {"max_rx_dbm", std::to_string(rxMax), "analytic"},
+         {"mean_rx_dbm", MeasuredOrEmpty(rxMean, have), "analytic"},
+         {"min_rx_dbm", MeasuredOrEmpty(rxMin, have), "analytic"},
+         {"max_rx_dbm", MeasuredOrEmpty(rxMax, have), "analytic"},
          {"cache_hits", std::to_string(cache->GetHits()), "analytic"},
          {"cache_misses", std::to_string(cache->GetMisses()), "analytic"},
          {"cache_evictions", std::to_string(cache->GetEvictions()), "analytic"},
-         {"cache_hit_rate", std::to_string(cache->GetHitRate()), "analytic"},
-         {"raytrace_live", fbRecord > 0 ? "0" : "1", "analytic"}});
+         {"cache_hit_rate", MeasuredOrEmpty(cache->GetHitRate(), lookups > 0), "analytic"},
+         {"raytrace_live", have ? (fbRecord > 0 ? "0" : "1") : "", "analytic"}});
     Simulator::Destroy();
 
     std::printf("# city-block-4ue-cache: freq=%.3f GHz alt=%.0f km rain=%.1f mm/h "

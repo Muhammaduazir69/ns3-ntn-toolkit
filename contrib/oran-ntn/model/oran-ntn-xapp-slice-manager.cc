@@ -210,9 +210,19 @@ OranNtnXappSliceManager::ProcessKpmReport(const E2KpmReport& report)
     }
 
     // Update per-slice metrics from report
-    state.latestThroughput[sliceId] = report.sliceThroughput_Mbps;
-    state.latestLatency[sliceId] = report.sliceLatency_ms;
-    state.latestReliability[sliceId] = report.sliceReliability;
+    // Keep the last MEASURED value of each field; a NaN means "not in this report".
+    if (std::isfinite(report.sliceThroughput_Mbps))
+    {
+        state.latestThroughput[sliceId] = report.sliceThroughput_Mbps;
+    }
+    if (std::isfinite(report.sliceLatency_ms))
+    {
+        state.latestLatency[sliceId] = report.sliceLatency_ms;
+    }
+    if (std::isfinite(report.sliceReliability))
+    {
+        state.latestReliability[sliceId] = report.sliceReliability;
+    }
 
     // Estimate demand based on PRB utilization and throughput
     // Higher utilization with lower throughput indicates congestion (high demand)
@@ -233,13 +243,21 @@ OranNtnXappSliceManager::ProcessKpmReport(const E2KpmReport& report)
     state.demandEstimate[sliceId] = utilization;
 
     // Update running average metrics
+    // A field the report does not measure (NaN) leaves its average alone; one
+    // NaN used to turn the running mean NaN for the rest of the run.
     double n = static_cast<double>(m_sliceMetrics.reallocationCount + 1);
-    m_sliceMetrics.avgThroughput[sliceId] =
-        m_sliceMetrics.avgThroughput[sliceId] * ((n - 1.0) / n) +
-        report.sliceThroughput_Mbps / n;
-    m_sliceMetrics.avgLatency[sliceId] =
-        m_sliceMetrics.avgLatency[sliceId] * ((n - 1.0) / n) +
-        report.sliceLatency_ms / n;
+    if (std::isfinite(report.sliceThroughput_Mbps))
+    {
+        m_sliceMetrics.avgThroughput[sliceId] =
+            m_sliceMetrics.avgThroughput[sliceId] * ((n - 1.0) / n) +
+            report.sliceThroughput_Mbps / n;
+    }
+    if (std::isfinite(report.sliceLatency_ms))
+    {
+        m_sliceMetrics.avgLatency[sliceId] =
+            m_sliceMetrics.avgLatency[sliceId] * ((n - 1.0) / n) +
+            report.sliceLatency_ms / n;
+    }
 
     NS_LOG_DEBUG("gNB " << gnbId << " slice " << (uint32_t)sliceId
                  << ": tput=" << report.sliceThroughput_Mbps
@@ -589,7 +607,7 @@ OranNtnXappSliceManager::ReallocateSlices(uint32_t gnbId)
         rate = rate * ((n - 1.0) / n) + violation / n;
     }
 
-    RecordDecision(true, 0.9, _real_elapsed_ms());
+    RecordDecision(true, std::nan(""), _real_elapsed_ms()); // no calibrated confidence (was a constant 0.9)
 }
 
 // ============================================================================

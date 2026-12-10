@@ -202,7 +202,21 @@ main(int argc, char* argv[])
     // only, so within one tick UE k's rate was taken against UE k-1's
     // elevation at the SAME instant, divided by 0.1 s: the TTE of every UE
     // after the first was noise.
-    std::map<std::pair<uint32_t, uint32_t>, double> lastElev;
+    // (sat, ue) -> (computed at, exit instant): the exit instant from the
+    // propagated orbit is re-propagated every 5 s and counts down in between.
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<double, double>> tteExit;
+    auto tteOf = [&, minElevDeg](uint32_t sat, uint32_t ue, const Vector& uePos) {
+        const double now = Simulator::Now().GetSeconds();
+        auto it = tteExit.find({sat, ue});
+        if (it == tteExit.end() || now - it->second.first >= 5.0)
+        {
+            const double t = satMobs[sat]->TimeToElevationExitS(uePos, minElevDeg,
+                                                                Seconds(900), Seconds(10));
+            tteExit[{sat, ue}] = {now, now + t};
+            return t;
+        }
+        return std::max(0.0, it->second.second - now);
+    };
     std::map<uint32_t, uint64_t> lastRxBytes; // ue -> last measured DL bytes
     const double kpmIntervalS = 0.1; // matches RegisterPeriodicCallback below
     auto kpmTick = [&, minElevDeg](Time) {
@@ -222,15 +236,9 @@ main(int argc, char* argv[])
             const double elev = ntngeo::ElevationDeg(uePos, sp);
             const double servSlant = ntngeo::SlantRangeM(uePos, sp);
             const double doppler = ntngeo::DopplerHz(uePos, ueVel, sp, sv, freqGhz * 1e9);
-            double elevRate = 0.0;
-            if (auto it = lastElev.find({0u, ue}); it != lastElev.end())
-            {
-                elevRate = (elev - it->second) / 0.1; // deg/s over the KPM period
-            }
-            lastElev[{0u, ue}] = elev;
-            const double tte = (elevRate < -1e-3)
-                                   ? std::max(1.0, (elev - minElevDeg) / -elevRate)
-                                   : 600.0; // rising/flat: bounded "long" TTE
+            // TTE from the propagated orbit (was a linear elevation-rate
+            // extrapolation, replaced by a constant 600 s near culmination).
+            const double tte = tteOf(0u, ue, uePos);
             // Serving cell rides the REAL radio: thread measured
             // bytes/TBLER/goodput into the KPM report (Global invariant 2).
             const uint64_t rxBytes = rs.GetUeRxBytes(ue);
@@ -246,7 +254,10 @@ main(int argc, char* argv[])
                 measThp = (rxBytes - bit->second) * 8.0 / (kpmIntervalS * 1e6);
             }
             lastRxBytes[ue] = rxBytes;
-            helper->InjectKpmReport(1, ue, sinr, sinr - 95.0, tte, elev, doppler,
+            // SS-RSRP from the UE's measurement report, else per resource
+            // element from the measured SINR (it was SINR - 95 dB).
+            const double rsrp = rs.GetUeRsrpDbmOrDerived(ue);
+            helper->InjectKpmReport(1, ue, sinr, rsrp, tte, elev, doppler,
                                     measThp, rxBytes, measTbler, /*measPrbUtil=*/-1.0,
                                     /*sinrMeasured=*/true); // PHY-trace SINR (ORAN-03)
 
@@ -259,12 +270,7 @@ main(int argc, char* argv[])
             const double cDoppler = ntngeo::DopplerHz(uePos, ueVel, cp, cv, freqGhz * 1e9);
             const double cSinr =
                 sinr + 20.0 * std::log10(servSlant / std::max(1.0, cSlant)); // Friis ratio
-            double cElevRate = 0.0;
-            if (auto it = lastElev.find({candIdx, ue}); it != lastElev.end())
-            {
-                cElevRate = (cElev - it->second) / 0.1;
-            }
-            lastElev[{candIdx, ue}] = cElev;
+
             // A satellite below the service elevation mask is not a handover
             // candidate (TS 38.331 CHO candidates are cells the UE can measure);
             // it used to be reported with a Friis extrapolation from any range.
@@ -272,10 +278,11 @@ main(int argc, char* argv[])
             {
                 continue;
             }
-            const double cTte = (cElevRate < -1e-3)
-                                    ? std::max(1.0, (cElev - minElevDeg) / -cElevRate)
-                                    : 600.0;
-            helper->InjectKpmReport(candIdx + 1, ue, cSinr, cSinr - 95.0, cTte, cElev, cDoppler);
+            const double cTte = tteOf(candIdx, ue, uePos);
+            // Candidate RSRP: the same free-space slant-range ratio as its SINR,
+            // applied to the serving RSRP (a prediction, labelled derived).
+            const double cRsrp = rsrp + 20.0 * std::log10(servSlant / std::max(1.0, cSlant));
+            helper->InjectKpmReport(candIdx + 1, ue, cSinr, cRsrp, cTte, cElev, cDoppler);
         }
     };
     rs.RegisterPeriodicCallback(MilliSeconds(100), kpmTick);

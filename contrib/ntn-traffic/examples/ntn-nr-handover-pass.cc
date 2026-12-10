@@ -30,6 +30,8 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
+#include <string>
 
 using namespace ns3;
 
@@ -47,14 +49,27 @@ SampleUeStats(NtnRealStackHelper* rs,
               Time period,
               Time stop)
 {
+    // ntn-dataset@1: no TB yet (or none in the window) is an empty cell, never "nan"; a UE
+    // not attached (cell id 0, RNTI 0) has empty serving-cell and RNTI cells.
+    auto num = [](double v, int prec) {
+        std::ostringstream o;
+        if (std::isfinite(v))
+        {
+            o << std::fixed << std::setprecision(prec) << v;
+        }
+        return o.str();
+    };
     for (uint32_t u = 0; u < numUes; ++u)
     {
         const auto c = rs->GetUeRanCounters(u);
+        const uint16_t cell = rs->GetUeServingCellId(u);
+        const uint16_t rnti = rs->GetUeRnti(u);
         *csv << std::fixed << std::setprecision(3) << Simulator::Now().GetSeconds() << "," << u
-             << "," << rs->GetUeServingCellId(u) << "," << rs->GetUeRnti(u) << "," << c.dlTb
-             << "," << c.dlTbErr << "," << std::setprecision(3) << rs->GetUeRecentSinrDb(u) << ","
-             << rs->TakeUeSinrWindowMeanDb(u) << "," << std::setprecision(6)
-             << rs->GetUeRecentTbler(u) << "\n";
+             << "," << (cell ? std::to_string(cell) : std::string()) << ","
+             << (rnti ? std::to_string(rnti) : std::string()) << "," << c.dlTb << ","
+             << c.dlTbErr << "," << num(rs->GetUeRecentSinrDb(u), 3) << ","
+             << num(rs->TakeUeSinrWindowMeanDb(u), 3) << "," << num(rs->GetUeRecentTbler(u), 6)
+             << "\n";
     }
     if (Simulator::Now() + period <= stop)
     {

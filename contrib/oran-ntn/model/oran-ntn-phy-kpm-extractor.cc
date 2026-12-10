@@ -409,7 +409,9 @@ OranNtnPhyKpmExtractor::GetRealKpmReport(uint32_t ueId) const
             const UeBridgeState& ueState = m_satBridge->GetUeState(ueId);
             report.tte_s = ueState.servingTte_s;
             report.beamId = ueState.servingBeamId;
-            report.latency_ms = report.propagationDelay_ms * 2.0; // RTT approximation
+            // Not measured here: the extractor sees PHY samples, not packet delay.
+            // It was 2 x propagation delay, a round trip written into a one-way field.
+            report.latency_ms = std::nan("");
 
             // Beam gain at UE position
             report.beamGain_dB =
@@ -472,11 +474,13 @@ OranNtnPhyKpmExtractor::GetRealKpmReport(uint32_t ueId) const
     {
         // No satellite bridge — terrestrial mode
         report.isNtn = false;
-        report.elevation_deg = 90.0;
-        report.doppler_Hz = 0.0;
-        report.propagationDelay_ms = 0.0;
-        report.tte_s = 1e9;
-        report.latency_ms = 1.0; // 1 ms typical for terrestrial
+        // No geometry is known for a terrestrial cell here: say so (NaN = not
+        // measured) instead of 90 deg, 0 Hz, 0 ms, 1e9 s and a "typical" 1 ms.
+        report.elevation_deg = std::nan("");
+        report.doppler_Hz = std::nan("");
+        report.propagationDelay_ms = std::nan("");
+        report.tte_s = std::nan("");
+        report.latency_ms = std::nan("");
     }
 
     // --- Default zero-fill for fields not yet populated ---

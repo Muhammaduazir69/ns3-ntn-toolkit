@@ -63,6 +63,7 @@
 #include "ns3/ntn-static-extra-loss-model.h"
 #include "ns3/ntn-los-channel-model.h"
 #include "ns3/constant-position-mobility-model.h"
+#include "ns3/geographic-positions.h"
 #include "ns3/geocentric-constant-position-mobility-model.h"
 #include "ns3/three-gpp-propagation-loss-model.h"
 #include "ns3/nr-common.h"
@@ -547,6 +548,22 @@ NtnRealStackHelper::Build(NodeContainer gnbNodes, NodeContainer ueNodes)
     m_gnb = gnbNodes;
     m_ue = ueNodes;
 
+    // A scenario that sets only the carrier used to keep the FR1 default mu = 1
+    // at any frequency, so moving the carrier to 25.8 GHz ran an FR2 cell at
+    // 30 kHz SCS, which no 3GPP band allows, and the health gate then failed the
+    // run. Without an explicit SetNumerology(), take the numerology the carrier's
+    // band defines: TS 38.101-5 Ka NTN (17.3-24.25 GHz) and TS 38.101-2 FR2-1
+    // allow 60/120 kHz and FR2-2 120/480/960 kHz; 120 kHz (mu 3) is legal in all
+    // of them. Ku-band and carriers above 71 GHz have no 3GPP numerology and keep
+    // what the scenario uses.
+    if (!m_numerologyExplicit && m_freqHz >= 17.3e9 && m_freqHz <= 71.0e9 && m_numerology < 3)
+    {
+        NS_LOG_INFO("carrier " << m_freqHz / 1e9 << " GHz: numerology " << m_numerology
+                               << " is not defined there, using mu 3 (120 kHz)");
+        m_numerology = 3;
+        m_numerologyAuto = true;
+    }
+
     // Wave 6A: default link budget (TR 38.821 Set-1) for whatever the scenario
     // did not declare. Before ResolveEirpDensity so a default density is
     // converted against the configured bandwidth like a declared one.
@@ -583,6 +600,8 @@ NtnRealStackHelper::Build(NodeContainer gnbNodes, NodeContainer ueNodes)
     }
 
     m_built = true;
+    // No gateway and no explicit delay: derive the backhaul from geometry (see SetBackhaulDelay).
+    Simulator::ScheduleNow(&NtnRealStackHelper::AutoFeederGateway, this);
 
     // ---- Shared NTN channel extras: chain the TR 38.811 large-scale EXCESS-loss
     //      terms (and optional sat beam) onto whichever backend's base loss, so
@@ -4279,8 +4298,19 @@ NtnRealStackHelper::EvaluateEirpPlausibility(double& referenceDbm, double& exces
     }
 
     const double bwMhz = m_bwHz / 1e6;
-    referenceDbm = Tr38821Set1EirpDensityDbwMhz(true, LowestGnbAltitudeM(m_gnb)) +
-                   10.0 * std::log10(bwMhz) + 30.0;
+    // Table 6.1.1.1-1 has no MEO row. Holding an MEO payload to the LEO-1200 density
+    // under-states the EIRP the standard implies by the extra spreading loss (about 10 dB
+    // at 8000 km). Between the two defined anchors (LEO-1200: 40 dBW/MHz, GEO 35786 km:
+    // 59 dBW/MHz) the plausibility reference is interpolated in log-altitude, the scaling
+    // the table itself follows. The default-EIRP derivation keeps the table classes.
+    const double altM = LowestGnbAltitudeM(m_gnb);
+    double densityDbwMhz = Tr38821Set1EirpDensityDbwMhz(true, altM);
+    if (std::isfinite(altM) && altM > 1200.0e3 && altM < 35786.0e3)
+    {
+        densityDbwMhz = 40.0 + (59.0 - 40.0) * std::log10(altM / 1200.0e3) /
+                                   std::log10(35786.0e3 / 1200.0e3);
+    }
+    referenceDbm = densityDbwMhz + 10.0 * std::log10(bwMhz) + 30.0;
     const double eff = GetEffectiveEirpDbm();
     if (!std::isfinite(eff) || !std::isfinite(referenceDbm))
     {
@@ -5182,7 +5212,8 @@ NtnRealStackHelper::WriteHealthReport()
         {
             muPass = (mu == 3 || mu == 5 || mu == 6) ? "1" : "0";
         }
-        out << "numerology," << mu << ",-," << muPass << ",ts38211-4.2+ts38101-scs\n";
+        out << "numerology," << mu << ",-," << muPass << ",ts38211-4.2+ts38101-scs"
+            << (m_numerologyAuto ? " (auto from carrier)" : "") << "\n";
     }
 
     // Half-duplex drops, so they can never be silent.
@@ -5544,7 +5575,8 @@ NtnRealStackHelper::WriteHealthReport()
     if (m_feederGw && m_feederSat)
     {
         out << "backhaul_delay_ms," << ComputeFeederLinkDelay().GetSeconds() * 1e3 << ",-,-,"
-            << "feeder-geometry (gateway elevation " << GetFeederElevationDeg() << " deg)\n";
+            << "feeder-geometry (gateway elevation " << GetFeederElevationDeg() << " deg"
+            << (m_feederGwAuto ? ", gateway auto-placed below UE 0" : "") << ")\n";
     }
     else
     {
@@ -5858,6 +5890,37 @@ NtnRealStackHelper::SetFeederGateway(Ptr<MobilityModel> gwMobility)
 }
 
 void
+NtnRealStackHelper::AutoFeederGateway()
+{
+    if (m_feederGw || m_backhaulExplicit || m_ue.GetN() == 0 || m_gnb.GetN() == 0)
+    {
+        return;
+    }
+    Ptr<MobilityModel> um = m_ue.Get(0)->GetObject<MobilityModel>();
+    if (!um)
+    {
+        return;
+    }
+    Vector p = um->GetPosition();
+    if (p.GetLength() > 0.5 * 6378137.0)
+    {
+        // Geocentric scene: the ground point (WGS-84, altitude 0) below UE 0.
+        const Vector g = GeographicPositions::CartesianToGeographicCoordinates(
+            p, GeographicPositions::WGS84);
+        p = GeographicPositions::GeographicToCartesianCoordinates(g.x, g.y, 0.0,
+                                                                  GeographicPositions::WGS84);
+    }
+    else
+    {
+        p.z = 0.0; // local ENU frame: ground level below UE 0
+    }
+    Ptr<ConstantPositionMobilityModel> gw = CreateObject<ConstantPositionMobilityModel>();
+    gw->SetPosition(p);
+    m_feederGwAuto = true;
+    SetFeederGateway(gw);
+}
+
+void
 NtnRealStackHelper::RefreshFeederFromServing()
 {
     // C5: feeder = serving satellite of the UEs to the real gateway. With
@@ -5997,6 +6060,38 @@ NtnRealStackHelper::GetUeServingRsrpDbm(uint32_t ueIndex) const
 }
 
 double
+NtnRealStackHelper::GetUeRsrpDbmOrDerived(uint32_t ueIndex, bool* fromReport) const
+{
+    // Only a report from the last second counts: an event-triggered report is
+    // a sample of its instant, not the current level.
+    const Time age = GetUeMeasReportAge(ueIndex, GetUeServingCellId(ueIndex));
+    const double rep = (age >= Seconds(0) && age <= Seconds(1))
+                           ? GetUeServingRsrpDbm(ueIndex)
+                           : std::numeric_limits<double>::quiet_NaN();
+    if (fromReport)
+    {
+        *fromReport = std::isfinite(rep);
+    }
+    if (std::isfinite(rep))
+    {
+        return rep;
+    }
+    const double sinr = GetUeRecentSinrDb(ueIndex);
+    const uint32_t re = GetSignalResourceElements();
+    if (!std::isfinite(sinr) || re == 0)
+    {
+        return std::nan("");
+    }
+    const double nf = GetUeNoiseFigureDb(); // live PHY attribute; NaN before Build()
+    if (!std::isfinite(nf))
+    {
+        return std::nan("");
+    }
+    const double n0b = -174.0 + nf + 10.0 * std::log10(GetBandwidthHz());
+    return sinr + n0b - 10.0 * std::log10(static_cast<double>(re));
+}
+
+double
 NtnRealStackHelper::GetUeServingRsrqDb(uint32_t ueIndex) const
 {
     return GetUeNeighbourRsrqDb(ueIndex, GetUeServingCellId(ueIndex));
@@ -6089,6 +6184,7 @@ NtnRealStackHelper::SampleUeKpi()
     {
         return;
     }
+    ConnectL1Meas();
     if (!m_ueKpiCsv)
     {
         // Opened at the first sample, so the example's SetOutputDir (any time before Run) applies.
@@ -6175,7 +6271,40 @@ NtnRealStackHelper::SampleUeKpi()
             // Doppler of the carrier from the measured range rate: positive while the satellite approaches.
             doppler = -(rangeM - m_ueKpiPrevRangeM[u]) / dt * m_freqHz / kC;
         }
-        const double rssp = GetUeServingRsrpDbm(u), rsrq = GetUeServingRsrqDb(u);
+        // SS-RSRP/RSRQ are the UE's measurement REPORTS (TS 38.331). A report is a
+        // sample of its instant: the latest one used to be printed on every row
+        // until the next arrived, so an event-triggered report at handover time
+        // stood still for minutes (-109.0 dBm for 119 s in ntn-cho-full-
+        // constellation while the measured SINR swung 18..31 dB). A report older
+        // than this sampling interval is written empty.
+        const Time repAge = GetUeMeasReportAge(u, cell);
+        const bool fresh = repAge >= Seconds(0) && repAge <= Seconds(dt) + MilliSeconds(1);
+        const double nanv = std::numeric_limits<double>::quiet_NaN();
+        double rssp = fresh ? GetUeServingRsrpDbm(u) : nanv;
+        double rsrq = fresh ? GetUeServingRsrqDb(u) : nanv;
+        // Between RRC reports, the UE's own L1 serving-cell measurement (TS 38.215 SS-RSRP /
+        // SS-RSRQ, NrUePhy measurement period) is the measured value of this interval.
+        if (!fresh)
+        {
+            auto l1 = m_ueL1Serving.find(u);
+            if (l1 != m_ueL1Serving.end() && l1->second.cell == cell &&
+                Simulator::Now() - l1->second.at <= Seconds(dt) + MilliSeconds(1))
+            {
+                rssp = l1->second.rsrpDbm;
+                rsrq = l1->second.rsrqDb;
+            }
+        }
+        // A UE reports SS-RSRP / SS-RSRQ only inside the TS 38.133 reporting ranges (Table
+        // 10.1.6.1-1: -156..-31 dBm; Table 10.1.11.1-1: -43..20 dB). Below them it reports
+        // out of range, not a number: a blocked THz link was written at -303 dBm / -190 dB.
+        if (std::isfinite(rssp) && rssp < -156.0)
+        {
+            rssp = nanv;
+        }
+        if (std::isfinite(rsrq) && rsrq < -43.0)
+        {
+            rsrq = nanv;
+        }
         *m_ueKpiCsv << field(Simulator::Now().GetSeconds()) << "," << u << "," << GetUeRnti(u) << ","
                     << cell << "," << field(rssp, 1) << "," << field(rsrq, 1) << "," << field(sinrDb, 2)
                     << "," << field(mcs, 2) << "," << field(rank, 2) << "," << field(prbPct, 2) << ","
@@ -6229,19 +6358,27 @@ NtnRealStackHelper::EnableMeasurementTrace(const std::string& csvPath)
     }
     m_measTrace = std::make_shared<std::ofstream>(csvPath);
     *m_measTrace << "time_s,ue,imsi,cell,serving,source,rsrp_dbm,rsrq_db,slant_km\n";
-    if (m_built && m_backend == RadioBackend::Nr)
+    ConnectL1Meas();
+}
+
+void
+NtnRealStackHelper::ConnectL1Meas()
+{
+    if (m_l1MeasConnected || !m_built || m_backend != RadioBackend::Nr)
     {
-        for (uint32_t u = 0; u < m_ueDevs.GetN(); ++u)
+        return;
+    }
+    m_l1MeasConnected = true;
+    for (uint32_t u = 0; u < m_ueDevs.GetN(); ++u)
+    {
+        Ptr<NrUeNetDevice> d = DynamicCast<NrUeNetDevice>(m_ueDevs.Get(u));
+        if (!d)
         {
-            Ptr<NrUeNetDevice> d = DynamicCast<NrUeNetDevice>(m_ueDevs.Get(u));
-            if (!d)
-            {
-                continue;
-            }
-            d->GetPhy(0)->TraceConnectWithoutContext(
-                "ReportUeMeasurements",
-                MakeCallback(&NtnRealStackHelper::NrUePhyMeas, this).Bind(u));
+            continue;
         }
+        d->GetPhy(0)->TraceConnectWithoutContext(
+            "ReportUeMeasurements",
+            MakeCallback(&NtnRealStackHelper::NrUePhyMeas, this).Bind(u));
     }
 }
 
@@ -6254,6 +6391,10 @@ NtnRealStackHelper::NrUePhyMeas(uint32_t ueIndex,
                                 bool isServing,
                                 uint8_t /*ccId*/)
 {
+    if (isServing)
+    {
+        m_ueL1Serving[ueIndex] = L1Meas{Simulator::Now(), cellId, rsrp, rsrq};
+    }
     if (!m_measTrace)
     {
         return;

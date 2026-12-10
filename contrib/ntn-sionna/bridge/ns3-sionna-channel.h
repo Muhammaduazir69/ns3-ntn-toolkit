@@ -71,6 +71,10 @@ class NtnSionnaChannel : public PropagationLossModel
     uint64_t GetQueriesSent() const;
     uint64_t GetTimeouts() const;
     uint64_t GetFallbacks() const { return m_fallbacks.load(); }
+    /// Fallback evaluations whose configured MIMO array could NOT be represented in closed
+    /// form (a non-isotropic element pattern): their path loss carries no array gain, so a
+    /// caller must not report it as an array result.
+    uint64_t GetFallbacksArrayUnmodeled() const { return m_fallbackArrayUnmodeled.load(); }
 
     /**
      * \brief WF-12: a one-line provenance summary for a scenario to print.
@@ -134,6 +138,7 @@ class NtnSionnaChannel : public PropagationLossModel
     Ptr<SionnaTransport> m_transport;
     mutable std::atomic<uint64_t> m_seq;
     mutable std::atomic<uint64_t> m_fallbacks;
+    mutable std::atomic<uint64_t> m_fallbackArrayUnmodeled{0};
     /// WF-12: path-loss evaluations answered by the ray tracer.
     ///
     /// GetQueriesSent() counts transport SENDS, which is zero when there is no

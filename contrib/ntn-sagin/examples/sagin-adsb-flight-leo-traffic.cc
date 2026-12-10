@@ -47,8 +47,14 @@ LinkProbe()
     }
     const Vector u = g_ac->GetPosition();
     const double sinr = g_rs->GetUeRecentSinrDb(0);
-    std::printf("  %6.1f  ac=(%9.0f,%6.0f)  measSINR=%7.2f dB\n",
-                Simulator::Now().GetSeconds(), u.x, u.z, std::isnan(sinr) ? 0.0 : sinr);
+    // No PHY sample yet prints "n/a", not a 0 dB reading.
+    char sinrTxt[24] = "n/a";
+    if (!std::isnan(sinr))
+    {
+        std::snprintf(sinrTxt, sizeof(sinrTxt), "%7.2f dB", sinr);
+    }
+    std::printf("  %6.1f  ac=(%9.0f,%6.0f)  measSINR=%s\n",
+                Simulator::Now().GetSeconds(), u.x, u.z, sinrTxt);
     Simulator::Schedule(Seconds(2.0), &LinkProbe);
 }
 } // namespace
@@ -101,7 +107,8 @@ main(int argc, char* argv[])
     sat->SetReference(satSubLat, satSubLon, 0.0);
     satNodes.Get(0)->AggregateObject(sat);
 
-    // Build an ADS-B trace inline: a great-circle cruise leg heading east.
+    // Build an ADS-B trace inline: a constant-heading (090, rhumb-line) cruise
+    // leg; over a 30 s run it departs from the great circle by centimeters.
     sagin::OpenSkyAdsbTrace trace;
     trace.icao24 = "abcdef";
     // ONE local ENU frame for both endpoints. The trace was anchored at

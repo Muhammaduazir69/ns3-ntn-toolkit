@@ -135,11 +135,16 @@ main(int argc, char* argv[])
     {
         Simulator::Schedule(Seconds(t), [&out, acMob, leo, router, t]() {
             auto path = router->Route(acMob);
-            double el = -90, rng = 0;
+            // No LEO hop on the route means no elevation or slant range was
+            // measured: the row leaves both fields empty instead of writing a
+            // -90 deg / 0 km sentinel that reads as geometry.
+            bool haveLeo = false;
+            double el = 0.0, rng = 0.0;
             for (auto& h : path)
             {
                 if (h.layer == SaginLayer::Leo)
                 {
+                    haveLeo = true;
                     el = h.elevationDeg;
                     rng = h.rangeM / 1000.0;
                 }
@@ -147,7 +152,16 @@ main(int argc, char* argv[])
             Vector ap = acMob->GetPosition();
             Vector lp = leo->GetPosition();
             out << std::fixed << std::setprecision(2) << t << "," << ap.x << "," << ap.z << ","
-                << lp.x << "," << lp.z << "," << el << "," << rng << "\n";
+                << lp.x << "," << lp.z << ",";
+            if (haveLeo)
+            {
+                out << el << "," << rng;
+            }
+            else
+            {
+                out << ",";
+            }
+            out << "\n";
         });
     }
 

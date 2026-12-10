@@ -246,6 +246,13 @@ class ThzNtnFreeSpaceLoss : public SatFreeSpaceLoss
     double ComputeAltitude(Ptr<MobilityModel> node) const;
 
     /**
+     * \brief Satellite orbital speed for the pointing model
+     * \param satAltKm altitude of the satellite endpoint in km
+     * \return SatVelocity if set (> 0), else the circular-orbit speed in km/s
+     */
+    double SatSpeedKmS(double satAltKm) const;
+
+    /**
      * \brief Determine whether a node is in space (altitude > 100 km).
      * \param node mobility model of the node
      * \return true if the node altitude exceeds 100 km

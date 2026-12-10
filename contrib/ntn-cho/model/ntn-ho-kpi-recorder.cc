@@ -437,17 +437,31 @@ NtnHoKpiRecorder::WriteCsv(const std::string& path) const
          "ping_pong_window_s,ping_pong,ping_pong_1s,ping_pong_5s,modeled_interruption_ms,"
          "decided_by,source\n";
     f << std::fixed << std::setprecision(6);
+    // The record keeps -1 for "not measured" (open handover, no packet on one
+    // side, unknown dwell, no modeled value). In the file that is an empty
+    // field: a -1 read as a number would enter every mean and percentile.
+    auto opt = [&f](double v) -> std::ostream& {
+        if (v >= 0.0 && !std::isnan(v))
+        {
+            f << v;
+        }
+        return f;
+    };
     for (const auto& r : m_records)
     {
         f << r.ueIndex << "," << r.imsi << "," << r.sourceCell << "," << r.targetCell << ","
-          << r.tStart.GetSeconds() << "," << (r.closed ? r.tEnd.GetSeconds() : -1.0) << ","
-          << (!r.closed ? "open" : (r.success ? "success" : "failure")) << "," << r.CplaneMs()
-          << "," << r.lastRxBefore.GetSeconds() << "," << r.firstRxAfter.GetSeconds() << ","
-          << r.UplaneGapMs() << "," << GetMedianInterArrivalMs(r.ueIndex) << ","
-          << r.timeOfStayS << "," << m_ppWindow.GetSeconds() << "," << r.pingPong << ","
-          << r.pingPong1s << "," << r.pingPong5s << "," << r.modeledInterruptionMs << ","
-          << (r.decidedBy.empty() ? "unstated" : r.decidedBy)
-          << ",measured:ue-rrc-trace+app-rx;modeled:caller\n";
+          << r.tStart.GetSeconds() << ",";
+        opt(r.closed ? r.tEnd.GetSeconds() : -1.0) << ","
+            << (!r.closed ? "open" : (r.success ? "success" : "failure")) << ",";
+        opt(r.CplaneMs()) << ",";
+        opt(r.lastRxBefore.GetSeconds()) << ",";
+        opt(r.firstRxAfter.GetSeconds()) << ",";
+        opt(r.UplaneGapMs()) << ",";
+        opt(GetMedianInterArrivalMs(r.ueIndex)) << ",";
+        opt(r.timeOfStayS) << "," << m_ppWindow.GetSeconds() << "," << r.pingPong << ","
+                           << r.pingPong1s << "," << r.pingPong5s << ",";
+        opt(r.modeledInterruptionMs) << "," << (r.decidedBy.empty() ? "unstated" : r.decidedBy)
+                                     << ",measured:ue-rrc-trace+app-rx;modeled:caller\n";
     }
 }
 

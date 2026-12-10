@@ -269,10 +269,10 @@ main(int argc, char* argv[])
              << t.destinationAddress << endl;
         cout << "Tx Packets = " << i->second.txPackets << endl;
         cout << "Rx Packets = " << i->second.rxPackets << endl;
-        Throughput =
-            i->second.rxBytes * 8.0 /
-            (i->second.timeLastRxPacket.GetSeconds() - i->second.timeFirstTxPacket.GetSeconds()) /
-            1024;
+        // kbit/s = 1000 bit/s (SI); the upstream example divided by 1024.
+        const double spanS =
+            i->second.timeLastRxPacket.GetSeconds() - i->second.timeFirstTxPacket.GetSeconds();
+        Throughput = spanS > 0.0 ? i->second.rxBytes * 8.0 / spanS / 1e3 : 0.0;
         cout << "Throughput: " << Throughput << " Kbps" << endl;
         const double meanDelayMs =
             i->second.rxPackets > 0 ? 1e3 * i->second.delaySum.GetSeconds() / i->second.rxPackets
@@ -316,13 +316,23 @@ main(int argc, char* argv[])
         {{"flows", std::to_string(stats.size()), "measured"},
          {"agent_ue_rnti", std::to_string(movingRnti), "measured"},
          {"agent_cqi_reports", std::to_string(sched->GetAgentCqiReports()), "measured"},
-         {"agent_cqi_min", std::to_string(sched->GetAgentCqiMin()), "measured"},
-         {"agent_cqi_max", std::to_string(sched->GetAgentCqiMax()), "measured"},
+         // CQI range of the agent UE: empty when it never reported (GetAgentCqiMin() is 0 then).
+         {"agent_cqi_min",
+          sched->GetAgentCqiReports() ? std::to_string(sched->GetAgentCqiMin()) : std::string(),
+          "measured"},
+         {"agent_cqi_max",
+          sched->GetAgentCqiReports() ? std::to_string(sched->GetAgentCqiMax()) : std::string(),
+          "measured"},
          {"tx_packets", std::to_string(txSum), "measured"},
          {"rx_packets", std::to_string(rxSum), "measured"},
-         {"delivery_ratio", std::to_string(txSum > 0 ? double(rxSum) / txSum : 0.0), "measured"},
+         // Nothing sent or nothing received: the ratio and the mean delay are not measured.
+         {"delivery_ratio",
+          ns3::ntnobs::MeasuredOrEmpty(txSum > 0 ? double(rxSum) / txSum : 0.0, txSum > 0),
+          "measured"},
          {"throughput_kbps_sum", std::to_string(thpSum), "measured"},
-         {"mean_delay_ms", std::to_string(rxSum > 0 ? 1e3 * delaySumS / rxSum : 0.0), "measured"},
+         {"mean_delay_ms",
+          ns3::ntnobs::MeasuredOrEmpty(rxSum > 0 ? 1e3 * delaySumS / rxSum : 0.0, rxSum > 0),
+          "measured"},
          {"sink_rx_bytes", std::to_string(sinkRxBytes), "measured"}});
     Simulator::Destroy();
     return 0;

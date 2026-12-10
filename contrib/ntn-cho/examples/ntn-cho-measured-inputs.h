@@ -23,6 +23,7 @@
 #include "ns3/ntn-real-stack-helper.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <string>
 
@@ -61,6 +62,21 @@ ReadReportedCandidate(const NtnRealStackHelper& rs,
         r.candSinrDb = servSinrDb + (r.candRsrpDbm - r.servRsrpDbm);
     }
     return r;
+}
+
+/// A CSV field: \p v with \p prec decimals, or an empty field when the
+/// quantity was not measured (NaN, or a negative age/time sentinel when
+/// \p nonNegative). printf("%.2f", NaN) writes the text "nan".
+inline std::string
+CsvField(double v, int prec, bool nonNegative = false)
+{
+    if (!std::isfinite(v) || (nonNegative && v < 0.0))
+    {
+        return std::string();
+    }
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.*f", prec, v);
+    return std::string(buf);
 }
 
 } // namespace ntnchoex

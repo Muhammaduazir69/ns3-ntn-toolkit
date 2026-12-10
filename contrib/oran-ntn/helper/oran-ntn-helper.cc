@@ -635,7 +635,9 @@ OranNtnHelper::InjectKpmReport(uint32_t gnbId, uint32_t ueId,
                                  uint64_t measRxBytes,
                                  double measTbler,
                                  double measPrbUtil,
-                                 bool sinrMeasured)
+                                 bool sinrMeasured,
+                                 double measLatencyMs,
+                                 double tnDistanceKm)
 {
     auto it = m_e2Nodes.find(gnbId);
     if (it == m_e2Nodes.end())
@@ -691,9 +693,13 @@ OranNtnHelper::InjectKpmReport(uint32_t gnbId, uint32_t ueId,
     // real data plane; only fall back to the SINR-derived link-budget estimate
     // for radio-less (geometry-budget) UEs. Global invariant 2 / rubric B.2.
     report.throughputMeasured = (measThroughputMbps >= 0.0);
-    report.throughput_Mbps = report.throughputMeasured
-                                 ? measThroughputMbps
-                                 : std::max(0.0, 10.0 * (1.0 + sinr / 30.0));
+    // A report without a measured rate (a candidate or terrestrial cell the UE
+    // is not served by) has no throughput: it was 10 (1 + SINR/30) Mb/s, a
+    // made-up line that then fed the steering and slice xApps. Consumers that
+    // need an expected rate derive it from the SINR themselves (see the TN/NTN
+    // steering xApp), and the dataset column is empty.
+    report.throughput_Mbps =
+        report.throughputMeasured ? measThroughputMbps : std::nan("");
     // DRB.PdcpSduVolumeDL is exported by WriteKpmDatasetCanonical as
     // throughput x interval; when measRxBytes>0 the measured throughput above
     // already reflects the real PDCP delivery, so the canonical volume tracks
@@ -725,13 +731,17 @@ OranNtnHelper::InjectKpmReport(uint32_t gnbId, uint32_t ueId,
             Re * (std::sqrt(std::pow((Re + h) / Re, 2.0) - std::cos(e) * std::cos(e)) -
                   std::sin(e));
         report.propagationDelay_ms = slantKm / 299.792458; // km / (km/ms)
-        report.latency_ms = report.propagationDelay_ms + 1.0;
     }
     else
     {
-        report.propagationDelay_ms = 0.05;
-        report.latency_ms = 4.0;
+        // Terrestrial cell: the propagation delay follows from the caller's
+        // distance; it was a fixed 0.05 ms (15 km) for every UE and cell.
+        report.propagationDelay_ms =
+            (tnDistanceKm >= 0.0) ? tnDistanceKm / 299.792458 : std::nan("");
     }
+    // Latency is measured or absent. It used to be the propagation delay plus a
+    // fixed 1 ms (NTN) or a constant 4 ms (TN), a value no packet had shown.
+    report.latency_ms = (measLatencyMs >= 0.0) ? measLatencyMs : std::nan("");
     report.beamId = 1;
     // beamGain_dB is an antenna-pattern quantity that no measured source in this
     // synthetic injector supplies. Do NOT fabricate it from elevation*0.3;
@@ -1014,7 +1024,7 @@ OranNtnHelper::WriteAllMetrics(Ptr<OranNtnNearRtRic> ric) const
     auto pctl = [](const std::vector<double>& v, double q) {
         if (v.empty())
         {
-            return -1.0;
+            return std::nan(""); // no sample: written empty, not -1
         }
         double idx = q * static_cast<double>(v.size() - 1);
         size_t lo = static_cast<size_t>(std::floor(idx));
@@ -1033,16 +1043,26 @@ OranNtnHelper::WriteAllMetrics(Ptr<OranNtnNearRtRic> ric) const
         double p50 = pctl(lat, 0.50);
         double p95 = pctl(lat, 0.95);
         double p99 = pctl(lat, 0.99);
-        double lmin = lat.empty() ? -1.0 : lat.front();
-        double lmax = lat.empty() ? -1.0 : lat.back();
+        double lmin = lat.empty() ? std::nan("") : lat.front();
+        double lmax = lat.empty() ? std::nan("") : lat.back();
+        auto f = [](double x) {
+            if (!std::isfinite(x))
+            {
+                return std::string();
+            }
+            std::ostringstream o;
+            o << x;
+            return o.str();
+        };
+        const double conf = m.confidenceSamples ? m.avgConfidence : std::nan("");
+        const double avgLat = m.totalDecisions ? m.avgDecisionLatency_ms : std::nan("");
         xappOfs << id << "," << xapp->GetXappName() << ","
                 << (int)xapp->GetPriority() << "," << m.totalDecisions << ","
                 << m.successfulActions << "," << m.actuatedActions << ","
                 << m.failedActions << ","
                 << m.conflictsEncountered << "," << m.conflictsWon << ","
-                << m.avgConfidence << "," << m.avgDecisionLatency_ms << ","
-                << p50 << "," << p95 << "," << p99 << ","
-                << lmin << "," << lmax << "\n";
+                << f(conf) << "," << f(avgLat) << "," << f(p50) << "," << f(p95) << ","
+                << f(p99) << "," << f(lmin) << "," << f(lmax) << "\n";
     }
 
     // Wave 2 M2: routed vs actuated per RC action type, and the admission

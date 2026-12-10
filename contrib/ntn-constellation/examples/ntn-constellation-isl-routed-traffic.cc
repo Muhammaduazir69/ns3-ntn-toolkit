@@ -329,21 +329,26 @@ main(int argc, char* argv[])
     double thrMbps = rxBytes * 8.0 / std::max(1.0, duration - 1.5) / 1e6;
     double meanDelayMs = ps->GetMeanDelayMs();
     double delivery = (txP > 0) ? (double)rxP / txP : 0.0;
+    using ns3::ntnobs::MeasuredOrEmpty;
 
-    std::filesystem::create_directories(outputDir);
-    std::ofstream out(outputDir + "/sim_health.csv");
-    out << "metric,value,floor,pass,provenance\n";
-    out << "sim_time_s," << duration << "," << duration << ",1,config\n";
-    out << "air_interface,sat-ip-isl-routing,-,1,config\n";
+    // ntn-dataset@1 manifest and the standard sim_health.csv header rows first; the measured
+    // rows below are appended. (This call used to come last and truncated the file, so the run
+    // kept only sim_time_s, provenance_class and rng_run.) Rows without a gate say "-" in
+    // floor and pass rather than a pass that nothing checked; a mean over zero packets is an
+    // empty cell, not 0.
+    ns3::ntnobs::WriteDatasetRecord(outputDir, "ntn-constellation-isl-routed-traffic", "measured", argc, argv);
+    std::ofstream out(outputDir + "/sim_health.csv", std::ios::app);
+    out << "air_interface,sat-ip-isl-routing,-,-,config\n";
     out << "sat_speed_ecef_mps," << satSpeedMps << ",-,-,sgp4-propagated\n";
     out << "packets_through_sats," << rxP << ",1," << (rxP > 0 ? 1 : 0) << ",packetsink\n";
     out << "rx_throughput_mbps," << thrMbps << ",0.05," << (thrMbps >= 0.05 ? 1 : 0)
         << ",packetsink\n";
-    out << "mean_e2e_delay_ms," << meanDelayMs << ",-,1,inband-timestamp\n";
-    out << "app_jitter_ms," << ps->GetMeanJitterMs() << ",-,1,inband-timestamp\n";
-    out << "app_loss_ratio," << ps->GetLossRatio() << ",-,1,inband-seq\n";
-    out << "app_delivery_ratio," << delivery << ",-,1,app-trace\n";
-    out << "contact_drop_ticks," << g_contactDrops << ",-,1,router\n";
+    out << "mean_e2e_delay_ms," << MeasuredOrEmpty(meanDelayMs, rxP > 0) << ",-,-,inband-timestamp\n";
+    out << "app_jitter_ms," << MeasuredOrEmpty(ps->GetMeanJitterMs(), rxP > 1)
+        << ",-,-,inband-timestamp\n";
+    out << "app_loss_ratio," << MeasuredOrEmpty(ps->GetLossRatio(), rxP > 0) << ",-,-,inband-seq\n";
+    out << "app_delivery_ratio," << MeasuredOrEmpty(delivery, txP > 0) << ",-,-,app-trace\n";
+    out << "contact_drop_ticks," << g_contactDrops << ",-,-,router\n";
     // Wave 7B: loss by cause on the ground links, and the per-packet delay the
     // exact channels applied (spread = max - min over the run).
     uint64_t blerDrops = 0;
@@ -363,14 +368,14 @@ main(int argc, char* argv[])
     }
     if (!g_slGsl1.empty())
     {
-        out << "gsl_modcod_down," << g_slGsl1[0]->GetModcodName() << ",-,1,EN 302 307-1 Table 13\n";
-        out << "gsl_modcod_up," << g_slGsl1[1]->GetModcodName() << ",-,1,EN 302 307-1 Table 13\n";
+        out << "gsl_modcod_down," << g_slGsl1[0]->GetModcodName() << ",-,-,EN 302 307-1 Table 13\n";
+        out << "gsl_modcod_up," << g_slGsl1[1]->GetModcodName() << ",-,-,EN 302 307-1 Table 13\n";
     }
-    out << "gsl_bler_drops," << blerDrops << ",-,1,NtnSatLinkErrorModel\n";
-    out << "gsl_gate_drops," << gateDrops << ",-,1,NtnSatLinkErrorModel\n";
+    out << "gsl_bler_drops," << blerDrops << ",-,-,NtnSatLinkErrorModel\n";
+    out << "gsl_gate_drops," << gateDrops << ",-,-,NtnSatLinkErrorModel\n";
     if (esNoMin < 1e9)
     {
-        out << "gsl_last_esno_db_min," << esNoMin << ",-,1,NtnSatLinkErrorModel\n";
+        out << "gsl_last_esno_db_min," << esNoMin << ",-,-,NtnSatLinkErrorModel\n";
     }
     for (size_t i = 0; i < exactCh.size(); ++i)
     {
@@ -378,8 +383,8 @@ main(int argc, char* argv[])
         {
             continue;
         }
-        out << "hop" << i << "_delay_ms_min," << 1e3 * exactCh[i]->GetMinDelayS() << ",-,1,NtnRangeDelayChannel\n";
-        out << "hop" << i << "_delay_ms_max," << 1e3 * exactCh[i]->GetMaxDelayS() << ",-,1,NtnRangeDelayChannel\n";
+        out << "hop" << i << "_delay_ms_min," << 1e3 * exactCh[i]->GetMinDelayS() << ",-,-,NtnRangeDelayChannel\n";
+        out << "hop" << i << "_delay_ms_max," << 1e3 * exactCh[i]->GetMaxDelayS() << ",-,-,NtnRangeDelayChannel\n";
     }
     out.close();
 
@@ -388,9 +393,6 @@ main(int argc, char* argv[])
               << "  mean e2e delay:    " << meanDelayMs << " ms (real slant + ISL delays)\n"
               << "  delivery ratio:    " << delivery << "\n"
               << "  out-of-contact ticks: " << g_contactDrops << "\n";
-    // ntn-dataset@1: standard manifest + sim_health for this measured example
-    // (plan/MASTER_PLAN_GLOBE_DATASET_E2E_2026-11.md).
-    ns3::ntnobs::WriteDatasetRecord(outputDir, "ntn-constellation-isl-routed-traffic", "measured", argc, argv);
 
     Simulator::Destroy();
     return 0;
