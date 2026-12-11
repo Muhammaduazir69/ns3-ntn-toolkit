@@ -306,6 +306,11 @@ void
 InstallPath(const std::vector<uint32_t>& p)
 {
     Log("install " + PathStr(p));
+    if (p.size() > 256)
+    {
+        NS_LOG_UNCOND("WARNING: route of " << p.size() - 1 << " hops exceeds the IPv4 TTL of 255; "
+                                           "its packets expire in the mesh");
+    }
     CountChange(p);
     if (g.noData)
     {
@@ -1187,6 +1192,12 @@ main(int argc, char* argv[])
     cmd.AddValue("czml", "ntn-observability: write a CZML scene of the ground stations and the path satellites", czmlOut);
     cmd.AddValue("netSimOut", "ntn-observability: write a NetSimulyzer scene", netSimOut);
     cmd.Parse(argc, argv);
+    // Every satellite is an IPv4 router here, so each ISL hop costs one TTL. A real constellation
+    // forwards between satellites below IP, and a +Grid route can legitimately cross dozens of
+    // planes (a Walker star has no link across its seam: London-New York on a 53 deg star is 69
+    // hops). With the IPv4 default TTL of 64 such packets expired silently in the mesh and the
+    // run reported zero delivery with an admissible route. 255 is the IPv4 maximum.
+    Config::SetDefault("ns3::Ipv4L3Protocol::DefaultTtl", UintegerValue(255));
     NS_ABORT_MSG_IF(delayModel != "exact" && delayModel != "fixed", "--delayModel must be exact or fixed");
     NS_ABORT_MSG_IF(linkModel != "satlink" && linkModel != "gate", "--linkModel must be satlink or gate");
     const bool exactDelay = delayModel == "exact";
