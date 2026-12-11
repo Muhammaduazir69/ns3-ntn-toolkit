@@ -116,6 +116,12 @@ main(int argc, char* argv[])
                  "follows the live satellite-gateway range. <= 0 keeps the constant backhaulMs",
                  gwDistanceKm);
     cmd.Parse(argc, argv);
+    // UE u carries slice u % 3 (mMTC, eMBB, URLLC). Fewer than three UEs leave a slice without
+    // traffic, so the orchestrator would split PRBs over an empty slice and the isolation
+    // monitor would report on a slice it never measured.
+    NS_ABORT_MSG_IF(numUes < 3,
+                    "--numUes must be at least 3 (one UE per slice: mMTC, eMBB, URLLC); got "
+                        << numUes);
 
     // Wave 7C: -1 is the TR 38.821 Set-1 handheld + S-band payload on nr (it
     // used to be 70 dBm CONDUCTED, about 83 dBm radiated: handheld SINR above
